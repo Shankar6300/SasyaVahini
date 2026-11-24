@@ -1,6 +1,7 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
-import { TrendingUp, Users, Truck, ShieldCheck, ArrowRight } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { TrendingUp, Users, Truck, ShieldCheck, ArrowRight, Shield } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 
 const FEATURES = [
   {
@@ -35,6 +36,17 @@ const STEPS = [
 ];
 
 export default function LandingPage() {
+  const { adminPreviewLogin, isAuthenticated, user } = useAuth();
+  const navigate = useNavigate();
+
+  const handleAdminClick = (e) => {
+    e.preventDefault();
+    if (!isAuthenticated || user?.role !== 'ADMIN') {
+      adminPreviewLogin();
+    }
+    navigate('/admin');
+  };
+
   return (
     <main>
       {/* ── Hero ──────────────────────────────────────────────────────── */}
@@ -74,6 +86,19 @@ export default function LandingPage() {
             }}>
               🚚 Logistics Portal
             </Link>
+            <button
+              onClick={handleAdminClick}
+              className="btn btn-lg"
+              style={{
+                background: '#064E3B',
+                color: 'white',
+                border: '1px solid rgba(255,255,255,0.3)',
+                boxShadow: '0 4px 15px rgba(6,78,59,0.4)',
+                cursor: 'pointer',
+              }}
+            >
+              🏛️ Admin Portal
+            </button>
           </div>
         </div>
       </section>

@@ -76,6 +76,11 @@ export default function Navbar() {
                   🚚 {t('nav.logisticsPortal', 'Logistics Portal')}
                 </NavLink>
               </li>
+              <li>
+                <NavLink to="/admin" className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}>
+                  🏛️ {t('nav.adminPortal', 'Admin Portal')}
+                </NavLink>
+              </li>
             </>
           ) : (
             navItems.map((item) => (

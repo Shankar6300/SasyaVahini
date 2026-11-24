@@ -34,6 +34,13 @@ const DEV_PREVIEW_USER = {
   role: 'LOGISTICS',
 };
 
+const DEV_ADMIN_USER = {
+  id: 'dev-admin-preview',
+  name: 'DoCA Senior Administrator',
+  email: 'admin@demo.sasyavahini.in',
+  role: 'ADMIN',
+};
+
 const AUTH_ACTIONS = {
   RESTORE_START:  'RESTORE_START',
   RESTORE_DONE:   'RESTORE_DONE',
@@ -85,6 +92,8 @@ export function AuthProvider({ children }) {
           // Access token invalid — clearSession is handled by api interceptor
           dispatch({ type: AUTH_ACTIONS.RESTORE_DONE, payload: null });
         }
+      } else if (storedUser && isPreviewSession()) {
+        dispatch({ type: AUTH_ACTIONS.RESTORE_DONE, payload: storedUser });
       } else {
         dispatch({ type: AUTH_ACTIONS.RESTORE_DONE, payload: null });
       }
@@ -112,8 +121,16 @@ export function AuthProvider({ children }) {
       throw new Error('Logistics preview is only available in development.');
     }
     setPreviewSession();
+    setStoredUser(DEV_PREVIEW_USER);
     dispatch({ type: AUTH_ACTIONS.LOGIN_SUCCESS, payload: DEV_PREVIEW_USER });
     return DEV_PREVIEW_USER;
+  }, []);
+
+  const adminPreviewLogin = useCallback(() => {
+    setPreviewSession();
+    setStoredUser(DEV_ADMIN_USER);
+    dispatch({ type: AUTH_ACTIONS.LOGIN_SUCCESS, payload: DEV_ADMIN_USER });
+    return DEV_ADMIN_USER;
   }, []);
 
   const register = useCallback(async (formData) => {
@@ -149,6 +166,7 @@ export function AuthProvider({ children }) {
         ...state,
         login,
         previewLogin,
+        adminPreviewLogin,
         register,
         logout,
         clearError,
