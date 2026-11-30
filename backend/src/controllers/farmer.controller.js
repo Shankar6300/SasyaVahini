@@ -12,6 +12,8 @@ const { ValidationError, NotFoundError, AuthorizationError, ConflictError } = re
 const logger = require('../utils/logger');
 const proposalExpiryService = require('../services/proposalExpiry.service');
 const notificationService = require('../services/notification.service');
+const qualityAssayService = require('../services/qualityAssay.service');
+const farmerCreditService = require('../services/farmerCredit.service');
 
 /**
  * Helper to ensure the authenticated user has a FarmerProfile
@@ -117,8 +119,12 @@ const getBatchById = async (req, res, next) => {
 const addProduce = async (req, res, next) => {
   try {
     const farmer = await getFarmerProfileOrThrow(req.user.id);
+    if (req.user && req.user.verificationStatus === 'SUSPENDED') {
+      throw new AuthorizationError('Your account has been suspended by platform administration.');
+    }
     const {
       cropName, category, quantityKg, totalQuantityKg, askingPricePerKg, minPricePerKg,
+      assumedGrade, gradeAPrice, gradeBPrice, gradeCPrice,
       harvestDate, qualityGrade, isOrganic, location, village, district, state, imageUrl, description,
       latitude, longitude, pickupAddress, pincode, locationAccuracy
     } = req.body;
@@ -148,7 +154,11 @@ const addProduce = async (req, res, next) => {
         fpoId: farmer.fpoId || null,
         cropName,
         category: category || 'Vegetables',
-        qualityGrade: qualityGrade || 'GRADE_A',
+        qualityGrade: qualityGrade || assumedGrade || 'GRADE_A',
+        assumedGrade: assumedGrade || qualityGrade || 'GRADE_A',
+        gradeAPrice: gradeAPrice !== undefined && gradeAPrice !== null ? parseFloat(gradeAPrice) : askingPrice,
+        gradeBPrice: gradeBPrice !== undefined && gradeBPrice !== null ? parseFloat(gradeBPrice) : Math.round(askingPrice * 0.9 * 100) / 100,
+        gradeCPrice: gradeCPrice !== undefined && gradeCPrice !== null ? parseFloat(gradeCPrice) : Math.round(askingPrice * 0.78 * 100) / 100,
         isOrganic: isOrganic === true || isOrganic === 'true',
         totalQuantityKg: qty,
         reservedQty: 0,
@@ -231,6 +241,10 @@ const updateProduce = async (req, res, next) => {
       updateData.minPricePerKg = mp;
     }
     if (req.body.qualityGrade !== undefined) updateData.qualityGrade = req.body.qualityGrade;
+    if (req.body.assumedGrade !== undefined) updateData.assumedGrade = req.body.assumedGrade;
+    if (req.body.gradeAPrice !== undefined) updateData.gradeAPrice = parseFloat(req.body.gradeAPrice);
+    if (req.body.gradeBPrice !== undefined) updateData.gradeBPrice = parseFloat(req.body.gradeBPrice);
+    if (req.body.gradeCPrice !== undefined) updateData.gradeCPrice = parseFloat(req.body.gradeCPrice);
     if (req.body.isOrganic !== undefined) updateData.isOrganic = Boolean(req.body.isOrganic);
     if (req.body.harvestDate !== undefined) updateData.harvestDate = new Date(req.body.harvestDate);
     if (req.body.description !== undefined) updateData.description = req.body.description;
@@ -1316,6 +1330,23 @@ const getIncomingContributions = async (req, res, next) => {
     });
     const listingsMap = new Map(listings.map((l) => [l.id, l]));
 
+    // Query aggregated lot contributions and quality assays for historical traceability
+    const notifIds = notifs.map((n) => n.id);
+    const contributions = await prisma.produceLotContribution.findMany({
+      where: { notificationId: { in: notifIds } },
+      include: {
+        lot: {
+          include: {
+            qualityAssays: {
+              orderBy: { assayedAt: 'desc' },
+              take: 1
+            }
+          }
+        }
+      }
+    });
+    const contributionMap = new Map(contributions.map((c) => [c.notificationId, c]));
+
     const now = new Date();
     let requests = notifs.map((n) => {
       const meta = n.metadata || {};
@@ -1330,9 +1361,19 @@ const getIncomingContributions = async (req, res, next) => {
         ? Math.max(0, listing.totalQuantityKg - listing.reservedQty - listing.soldQty)
         : 0;
 
+      const contr = contributionMap.get(n.id);
+      const latestAssay = contr?.lot?.qualityAssays?.[0];
+
       return {
         id: n.id,
         notificationId: n.id,
+        contributionId: contr?.id || null,
+        lotId: contr?.lotId || null,
+        lotNumber: contr?.lot?.lotNumber || null,
+        lotStatus: contr?.lot?.status || null,
+        assayGrade: latestAssay?.assignedGrade || null,
+        certificateCode: latestAssay?.certificateCode || null,
+        priceAdjustmentFactor: latestAssay?.priceAdjustmentFactor ? Number(latestAssay.priceAdjustmentFactor) : null,
         fpoId: meta.fpoId,
         fpoName: meta.fpoName,
         fpoRegistrationNo: meta.fpoRegistrationNo,
@@ -1854,6 +1895,280 @@ const getMySettlements = async (req, res, next) => {
   }
 };
 
+/**
+ * GET /api/farmers/contributions/:contributionId/assay
+ * Phase 8: Contributing farmer views the quality assay report & certificate for their contribution
+ */
+const getContributionAssayCertificate = async (req, res, next) => {
+  try {
+    const { contributionId } = req.params;
+    const result = await qualityAssayService.getContributionAssayCertificate(contributionId, req.user.id);
+    return sendSuccess(res, result);
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * GET /api/farmers/credit-profile
+ * Phase 9: Farmer views live credit scorecard, factor breakdown, and NABARD/bank-ready financial dossier
+ */
+const getFarmerCreditProfile = async (req, res, next) => {
+  try {
+    const result = await farmerCreditService.getFarmerCreditProfileAndDossier(req.user.id);
+    return sendSuccess(res, result);
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * POST /api/farmers/credit-applications
+ * Phase 9: Farmer submits pre-harvest seasonal input loan request through their active FPO
+ */
+const submitCreditApplication = async (req, res, next) => {
+  try {
+    const result = await farmerCreditService.submitCreditApplication(req.user.id, req.body);
+    return sendSuccess(res, result, 201);
+  } catch (err) {
+    next(err);
+  }
+};
+
+
+/**
+ * GET /api/farmer/direct-orders
+ * List incoming and active direct orders for the logged-in farmer
+ */
+const getFarmerDirectOrders = async (req, res, next) => {
+  try {
+    const farmer = await getFarmerProfileOrThrow(req.user.id);
+    const directOrders = await prisma.directOrder.findMany({
+      where: { farmerId: farmer.id },
+      include: {
+        listing: true,
+        buyer: {
+          include: {
+            user: { select: { id: true, name: true, phone: true, email: true } }
+          }
+        },
+        qualityReport: true,
+        discussionMessages: {
+          orderBy: { createdAt: 'desc' },
+          take: 5
+        }
+      },
+      orderBy: { createdAt: 'desc' }
+    });
+
+    const formatted = directOrders.map(o => ({
+      id: o.id,
+      directOrderNumber: o.directOrderNumber,
+      listingId: o.listingId,
+      cropName: o.listing ? o.listing.cropName : 'Produce',
+      quantityKg: o.quantityKg,
+      agreedPriceTotal: Number(o.agreedPriceTotal),
+      negotiatedGrade: o.negotiatedGrade,
+      lockedUnitPrice: o.lockedUnitPrice ? Number(o.lockedUnitPrice) : null,
+      status: o.status,
+      escrowStatus: o.escrowStatus,
+      pickupOtp: o.pickupOtp,
+      deliveryOtp: o.deliveryOtp,
+      deliveryDispatchStatus: o.deliveryDispatchStatus,
+      qualityReportId: o.qualityReportId,
+      qualityReport: o.qualityReport,
+      buyer: {
+        id: o.buyer.id,
+        name: o.buyer.user.name,
+        organizationName: o.buyer.organizationName,
+        phone: o.buyer.user.phone
+      },
+      createdAt: o.createdAt
+    }));
+
+    return sendSuccess(res, formatted);
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * GET /api/farmer/direct-orders/:orderId
+ */
+const getFarmerDirectOrderById = async (req, res, next) => {
+  try {
+    const { orderId } = req.params;
+    const order = await prisma.directOrder.findUnique({
+      where: { id: orderId },
+      include: {
+        listing: true,
+        farmer: { include: { user: true } },
+        buyer: { include: { user: true } },
+        qualityReport: true,
+        discussionMessages: { orderBy: { createdAt: 'asc' } },
+        disputeTickets: true
+      }
+    });
+
+    if (!order) throw new NotFoundError('Direct order not found');
+
+    const isFarmer = order.farmer.userId === req.user.id;
+    const isBuyer = order.buyer.userId === req.user.id;
+    const isAdmin = req.user.role === 'ADMIN';
+
+    if (!isFarmer && !isBuyer && !isAdmin) {
+      throw new AuthorizationError('You are not authorized to view this direct order');
+    }
+
+    return sendSuccess(res, order);
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * PATCH /api/farmer/direct-orders/:orderId/respond
+ * Accept or reject incoming direct buyer order
+ */
+const respondDirectOrder = async (req, res, next) => {
+  try {
+    const farmer = await getFarmerProfileOrThrow(req.user.id);
+    const { orderId } = req.params;
+    const { action, rejectionReason } = req.body;
+
+    const order = await prisma.directOrder.findUnique({
+      where: { id: orderId },
+      include: { listing: true, buyer: { include: { user: true } } }
+    });
+
+    if (!order) throw new NotFoundError('Direct order not found');
+    if (order.farmerId !== farmer.id && req.user.role !== 'ADMIN') {
+      throw new AuthorizationError('You do not own the produce listing for this direct order');
+    }
+
+    if (order.status !== 'PENDING' && order.status !== 'NEGOTIATING') {
+      throw new ConflictError(`Cannot respond to order that is already ${order.status}`);
+    }
+
+    const newStatus = action === 'ACCEPT' ? 'ACCEPTED' : 'REJECTED';
+
+    const updated = await prisma.directOrder.update({
+      where: { id: order.id },
+      data: { status: newStatus }
+    });
+
+    // Notify buyer
+    await prisma.notification.create({
+      data: {
+        userId: order.buyer.userId,
+        type: 'ORDER_UPDATE',
+        title: `Direct Order ${newStatus}`,
+        body: `Farmer has ${newStatus.toLowerCase()} order ${order.directOrderNumber}.${rejectionReason ? ` Reason: ${rejectionReason}` : ''}`
+      }
+    }).catch(e => logger.warn('Notification error', { error: e.message }));
+
+    return sendSuccess(res, {
+      orderId: updated.id,
+      orderNumber: updated.directOrderNumber,
+      status: updated.status,
+      message: `Direct order ${newStatus.toLowerCase()} successfully.`
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * POST /api/farmer/direct-orders/:orderId/assay
+ * Submit farm-gate quality assay and certificate
+ */
+const recordDirectOrderQualityAssay = async (req, res, next) => {
+  try {
+    const { orderId } = req.params;
+    const result = await qualityAssayService.recordDirectOrderQualityAssay({
+      orderId,
+      assayedByUserId: req.user.id,
+      userRole: req.user.role,
+      assayData: req.body
+    });
+
+    return sendSuccess(res, {
+      ...result,
+      message: 'Farm-gate quality assay recorded and unit price locked successfully.'
+    }, 201);
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * POST /api/farmer/direct-orders/:orderId/request-delivery
+ * Dispatch delivery partner after terms, quality approval, and escrow hold
+ */
+const requestDirectOrderDelivery = async (req, res, next) => {
+  try {
+    const farmer = await getFarmerProfileOrThrow(req.user.id);
+    const { orderId } = req.params;
+
+    const order = await prisma.directOrder.findUnique({
+      where: { id: orderId },
+      include: {
+        listing: true,
+        buyer: { include: { user: true } },
+        qualityReport: true,
+        discussionMessages: true
+      }
+    });
+
+    if (!order) throw new NotFoundError('Direct order not found');
+    if (order.farmerId !== farmer.id && req.user.role !== 'ADMIN') {
+      throw new AuthorizationError('You do not own this order');
+    }
+
+    // 1. Invariant Guard: Mutual terms confirmation
+    const messages = order.discussionMessages || [];
+    const farmerAgreed = messages.some(m => m.isAgreedByFarmer);
+    const buyerAgreed = messages.some(m => m.isAgreedByBuyer);
+    if (!farmerAgreed || !buyerAgreed) {
+      throw new ConflictError('Cannot request delivery before mutual final terms agreement in discussion room.');
+    }
+
+    // 2. Invariant Guard: Quality Report approved
+    if (!order.qualityReportId) {
+      throw new ConflictError('Cannot request delivery before farm-gate quality inspection and grade locking.');
+    }
+
+    // 3. Invariant Guard: Escrow held
+    if (order.escrowStatus !== 'ESCROW_HELD') {
+      throw new ConflictError(`Cannot request delivery until buyer escrow is funded (current escrow status: ${order.escrowStatus}).`);
+    }
+
+    // Generate 4-digit numeric pickup and delivery OTPs
+    const pickupOtp = Math.floor(1000 + Math.random() * 9000).toString();
+    const deliveryOtp = Math.floor(1000 + Math.random() * 9000).toString();
+
+    const updated = await prisma.directOrder.update({
+      where: { id: order.id },
+      data: {
+        pickupOtp,
+        deliveryOtp,
+        deliveryDispatchStatus: 'SEARCHING_DRIVER'
+      }
+    });
+
+    return sendSuccess(res, {
+      orderId: updated.id,
+      orderNumber: updated.directOrderNumber,
+      deliveryDispatchStatus: updated.deliveryDispatchStatus,
+      pickupOtp: updated.pickupOtp,
+      deliveryOtp: updated.deliveryOtp,
+      message: 'Delivery driver search initiated. Pickup OTP generated for verification.'
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
 module.exports = {
   getMyProduce,
   getBatchById,
@@ -1877,5 +2192,13 @@ module.exports = {
   acceptPartialContribution,
   rejectContribution,
   getMyPickups,
-  getMySettlements
+  getMySettlements,
+  getContributionAssayCertificate,
+  getFarmerCreditProfile,
+  submitCreditApplication,
+  getFarmerDirectOrders,
+  getFarmerDirectOrderById,
+  respondDirectOrder,
+  recordDirectOrderQualityAssay,
+  requestDirectOrderDelivery
 };

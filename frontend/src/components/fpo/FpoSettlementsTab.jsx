@@ -47,6 +47,7 @@ const FpoSettlementsTab = ({ fpoProfile }) => {
   // Record Payment Modal
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [selectedSettlementForPay, setSelectedSettlementForPay] = useState(null);
+  const [payoutModeTab, setPayoutModeTab] = useState('INSTANT'); // 'INSTANT' | 'MANUAL'
   const [paymentAmount, setPaymentAmount] = useState('');
   const [paymentMode, setPaymentMode] = useState('NEFT');
   const [transactionRef, setTransactionRef] = useState('');
@@ -194,6 +195,44 @@ const FpoSettlementsTab = ({ fpoProfile }) => {
       fetchSettlements();
     } catch (err) {
       console.error('Error recording payment:', err);
+      setPayError(err.response?.data?.error?.message || err.response?.data?.message || err.message);
+    } finally {
+      setRecordingPayment(false);
+    }
+  };
+
+  // Instant Payout (Phase 9 Webhook Trigger)
+  const handleInstantPayout = async (e) => {
+    e.preventDefault();
+    if (!selectedSettlementForPay) return;
+
+    const amt = parseFloat(paymentAmount);
+    if (isNaN(amt) || amt <= 0) {
+      setPayError('Please enter a valid positive payout amount.');
+      return;
+    }
+
+    if (amt > (selectedSettlementForPay.outstandingAmount + 0.01)) {
+      setPayError(`Payout cannot exceed outstanding balance of ₹${selectedSettlementForPay.outstandingAmount.toFixed(2)}.`);
+      return;
+    }
+
+    setRecordingPayment(true);
+    setPayError(null);
+
+    try {
+      const idempotencyKey = `PAY-${selectedSettlementForPay.id.slice(0, 8)}-${Date.now()}`;
+      const res = await api.post(`/fpo/settlements/${selectedSettlementForPay.id}/instant-payout`, {
+        amount: amt,
+        idempotencyKey,
+        notes: paymentNotes.trim() || undefined
+      });
+
+      alert(res.data?.data?.message || 'Instant Webhook Payout Cleared! Auto-UTR recorded.');
+      setPaymentModalOpen(false);
+      fetchSettlements();
+    } catch (err) {
+      console.error('Error executing instant payout:', err);
       setPayError(err.response?.data?.error?.message || err.response?.data?.message || err.message);
     } finally {
       setRecordingPayment(false);
@@ -719,11 +758,37 @@ const FpoSettlementsTab = ({ fpoProfile }) => {
               </div>
             </div>
 
-            <form onSubmit={handleRecordPayment} className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {/* PAYOUT MODE TABS */}
+            <div className="flex border-b border-slate-200">
+              <button
+                type="button"
+                onClick={() => setPayoutModeTab('INSTANT')}
+                className={`flex-1 pb-2.5 text-xs font-bold border-b-2 transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                  payoutModeTab === 'INSTANT'
+                    ? 'border-[#07875B] text-[#07875B]'
+                    : 'border-transparent text-slate-400 hover:text-slate-600'
+                }`}
+              >
+                <span>⚡ Instant Payout (Auto-UTR)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPayoutModeTab('MANUAL')}
+                className={`flex-1 pb-2.5 text-xs font-bold border-b-2 transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                  payoutModeTab === 'MANUAL'
+                    ? 'border-[#07875B] text-[#07875B]'
+                    : 'border-transparent text-slate-400 hover:text-slate-600'
+                }`}
+              >
+                <span>Manual Bank UTR</span>
+              </button>
+            </div>
+
+            {payoutModeTab === 'INSTANT' ? (
+              <form onSubmit={handleInstantPayout} className="space-y-4">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Amount to Disburse (₹) *
+                    Instant Disbursal Amount (₹) *
                   </label>
                   <input
                     type="number"
@@ -733,86 +798,158 @@ const FpoSettlementsTab = ({ fpoProfile }) => {
                     value={paymentAmount}
                     onChange={(e) => setPaymentAmount(e.target.value)}
                     required
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
+                  <p className="text-[10px] text-slate-500 mt-1">
+                    Max payable balance: ₹{selectedSettlementForPay.outstandingAmount.toFixed(2)}
+                  </p>
+                </div>
+
+                <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-1 text-xs">
+                  <div className="flex items-center gap-1.5 font-bold text-emerald-800">
+                    <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                    <span>RazorpayX / NPCI Webhook Payout Mode</span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 leading-relaxed">
+                    Auto-generates a cryptographic UTR, verifies settlement idempotency, and immediately clears the disbursement on the farmer’s live ledger.
+                  </p>
                 </div>
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Payment Mode *
+                    Payout Memo (Optional)
                   </label>
-                  <select
-                    value={paymentMode}
-                    onChange={(e) => setPaymentMode(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                  >
-                    <option value="NEFT">NEFT Bank Transfer</option>
-                    <option value="RTGS">RTGS Real-Time Transfer</option>
-                    <option value="UPI">UPI Instant Payment</option>
-                    <option value="BANK_TRANSFER">Direct Core Banking</option>
-                    <option value="CHEQUE">Bank Cheque</option>
-                    <option value="CASH">Direct Cash (Voucher Verified)</option>
-                  </select>
+                  <input
+                    type="text"
+                    placeholder="e.g. Automated seasonal harvest clearance"
+                    value={paymentNotes}
+                    onChange={(e) => setPaymentNotes(e.target.value)}
+                    className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:outline-none"
+                  />
                 </div>
-              </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Bank Reference / UTR Number / Cheque # *
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. UTR123456789012 or CHQ-409821"
-                  value={transactionRef}
-                  onChange={(e) => setTransactionRef(e.target.value)}
-                  required
-                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-                <p className="text-[10px] text-slate-400 mt-1">
-                  Audit mandate: Duplicate transaction references are rejected to prevent double-crediting.
-                </p>
-              </div>
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setPaymentModalOpen(false)}
+                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={recordingPayment}
+                    className="px-5 py-2 bg-[#07875B] hover:bg-[#066e4a] text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-50"
+                  >
+                    {recordingPayment ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        <span>Clearing Payout…</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>⚡ Disburse Instantly</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <form onSubmit={handleRecordPayment} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Amount to Disburse (₹) *
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="1"
+                      max={selectedSettlementForPay.outstandingAmount}
+                      value={paymentAmount}
+                      onChange={(e) => setPaymentAmount(e.target.value)}
+                      required
+                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Notes / Voucher Memo (Optional)
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. Batch payout via HDFC Corporate Banking"
-                  value={paymentNotes}
-                  onChange={(e) => setPaymentNotes(e.target.value)}
-                  className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:outline-none"
-                />
-              </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Payment Mode *
+                    </label>
+                    <select
+                      value={paymentMode}
+                      onChange={(e) => setPaymentMode(e.target.value)}
+                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    >
+                      <option value="NEFT">NEFT Bank Transfer</option>
+                      <option value="RTGS">RTGS Real-Time Transfer</option>
+                      <option value="UPI">UPI Instant Payment</option>
+                      <option value="BANK_TRANSFER">Direct Core Banking</option>
+                      <option value="CHEQUE">Bank Cheque</option>
+                      <option value="CASH">Direct Cash (Voucher Verified)</option>
+                    </select>
+                  </div>
+                </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setPaymentModalOpen(false)}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={recordingPayment}
-                  className="px-5 py-2 bg-[#07875B] hover:bg-[#066e4a] text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-50"
-                >
-                  {recordingPayment ? (
-                    <>
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                      <span>Recording…</span>
-                    </>
-                  ) : (
-                    <>
-                      <CreditCard className="w-3.5 h-3.5" />
-                      <span>Record Payment Proof</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Bank Reference / UTR Number / Cheque # *
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. UTR123456789012 or CHQ-409821"
+                    value={transactionRef}
+                    onChange={(e) => setTransactionRef(e.target.value)}
+                    required
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                  <p className="text-[10px] text-slate-400 mt-1">
+                    Audit mandate: Duplicate transaction references are rejected to prevent double-crediting.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Notes / Voucher Memo (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Batch payout via HDFC Corporate Banking"
+                    value={paymentNotes}
+                    onChange={(e) => setPaymentNotes(e.target.value)}
+                    className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setPaymentModalOpen(false)}
+                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={recordingPayment}
+                    className="px-5 py-2 bg-[#07875B] hover:bg-[#066e4a] text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-50"
+                  >
+                    {recordingPayment ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        <span>Recording…</span>
+                      </>
+                    ) : (
+                      <>
+                        <CreditCard className="w-3.5 h-3.5" />
+                        <span>Record Payment Proof</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}

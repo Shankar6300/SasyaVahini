@@ -14,10 +14,29 @@ const {
   createProduceSchema,
   updateProduceSchema,
   acceptPartialContributionSchema,
-  rejectContributionSchema
+  rejectContributionSchema,
+  createCreditApplicationSchema,
+  createProduceListingSchema,
+  updateProduceListingSchema,
+  respondDirectOrderSchema,
+  directOrderQualityAssaySchema
 } = require('../schemas/farmer.schema');
 
 const farmerOnly = [authenticate, requireRole(['FARMER', 'ADMIN'])];
+
+
+// Produce Listings (Member 1 Upgrades)
+router.get('/listings', farmerOnly, farmerController.getMyProduce);
+router.post('/listings', farmerOnly, validate(createProduceListingSchema), farmerController.addProduce);
+router.patch('/listings/:id', farmerOnly, validate(updateProduceListingSchema), farmerController.updateProduce);
+router.put('/listings/:id', farmerOnly, validate(updateProduceListingSchema), farmerController.updateProduce);
+
+// Direct Buyer Orders (Member 1 Upgrades)
+router.get('/direct-orders', farmerOnly, farmerController.getFarmerDirectOrders);
+router.get('/direct-orders/:orderId', farmerOnly, farmerController.getFarmerDirectOrderById);
+router.patch('/direct-orders/:orderId/respond', farmerOnly, validate(respondDirectOrderSchema), farmerController.respondDirectOrder);
+router.post('/direct-orders/:orderId/assay', farmerOnly, validate(directOrderQualityAssaySchema), farmerController.recordDirectOrderQualityAssay);
+router.post('/direct-orders/:orderId/request-delivery', farmerOnly, farmerController.requestDirectOrderDelivery);
 
 // Batch / Produce CRUD
 router.get('/batches', farmerOnly, farmerController.getMyProduce);
@@ -66,5 +85,12 @@ router.get('/pickups', farmerOnly, farmerController.getMyPickups);
 
 // Phase 7: Farmer Settlements & Financial Ledger
 router.get('/settlements', farmerOnly, farmerController.getMySettlements);
+
+// Phase 8: Quality Assaying & Inspection Certificate
+router.get('/contributions/:contributionId/assay', farmerOnly, farmerController.getContributionAssayCertificate);
+
+// Phase 9: Farmer Credit Scorecard & Seasonal Input Loans
+router.get('/credit-profile', farmerOnly, farmerController.getFarmerCreditProfile);
+router.post('/credit-applications', farmerOnly, validate(createCreditApplicationSchema), farmerController.submitCreditApplication);
 
 module.exports = router;

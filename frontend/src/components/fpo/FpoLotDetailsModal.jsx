@@ -4,8 +4,10 @@ import api from '../../services/api';
 import {
   Package, X, UserCheck, MapPin, Calendar, Clock, DollarSign,
   ShieldCheck, AlertCircle, RefreshCw, CheckCircle2, ChevronRight,
-  SlidersHorizontal, History, Tag, Building
+  SlidersHorizontal, History, Tag, Building, Award
 } from 'lucide-react';
+import FpoQualityAssayModal from './FpoQualityAssayModal';
+import FpoInspectionCertificateModal from './FpoInspectionCertificateModal';
 
 const FpoLotDetailsModal = ({ isOpen, onClose, lotId, onLotUpdated }) => {
   const { t } = useTranslation();
@@ -16,6 +18,10 @@ const FpoLotDetailsModal = ({ isOpen, onClose, lotId, onLotUpdated }) => {
 
   // Status transition state
   const [selectedStatus, setSelectedStatus] = useState('');
+
+  // Phase 8: Assay & Certificate modals
+  const [assayModalOpen, setAssayModalOpen] = useState(false);
+  const [certModalOpen, setCertModalOpen] = useState(false);
 
   // Allocation modal state
   const [allocating, setAllocating] = useState(false);
@@ -363,7 +369,31 @@ const FpoLotDetailsModal = ({ isOpen, onClose, lotId, onLotUpdated }) => {
               </div>
 
               {/* Action Buttons */}
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Phase 8 Quality Assay Action */}
+                {!['ALLOCATED', 'FULFILLED', 'SHIPPED', 'CANCELLED'].includes(lotData.status) && (
+                  <button
+                    type="button"
+                    onClick={() => setAssayModalOpen(true)}
+                    className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center gap-1.5 shadow-xs"
+                  >
+                    <Award className="w-3.5 h-3.5" />
+                    <span>{t('fpo.recordQualityAssay', 'Record Quality Assay')}</span>
+                  </button>
+                )}
+
+                {/* Phase 8 View Certificate Action */}
+                {['TESTED', 'READY_FOR_SALE', 'ALLOCATED', 'FULFILLED'].includes(lotData.status) && (
+                  <button
+                    type="button"
+                    onClick={() => setCertModalOpen(true)}
+                    className="px-3.5 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center gap-1.5"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>{t('fpo.viewCertificate', 'Inspection Certificate')}</span>
+                  </button>
+                )}
+
                 {lotData.status !== 'CANCELLED' && lotData.status !== 'FULFILLED' && (
                   <>
                     <button
@@ -390,6 +420,24 @@ const FpoLotDetailsModal = ({ isOpen, onClose, lotId, onLotUpdated }) => {
 
           </div>
         ) : null}
+
+        {/* Phase 8 Quality Assay Modal */}
+        <FpoQualityAssayModal
+          isOpen={assayModalOpen}
+          onClose={() => setAssayModalOpen(false)}
+          lot={lotData}
+          onAssayRecorded={() => {
+            fetchLotDetails();
+            if (onLotUpdated) onLotUpdated();
+          }}
+        />
+
+        {/* Phase 8 Digital Inspection Certificate Modal */}
+        <FpoInspectionCertificateModal
+          isOpen={certModalOpen}
+          onClose={() => setCertModalOpen(false)}
+          lotId={lotData?.id}
+        />
 
       </div>
     </div>

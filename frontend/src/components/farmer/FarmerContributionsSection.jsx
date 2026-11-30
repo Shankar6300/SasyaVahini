@@ -4,8 +4,9 @@ import api from '../../services/api';
 import {
   Handshake, CheckCircle2, XCircle, Clock, AlertCircle, Building,
   Package, DollarSign, Calendar, RefreshCw, ChevronRight, Check, X,
-  ShieldCheck, ArrowRight, HelpCircle
+  ShieldCheck, ArrowRight, HelpCircle, Award, FileText
 } from 'lucide-react';
+import FarmerContributionAssayModal from './FarmerContributionAssayModal';
 
 const FarmerContributionsSection = ({ user, onContributionAction }) => {
   const { t } = useTranslation();
@@ -19,6 +20,10 @@ const FarmerContributionsSection = ({ user, onContributionAction }) => {
   const [partialModalReq, setPartialModalReq] = useState(null);
   const [partialQty, setPartialQty] = useState('');
   const [partialError, setPartialError] = useState('');
+
+  // Quality Assay Certificate Modal
+  const [selectedContributionId, setSelectedContributionId] = useState(null);
+  const [assayModalOpen, setAssayModalOpen] = useState(false);
 
   const fetchContributions = async () => {
     setLoading(true);
@@ -364,6 +369,7 @@ const FarmerContributionsSection = ({ user, onContributionAction }) => {
                     <th className="py-3 px-4">{t('farmer.requestedVsConfirmed', 'Requested / Confirmed')}</th>
                     <th className="py-3 px-4">{t('farmer.price', 'Price')}</th>
                     <th className="py-3 px-4">{t('farmer.status', 'Status')}</th>
+                    <th className="py-3 px-4">{t('farmer.qualityAssay', 'Quality Grade')}</th>
                     <th className="py-3 px-4">{t('farmer.date', 'Date')}</th>
                   </tr>
                 </thead>
@@ -392,6 +398,49 @@ const FarmerContributionsSection = ({ user, onContributionAction }) => {
                           <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${statusColor}`}>
                             {req.status}
                           </span>
+                        </td>
+                        <td className="py-3 px-4">
+                          {req.assayGrade ? (
+                            <div className="space-y-1">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                <Award className="w-3 h-3 text-emerald-600" />
+                                {req.assayGrade}
+                              </span>
+                              {req.contributionId && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedContributionId(req.contributionId);
+                                    setAssayModalOpen(true);
+                                  }}
+                                  className="block text-[10px] font-bold text-emerald-700 hover:text-emerald-900 underline cursor-pointer"
+                                >
+                                  {t('farmer.viewCertificate', 'View Certificate')}
+                                </button>
+                              )}
+                            </div>
+                          ) : req.status === 'ACCEPTED' || req.status === 'PARTIALLY_ACCEPTED' ? (
+                            <div className="space-y-1">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                <Clock className="w-3 h-3 text-amber-600" />
+                                {t('farmer.assayPending', 'Assay Pending')}
+                              </span>
+                              {req.contributionId && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedContributionId(req.contributionId);
+                                    setAssayModalOpen(true);
+                                  }}
+                                  className="block text-[10px] text-slate-500 hover:text-slate-700 underline cursor-pointer"
+                                >
+                                  {t('farmer.checkStatus', 'Check Status')}
+                                </button>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-slate-400 text-[11px]">-</span>
+                          )}
                         </td>
                         <td className="py-3 px-4 text-slate-400 text-[11px]">
                           {new Date(req.createdAt).toLocaleDateString()}
@@ -496,6 +545,16 @@ const FarmerContributionsSection = ({ user, onContributionAction }) => {
           </div>
         </div>
       )}
+
+      {/* Quality Assay Certificate Modal */}
+      <FarmerContributionAssayModal
+        isOpen={assayModalOpen}
+        onClose={() => {
+          setAssayModalOpen(false);
+          setSelectedContributionId(null);
+        }}
+        contributionId={selectedContributionId}
+      />
 
     </div>
   );
