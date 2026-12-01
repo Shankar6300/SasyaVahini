@@ -117,20 +117,30 @@ const PUNE_FLEET = [
 async function seedLogistics(prisma) {
   console.log('🚚 Seeding Logistics Fleet (Pune Agricultural Zone)...');
 
-  // Find or create logistics provider profile
-  let logisticsProfile = await prisma.logisticsProfile.findFirst();
+  // Personal vehicle-owner demo account gets exactly one vehicle.
+  const demoLogistics = await prisma.user.findUnique({
+    where: { email: 'logistics@demo.sasyavahini.in' },
+    include: { logisticsProfile: true },
+  });
+  let logisticsProfile = demoLogistics?.logisticsProfile || null;
 
   if (!logisticsProfile) {
-    const defaultUser = await prisma.user.findFirst({ where: { role: 'LOGISTICS' } });
-    if (defaultUser) {
-      logisticsProfile = await prisma.logisticsProfile.create({
-        data: {
-          userId: defaultUser.id,
-          companyName: 'SasyaVahini Express Fleet Pune',
+    const fallbackUser = await prisma.user.findFirst({ where: { role: 'LOGISTICS' } });
+    if (fallbackUser) {
+      logisticsProfile = await prisma.logisticsProfile.upsert({
+        where: { userId: fallbackUser.id },
+        update: {},
+        create: {
+          userId: fallbackUser.id,
+          partnerType: 'VEHICLE_OWNER',
+          ownerName: fallbackUser.name,
+          companyName: `${fallbackUser.name} Logistics`,
           licenseNo: 'MH-TRP-2026-PUNE01',
           serviceStates: ['Maharashtra'],
           serviceDistricts: ['Pune', 'Satara', 'Ahmednagar', 'Nashik'],
           licenseVerified: true,
+          verificationStatus: 'VERIFIED',
+          verifiedAt: new Date(),
         },
       });
     }
@@ -141,35 +151,97 @@ async function seedLogistics(prisma) {
     return;
   }
 
-  for (const veh of PUNE_FLEET) {
-    await prisma.vehicle.upsert({
-      where: { vehicleNumber: veh.vehicleNumber },
-      update: {
-        capacityKg: veh.capacityKg,
-        driverName: veh.driverName,
-        driverPhone: veh.driverPhone,
-        currentLatitude: veh.currentLatitude,
-        currentLongitude: veh.currentLongitude,
-        status: 'AVAILABLE',
-      },
-      create: {
-        logisticsId: logisticsProfile.id,
-        vehicleNumber: veh.vehicleNumber,
-        vehicleType: veh.vehicleType,
-        capacityKg: veh.capacityKg,
-        driverName: veh.driverName,
-        driverPhone: veh.driverPhone,
-        status: 'AVAILABLE',
-        currentLatitude: veh.currentLatitude,
-        currentLongitude: veh.currentLongitude,
-        lastLocationAt: new Date(),
-        rcVerified: true,
-        insuranceVerified: true,
-      },
-    });
-  }
+  const demoVehicle = PUNE_FLEET[0];
+  const vehicle = await prisma.vehicle.upsert({
+    where: { vehicleNumber: demoVehicle.vehicleNumber },
+    update: {
+      logisticsId: logisticsProfile.id,
+      vehicleType: 'Refrigerated',
+      capacityKg: demoVehicle.capacityKg,
+      driverName: demoVehicle.driverName,
+      driverPhone: demoVehicle.driverPhone,
+      make: 'Tata',
+      model: 'Intra V30',
+      manufacturingYear: 2023,
+      category: 'MCV',
+      fuelType: 'DIESEL',
+      gvwKg: 3490,
+      mileageKmpl: 14.5,
+      dimensions: '14ft x 6ft x 6ft',
+      isRefrigerated: true,
+      minTempC: 8,
+      maxTempC: 16,
+      baseHub: 'Chakan Agri Hub',
+      operatingDistricts: ['Pune', 'Nashik', 'Satara'],
+      currentLatitude: demoVehicle.currentLatitude,
+      currentLongitude: demoVehicle.currentLongitude,
+      lastLocationAt: new Date(),
+      status: 'AVAILABLE',
+      isOnline: true,
+      perKmRate: 24.0,
+      baseFare: 800.0,
+      rcVerified: true,
+      insuranceVerified: true,
+      fitnessVerified: true,
+      permitVerified: true,
+      pucVerified: true,
+      taxVerified: true,
+      verificationStatus: 'VERIFIED',
+      verifiedAt: new Date(),
+      adminRemarks: 'Demo vehicle verified with complete sample statutory documents.',
+    },
+    create: {
+      logisticsId: logisticsProfile.id,
+      vehicleNumber: demoVehicle.vehicleNumber,
+      vehicleType: 'Refrigerated',
+      capacityKg: demoVehicle.capacityKg,
+      driverName: demoVehicle.driverName,
+      driverPhone: demoVehicle.driverPhone,
+      make: 'Tata',
+      model: 'Intra V30',
+      manufacturingYear: 2023,
+      category: 'MCV',
+      fuelType: 'DIESEL',
+      gvwKg: 3490,
+      mileageKmpl: 14.5,
+      dimensions: '14ft x 6ft x 6ft',
+      isRefrigerated: true,
+      minTempC: 8,
+      maxTempC: 16,
+      baseHub: 'Chakan Agri Hub',
+      operatingDistricts: ['Pune', 'Nashik', 'Satara'],
+      status: 'AVAILABLE',
+      isOnline: true,
+      perKmRate: 24.0,
+      baseFare: 800.0,
+      currentLatitude: demoVehicle.currentLatitude,
+      currentLongitude: demoVehicle.currentLongitude,
+      lastLocationAt: new Date(),
+      rcVerified: true,
+      insuranceVerified: true,
+      fitnessVerified: true,
+      permitVerified: true,
+      pucVerified: true,
+      taxVerified: true,
+      verificationStatus: 'VERIFIED',
+      verifiedAt: new Date(),
+      adminRemarks: 'Demo vehicle verified with complete sample statutory documents.',
+    },
+  });
 
-  console.log(`✅ Seeded ${PUNE_FLEET.length} vehicles across Pune hubs (Chakan, Manchar, Junnar, etc.).\n`);
+  await prisma.vehicleDocument.deleteMany({ where: { vehicleId: vehicle.id } });
+  await prisma.vehicleDocument.createMany({
+    data: [
+      { vehicleId: vehicle.id, docType: 'RC', docNumber: 'MH-12-QX-4012-RC-DEMO', fileUrl: 'https://example.com/sample/mh12qx4012-rc.pdf', expiryDate: new Date('2029-12-31'), verificationStatus: 'VERIFIED', verifiedAt: new Date(), adminRemarks: 'Sample RC verified for demo.' },
+      { vehicleId: vehicle.id, docType: 'INSURANCE', docNumber: 'COMM-INS-44910-DEMO', fileUrl: 'https://example.com/sample/mh12qx4012-insurance.pdf', expiryDate: new Date('2027-11-30'), verificationStatus: 'VERIFIED', verifiedAt: new Date(), adminRemarks: 'Sample insurance verified for demo.' },
+      { vehicleId: vehicle.id, docType: 'PUC', docNumber: 'PUC-MH-88129-DEMO', fileUrl: 'https://example.com/sample/mh12qx4012-puc.pdf', expiryDate: new Date('2027-05-31'), verificationStatus: 'VERIFIED', verifiedAt: new Date(), adminRemarks: 'Sample PUC verified for demo.' },
+      { vehicleId: vehicle.id, docType: 'FITNESS', docNumber: 'FIT-MH-33120-DEMO', fileUrl: 'https://example.com/sample/mh12qx4012-fitness.pdf', expiryDate: new Date('2027-08-31'), verificationStatus: 'VERIFIED', verifiedAt: new Date(), adminRemarks: 'Sample fitness certificate verified for demo.' },
+      { vehicleId: vehicle.id, docType: 'PERMIT', docNumber: 'PERMIT-MH-4491-DEMO', fileUrl: 'https://example.com/sample/mh12qx4012-permit.pdf', expiryDate: new Date('2029-12-31'), verificationStatus: 'VERIFIED', verifiedAt: new Date(), adminRemarks: 'Sample goods permit verified for demo.' },
+      { vehicleId: vehicle.id, docType: 'ROAD_TAX', docNumber: 'MV-TAX-2026-27-DEMO', fileUrl: 'https://example.com/sample/mh12qx4012-road-tax.pdf', expiryDate: new Date('2027-03-31'), verificationStatus: 'VERIFIED', verifiedAt: new Date(), adminRemarks: 'Sample road-tax receipt verified for demo.' },
+    ],
+  });
+
+  console.log(`✅ Seeded one verified refrigerated vehicle for the personal logistics demo account: ${demoVehicle.vehicleNumber}\n`);
 }
 
 module.exports = {

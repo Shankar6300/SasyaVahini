@@ -17,6 +17,8 @@ import {
   clearSession,
   getRefreshToken,
   setPreviewSession,
+  getPreviewPersona,
+  setPreviewPersona,
 } from '../services/auth.storage';
 
 // ─── State & Actions ──────────────────────────────────────────────────────
@@ -27,12 +29,31 @@ const initialState = {
   error: null,
 };
 
-const DEV_PREVIEW_USER = {
-  id: 'dev-logistics-preview',
-  name: 'Logistics Preview User',
-  email: 'logistics-preview@local.test',
-  role: 'LOGISTICS',
+const PERSONA_USERS = {
+  VEHICLE_OWNER: {
+    id: 'dev-logistics-owner',
+    name: 'Ramesh Patil',
+    email: 'owner_7434@logistics.in',
+    role: 'LOGISTICS',
+    partnerType: 'VEHICLE_OWNER',
+  },
+  INDIVIDUAL_DRIVER: {
+    id: 'dev-logistics-driver',
+    name: 'Santosh Gaikwad',
+    email: 'driver_5029@logistics.in',
+    role: 'LOGISTICS',
+    partnerType: 'INDIVIDUAL_DRIVER',
+  },
+  FLEET_OPERATOR: {
+    id: 'dev-logistics-org',
+    name: 'Sahyadri Agro Logistics Pvt Ltd',
+    email: 'dispatch@sahyadrifleet.in',
+    role: 'LOGISTICS',
+    partnerType: 'FLEET_OPERATOR',
+  },
 };
+
+const DEV_PREVIEW_USER = PERSONA_USERS.VEHICLE_OWNER;
 
 const AUTH_ACTIONS = {
   RESTORE_START:  'RESTORE_START',
@@ -77,6 +98,10 @@ export function AuthProvider({ children }) {
       const refreshToken = getRefreshToken();
 
       if (storedUser && (accessToken || refreshToken)) {
+        if (import.meta.env.DEV && accessToken === 'preview_access_token_dev') {
+          dispatch({ type: AUTH_ACTIONS.RESTORE_DONE, payload: storedUser });
+          return;
+        }
         // If access token exists, validate it with /me
         try {
           const { data } = await api.get('/auth/me');
@@ -107,13 +132,58 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
-  const previewLogin = useCallback(() => {
+  const requestOtp = useCallback(async (phone, purpose = 'LOGIN') => {
+    const { data } = await api.post('/auth/otp/request', { phone, purpose });
+    return data.data;
+  }, []);
+
+  const loginWithOtp = useCallback(async (phone, code) => {
+    dispatch({ type: AUTH_ACTIONS.CLEAR_ERROR });
+    try {
+      const { data } = await api.post('/auth/otp/login', { phone, code });
+      const { user, accessToken, refreshToken } = data.data;
+      setTokens(accessToken, refreshToken);
+      setStoredUser(user);
+      dispatch({ type: AUTH_ACTIONS.LOGIN_SUCCESS, payload: user });
+      return user;
+    } catch (err) {
+      dispatch({ type: AUTH_ACTIONS.SET_ERROR, payload: err.message });
+      throw err;
+    }
+  }, []);
+
+  const previewLogin = useCallback((input = 'transporter@sasyavahini.in', customName = null) => {
     if (!import.meta.env.DEV) {
       throw new Error('Logistics preview is only available in development.');
     }
-    setPreviewSession();
-    dispatch({ type: AUTH_ACTIONS.LOGIN_SUCCESS, payload: DEV_PREVIEW_USER });
-    return DEV_PREVIEW_USER;
+    let personaUser;
+    if (typeof input === 'string' && input.includes('@')) {
+      const emailPrefix = input.split('@')[0].replace(/[._-]/g, ' ');
+      const cleanName = customName || (emailPrefix.charAt(0).toUpperCase() + emailPrefix.slice(1));
+      personaUser = {
+        id: `usr_preview_${input.replace(/[^a-zA-Z0-9]/g, '_')}`,
+        name: cleanName,
+        email: input,
+        role: 'LOGISTICS',
+        partnerType: 'VEHICLE_OWNER',
+      };
+      setPreviewSession('VEHICLE_OWNER');
+    } else {
+      const persona = input || 'VEHICLE_OWNER';
+      personaUser = PERSONA_USERS[persona] || PERSONA_USERS.VEHICLE_OWNER;
+      setPreviewSession(persona);
+    }
+    setTokens('preview_access_token_dev', 'preview_refresh_token_dev');
+    setStoredUser(personaUser);
+    dispatch({ type: AUTH_ACTIONS.LOGIN_SUCCESS, payload: personaUser });
+    return personaUser;
+  }, []);
+
+  const switchPreviewPersona = useCallback((persona) => {
+    const personaUser = PERSONA_USERS[persona] || PERSONA_USERS.VEHICLE_OWNER;
+    setPreviewPersona(persona);
+    dispatch({ type: AUTH_ACTIONS.LOGIN_SUCCESS, payload: personaUser });
+    return personaUser;
   }, []);
 
   const register = useCallback(async (formData) => {
@@ -148,7 +218,10 @@ export function AuthProvider({ children }) {
       value={{
         ...state,
         login,
+        requestOtp,
+        loginWithOtp,
         previewLogin,
+        switchPreviewPersona,
         register,
         logout,
         clearError,
