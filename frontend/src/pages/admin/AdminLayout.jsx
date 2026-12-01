@@ -13,6 +13,8 @@ import {
   Shield,
   Activity,
   Lock,
+  Microscope,
+  Sliders,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import RoleBadge from '../../components/RoleBadge';
@@ -23,13 +25,19 @@ const ADMIN_NAVIGATION = [
     path: '/admin',
     end: true,
     icon: LayoutDashboard,
-    description: 'System health, KPIs & metrics',
+    description: 'GMV, Price Realization & Spoilage Saved',
   },
   {
     name: 'User & KYC Governance',
     path: '/admin/users',
     icon: Users,
-    description: 'Farmer, FPO, Buyer & Transporter verification',
+    description: 'Farmer, FPO, Buyer & Transporter KYC',
+  },
+  {
+    name: 'Quality Assay & Inspectors',
+    path: '/admin/quality-assays',
+    icon: Microscope,
+    description: 'Field graders, moisture audit & anomalies',
   },
   {
     name: 'Commercial Fleet & Drivers',
@@ -38,16 +46,22 @@ const ADMIN_NAVIGATION = [
     description: 'DoCA RTO, insurance & permit queue',
   },
   {
-    name: 'Dispute Arbitration',
+    name: 'Dispute & Escrow Center',
     path: '/admin/disputes',
     icon: Scale,
-    description: 'Quality, weight discrepancy & escrow settlement',
+    description: '360° logs, assay proof & escrow override',
+  },
+  {
+    name: 'Rate Card & Guardrails',
+    path: '/admin/governance-config',
+    icon: Sliders,
+    description: 'Commission caps, freight & MSP floors',
   },
   {
     name: 'Audit Trail & Compliance',
     path: '/admin/audit-logs',
     icon: FileText,
-    description: 'Security, financial & role audit logs',
+    description: 'Security, financial & config audit logs',
   },
 ];
 
