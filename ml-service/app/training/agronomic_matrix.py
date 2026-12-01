@@ -38,6 +38,19 @@ INDIAN_FESTIVALS = [
     {"name": "Navratri / Dussehra", "date": "2026-10-11", "duration_days": 10, "surge_crops": ["Potato", "Tomato", "Banana", "Fruit"], "default_surge": 1.35},
     {"name": "Diwali / Dhanteras", "date": "2026-11-08", "duration_days": 5, "surge_crops": ["Onion", "Potato", "Tomato", "Banana", "Wheat"], "default_surge": 1.45},
     {"name": "Winter Wedding Season", "date": "2026-11-20", "duration_days": 25, "surge_crops": ["Tomato", "Onion", "Potato", "Cauliflower", "Chilli"], "default_surge": 1.30},
+
+    # 2027 (for live inference forward continuity)
+    {"name": "Makar Sankranti / Pongal", "date": "2027-01-14", "duration_days": 3, "surge_crops": ["Sugarcane", "Rice", "Banana", "Vegetables"], "default_surge": 1.25},
+    {"name": "Maha Shivratri", "date": "2027-03-06", "duration_days": 2, "surge_crops": ["Banana", "Potato", "Fruit"], "default_surge": 1.20},
+    {"name": "Eid-ul-Fitr", "date": "2027-03-10", "duration_days": 3, "surge_crops": ["Onion", "Tomato", "Chilli", "Rice"], "default_surge": 1.30},
+    {"name": "Holi", "date": "2027-03-22", "duration_days": 2, "surge_crops": ["Wheat", "Vegetables", "Tomato", "Onion"], "default_surge": 1.20},
+    {"name": "Ugadi / Gudi Padwa", "date": "2027-04-07", "duration_days": 2, "surge_crops": ["Banana", "Grapes", "Vegetables", "Mango"], "default_surge": 1.30},
+    {"name": "Summer Wedding Season", "date": "2027-05-01", "duration_days": 30, "surge_crops": ["Tomato", "Onion", "Potato", "Cauliflower", "Rice"], "default_surge": 1.25},
+    {"name": "Bakrid / Eid-ul-Adha", "date": "2027-05-17", "duration_days": 3, "surge_crops": ["Onion", "Tomato", "Chilli", "Rice"], "default_surge": 1.35},
+    {"name": "Ganesh Chaturthi", "date": "2027-09-04", "duration_days": 10, "surge_crops": ["Banana", "Grapes", "Pomegranate", "Vegetables"], "default_surge": 1.40},
+    {"name": "Navratri / Dussehra", "date": "2027-10-01", "duration_days": 10, "surge_crops": ["Potato", "Tomato", "Banana", "Fruit"], "default_surge": 1.35},
+    {"name": "Diwali / Dhanteras", "date": "2027-10-29", "duration_days": 5, "surge_crops": ["Onion", "Potato", "Tomato", "Banana", "Wheat"], "default_surge": 1.45},
+    {"name": "Winter Wedding Season", "date": "2027-11-20", "duration_days": 25, "surge_crops": ["Tomato", "Onion", "Potato", "Cauliflower", "Chilli"], "default_surge": 1.30},
 ]
 
 # Pre-parse festival datetime objects once for high-throughput vectorized/loop evaluation
@@ -66,35 +79,54 @@ def calculate_fourier_harmonics(dt: datetime) -> dict:
     }
 
 
+def calculate_festival_proximity(dt: datetime, crop: str) -> Tuple[float, Optional[str], float, float]:
+    """
+    Computes Gaussian proximity festival demand surge multiplier M_fest(t) along
+    with deterministic signed lead/lag ramp distances (days_until_festival,
+    days_since_festival) capped at 45 days.
+    """
+    best_multiplier = 1.0
+    active_festival = None
+    min_days_until = 45.0
+    min_days_since = 45.0
+
+    for fest in INDIAN_FESTIVALS:
+        fest_dt = fest.get("_dt") or datetime.strptime(fest["date"], "%Y-%m-%d")
+        delta_days = (dt - fest_dt).days
+        duration = fest["duration_days"]
+
+        # Track days_until (0 during festival, positive before) and days_since (0 during, positive after)
+        if delta_days < 0:
+            min_days_until = min(min_days_until, float(-delta_days))
+        elif 0 <= delta_days <= duration:
+            min_days_until = 0.0
+            min_days_since = 0.0
+        else:
+            min_days_since = min(min_days_since, float(delta_days - duration))
+
+        # Festival surge active window: 5 days pre-festival through duration
+        if -5 <= delta_days <= duration:
+            sigma = max(2.5, duration / 2.0)
+            center = -1.0
+            gaussian_weight = math.exp(-((delta_days - center) ** 2) / (2.0 * (sigma ** 2)))
+
+            surge_potential = fest["default_surge"] if (crop in fest["surge_crops"] or "Vegetables" in fest["surge_crops"]) else 1.10
+            multiplier = 1.0 + (surge_potential - 1.0) * gaussian_weight
+
+            if multiplier > best_multiplier:
+                best_multiplier = multiplier
+                active_festival = fest["name"]
+
+    return round(best_multiplier, 3), active_festival, min_days_until, min_days_since
+
+
 def calculate_festival_multiplier(dt: datetime, crop: str) -> Tuple[float, Optional[str]]:
     """
     Computes Gaussian proximity festival demand surge multiplier M_fest(t).
     Procurement ramps up 5 days prior to festival and peaks during the event.
     """
-    date_str = dt.strftime("%Y-%m-%d")
-    best_multiplier = 1.0
-    active_festival = None
-
-    for fest in INDIAN_FESTIVALS:
-        fest_dt = fest.get("_dt") or datetime.strptime(fest["date"], "%Y-%m-%d")
-        delta_days = (dt - fest_dt).days
-
-        # Festival surge active window: 5 days pre-festival through duration
-        duration = fest["duration_days"]
-        if -5 <= delta_days <= duration:
-            # Gaussian peak centered 1 day before start
-            sigma = max(2.5, duration / 2.0)
-            center = -1.0
-            gaussian_weight = math.exp(-((delta_days - center) ** 2) / (2.0 * (sigma ** 2)))
-            
-            surge_potential = fest["default_surge"] if (crop in fest["surge_crops"] or "Vegetables" in fest["surge_crops"]) else 1.10
-            multiplier = 1.0 + (surge_potential - 1.0) * gaussian_weight
-            
-            if multiplier > best_multiplier:
-                best_multiplier = multiplier
-                active_festival = fest["name"]
-
-    return round(best_multiplier, 3), active_festival
+    best_multiplier, active_festival, _, _ = calculate_festival_proximity(dt, crop)
+    return best_multiplier, active_festival
 
 
 # ─── 2. Agronomic Perishability Matrix (NHB / ICAR Standards) ────────────────

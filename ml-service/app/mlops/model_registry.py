@@ -53,6 +53,8 @@ def backup_current_champion(version: str) -> Path:
         "demand_p50.joblib",
         "demand_p90.joblib",
         "price_model.joblib",
+        "feature_columns.joblib",
+        "cqr_offsets.joblib",
     ]
 
     for art in artifacts:
@@ -89,11 +91,14 @@ def register_new_champion(
 
     new_meta = {
         "version": version,
+        "model_version": version,
         "status": "CHAMPION",
         "promoted_at": datetime.now().isoformat(),
         "trained_records": trained_records,
         "feature_count": feature_count,
         "macro_features_enabled": macro_features_enabled,
+        "target_transform": "log1p(demand)",
+        "price_target_transform": "log1p(price)",
         "metrics": metrics,
         "history": history[-10:], # Keep last 10 historical records
     }

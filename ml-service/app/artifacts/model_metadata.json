@@ -1,17 +1,22 @@
 {
-  "version": "v0.5.0-enterprise-longitudinal-20261111-1347",
+  "version": "0.6.0-walkforward-cqr-multihorizon",
   "status": "CHAMPION",
-  "promoted_at": "2026-11-11T13:48:18.034272",
-  "trained_records": 312000,
-  "feature_count": 102,
+  "promoted_at": "2026-11-25T13:21:34.097304",
+  "trained_records": 435456,
+  "feature_count": 105,
   "macro_features_enabled": true,
   "metrics": {
-    "price_r2": 0.9989,
-    "price_mae": 1.07,
-    "price_mape": 1.78,
-    "cv_r2": 0.9986,
-    "coverage_80": 79.75,
-    "quantile_crossing_rate_pct": 1.2388
+    "price_r2": 0.9938,
+    "price_mae": 2.46,
+    "price_mape": 4.0,
+    "price_wape": 0.0373,
+    "demand_wape": 0.0802,
+    "seasonal_naive_wape": 0.1396,
+    "mean_wql": 0.0512,
+    "cv_avg_wape": 0.092,
+    "coverage_80": 79.85,
+    "raw_coverage_80": 77.9,
+    "quantile_crossing_rate_pct": 0.2874
   },
   "history": [
     {
@@ -24,6 +29,170 @@
         "cv_r2": 0.9989,
         "coverage_80": 77.33
       }
+    },
+    {
+      "version": "v0.5.0-enterprise-longitudinal-20261111-1347",
+      "retired_at": "2026-11-25T13:16:31.508291",
+      "metrics": {
+        "price_r2": 0.9989,
+        "price_mae": 1.07,
+        "price_mape": 1.78,
+        "cv_r2": 0.9986,
+        "coverage_80": 79.75,
+        "quantile_crossing_rate_pct": 1.2388
+      }
     }
-  ]
+  ],
+  "model_version": "0.6.0-walkforward-cqr-multihorizon",
+  "algorithm": "HistGradientBoosting Quantile Regression (P10, P50, P90) + CQR",
+  "trained_at": "2026-11-25T13:21:34.097338",
+  "training_paradigm": "walk-forward chronological split with target-date embargo",
+  "target_transform": "log1p(demand)",
+  "price_target_transform": "log1p(price)",
+  "horizons": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+  ],
+  "num_total_samples": 435456,
+  "num_train_samples": 301728,
+  "num_calibration_samples": 49728,
+  "num_test_samples": 78624,
+  "num_features": 105,
+  "demand_wape": 0.0802,
+  "demand_mae": 758.4,
+  "seasonal_naive_wape": 0.1396,
+  "model_beats_naive": true,
+  "mean_wql": 0.0512,
+  "raw_coverage_80pct": 77.9,
+  "cqr_coverage_80pct": 79.85,
+  "test_coverage_80pct": 79.85,
+  "raw_quantile_crossing_rate_pct": 0.2874,
+  "avg_interval_width_kg": 2488.0,
+  "test_pinball_loss_p10": 0.0179,
+  "test_pinball_loss_p50": 0.0389,
+  "test_pinball_loss_p90": 0.0175,
+  "test_price_r2": 0.9938,
+  "test_price_mae": 2.46,
+  "test_price_rmse": 3.97,
+  "test_price_mape": 4.0,
+  "test_price_wape": 0.0373,
+  "seasonal_naive_price_wape": 0.0566,
+  "per_horizon_metrics": {
+    "h1": {
+      "wape": 0.0621,
+      "naive_wape": 0.1399,
+      "cqr_coverage_pct": 81.57,
+      "avg_width_kg": 2019.6
+    },
+    "h2": {
+      "wape": 0.0727,
+      "naive_wape": 0.1401,
+      "cqr_coverage_pct": 80.75,
+      "avg_width_kg": 2313.3
+    },
+    "h3": {
+      "wape": 0.0806,
+      "naive_wape": 0.1391,
+      "cqr_coverage_pct": 79.63,
+      "avg_width_kg": 2480.5
+    },
+    "h4": {
+      "wape": 0.0842,
+      "naive_wape": 0.1405,
+      "cqr_coverage_pct": 79.6,
+      "avg_width_kg": 2580.5
+    },
+    "h5": {
+      "wape": 0.0854,
+      "naive_wape": 0.1393,
+      "cqr_coverage_pct": 79.07,
+      "avg_width_kg": 2608.6
+    },
+    "h6": {
+      "wape": 0.0881,
+      "naive_wape": 0.1379,
+      "cqr_coverage_pct": 79.58,
+      "avg_width_kg": 2694.0
+    },
+    "h7": {
+      "wape": 0.0887,
+      "naive_wape": 0.1406,
+      "cqr_coverage_pct": 78.76,
+      "avg_width_kg": 2719.2
+    }
+  },
+  "walk_forward_cv": [
+    {
+      "fold": 1,
+      "train_size": 88032,
+      "test_size": 42336,
+      "test_start": "2025-05-30",
+      "test_end": "2025-07-31",
+      "model_wape": 0.0916,
+      "naive_wape": 0.1169,
+      "model_mae": 883.5,
+      "beats_naive": true
+    },
+    {
+      "fold": 2,
+      "train_size": 130368,
+      "test_size": 42336,
+      "test_start": "2025-08-01",
+      "test_end": "2025-10-02",
+      "model_wape": 0.1117,
+      "naive_wape": 0.1734,
+      "model_mae": 1089.5,
+      "beats_naive": true
+    },
+    {
+      "fold": 3,
+      "train_size": 172704,
+      "test_size": 42336,
+      "test_start": "2025-10-03",
+      "test_end": "2025-12-04",
+      "model_wape": 0.0919,
+      "naive_wape": 0.1313,
+      "model_mae": 843.1,
+      "beats_naive": true
+    },
+    {
+      "fold": 4,
+      "train_size": 215040,
+      "test_size": 42336,
+      "test_start": "2025-12-05",
+      "test_end": "2026-02-05",
+      "model_wape": 0.0819,
+      "naive_wape": 0.1261,
+      "model_mae": 740.7,
+      "beats_naive": true
+    },
+    {
+      "fold": 5,
+      "train_size": 257376,
+      "test_size": 41376,
+      "test_start": "2026-02-06",
+      "test_end": "2026-04-09",
+      "model_wape": 0.0831,
+      "naive_wape": 0.1564,
+      "model_mae": 822.5,
+      "beats_naive": true
+    }
+  ],
+  "cv_folds_beating_naive": 5,
+  "cv_avg_model_wape": 0.092,
+  "cv_avg_naive_wape": 0.1408,
+  "cqr_offsets": {
+    "CRITICAL": 0.01253,
+    "DRY_GRAIN": 0.00336,
+    "HIGH": 0.00724,
+    "LOW": 0.00747,
+    "MEDIUM": 0.00343,
+    "NON_PERISHABLE": -0.00039
+  },
+  "data_source": "Official Agmarknet + Maharashtra Onion Arrivals + Open-Meteo (v0.6.0 leakage-free)"
 }

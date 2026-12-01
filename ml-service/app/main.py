@@ -101,10 +101,10 @@ def health_check():
         models_loaded=are_models_loaded(),
         model_version=get_model_version() if are_models_loaded() else None,
         algorithms=[
-            "HistGradientBoosting Quantile Regression (P10, P50, P90)",
-            "Microeconomic Price Elasticity Market Clearing",
-            "Spatial APMC Mandi Road Distance Arbitrage",
-            "Perishability Respiration Decay Velocity Model",
+            "HistGradientBoosting Quantile Regression (P10, P50, P90) on log1p Targets",
+            "Conformalized Quantile Regression (CQR) Distribution-Free Calibration",
+            "Direct Multi-Horizon Forecasting (h = 1..7) + Walk-Forward Validation",
+            "Spatial APMC Arbitrage & Perishability Decay Guardrails",
         ],
     )
 

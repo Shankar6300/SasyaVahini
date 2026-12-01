@@ -219,6 +219,11 @@ def evaluate_system_drift() -> Dict[str, Any]:
         split_idx = int(len(df) * 0.70)
         baseline_df = df.iloc[:split_idx]
         current_df = df.iloc[split_idx:]
+    elif "_date" in df.columns:
+        df = df.sort_values("_date")
+        split_idx = int(len(df) * 0.70)
+        baseline_df = df.iloc[:split_idx]
+        current_df = df.iloc[split_idx:]
     else:
         baseline_df = df.sample(frac=0.70, random_state=42)
         current_df = df.drop(baseline_df.index)

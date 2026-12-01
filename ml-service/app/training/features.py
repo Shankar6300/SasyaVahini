@@ -14,6 +14,7 @@ import pandas as pd
 
 from app.training.agronomic_matrix import (
     calculate_festival_multiplier,
+    calculate_festival_proximity,
     calculate_fourier_harmonics,
     calculate_perishability_depreciation,
 )
@@ -512,6 +513,7 @@ def build_advanced_feature_row(
     diesel_friction_index: Optional[float] = None,
     climate_anomaly_risk: Optional[float] = None,
     macro_buffer_release: Optional[float] = None,
+    horizon_h: Optional[int] = None,
 ) -> dict:
     """
     Constructs a multi-dimensional agricultural feature vector aligned with
@@ -557,8 +559,8 @@ def build_advanced_feature_row(
     if modal_price_lag7 is None:
         modal_price_lag7 = round(base_price * 0.98, 2)
 
-    # 1. Festival Proximity Multiplier & Harmonics
-    fest_mult, fest_name = calculate_festival_multiplier(sample_dt, crop)
+    # 1. Festival Proximity Multiplier, Lead/Lag Ramps & Harmonics
+    fest_mult, fest_name, days_until_fest, days_since_fest = calculate_festival_proximity(sample_dt, crop)
     effective_fest_flag = 1.0 if (festival_period or fest_mult > 1.08) else 0.0
 
     # 2. Fourier harmonics (annual & semi-annual cycles)
@@ -597,6 +599,8 @@ def build_advanced_feature_row(
     # 4. Exogenous signals (weather & festivals)
     row["festival_flag"] = effective_fest_flag
     row["festival_multiplier"] = round(float(fest_mult), 3)
+    row["days_until_festival"] = float(days_until_fest)
+    row["days_since_festival"] = float(days_since_fest)
     row["temperature_celsius"] = round(float(temperature_celsius), 1)
     row["humidity_pct"] = round(float(humidity_pct), 1)
     row["rainfall_mm"] = round(float(rainfall_mm), 1)
@@ -635,7 +639,10 @@ def build_advanced_feature_row(
     row["macro_buffer_release"] = float(macro_buffer_release) if macro_buffer_release is not None else (1.0 if (crop in ("Onion", "Tomato") and modal_price_lag1 > base_price * 1.35) else 0.0)
     row["gravity_transit_cost"] = round(dist_factor * 0.88, 4)
 
-    # 8. One-hot categorical encodings across all 24 crops, 36 districts, 3 seasons
+    # 8. Direct multi-horizon feature (v0.6.0 FIX 4)
+    row["horizon_h"] = float(horizon_h) if horizon_h is not None else 1.0
+
+    # 9. One-hot categorical encodings across all 24 crops, 36 districts, 3 seasons
     for c in KNOWN_CROPS:
         row[f"crop_{c}"] = 1.0 if c == crop else 0.0
     for d in KNOWN_DISTRICTS:
