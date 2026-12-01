@@ -52,7 +52,7 @@ const ACTION_TABS = [
   { key: 'ADMIN', label: 'Admin', actions: ADMIN_ACTIONS_LIST },
 ];
 
-const ENTITY_TYPES = ['ALL', 'User', 'Order', 'ProduceListing', 'Proposal', 'Reservation', 'Vehicle'];
+const ENTITY_TYPES = ['ALL', 'User', 'Order', 'ProduceListing', 'Proposal', 'Reservation', 'Vehicle', 'QualityAssay', 'FieldInspector', 'PlatformConfig'];
 
 /* ── Badge color mapping for action types ──────────────────────────── */
 const actionBadge = (action) => {
