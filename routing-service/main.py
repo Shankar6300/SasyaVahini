@@ -13,12 +13,14 @@ Owner: Member 4
 """
 
 import math
+import os
 from typing import List, Optional, Dict, Any
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from ortools.constraint_solver import routing_enums_pb2
 from ortools.constraint_solver import pywrapcp
+import requests
 
 app = FastAPI(
     title="SasyaVahini Truckable Route & CVRP Service",
@@ -75,6 +77,16 @@ class OptimizeRequest(BaseModel):
     vehicles: List[VehicleSpec]
     crop: Optional[str] = "Onion"
     perishabilityTier: Optional[str] = "LOW"
+
+
+class QuickQuoteRequest(BaseModel):
+    originLat: float
+    originLng: float
+    destLat: float
+    destLng: float
+    weightKg: Optional[float] = 10.0
+    isPerishable: Optional[bool] = False
+    vehicleType: Optional[str] = "PARCEL_SHARED"
 
 
 # ─── Distance & Physics Helpers ──────────────────────────────────────────────────
@@ -454,6 +466,126 @@ def optimize_cvrp(request: OptimizeRequest):
         raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Solver internal error: {str(e)}")
+
+
+def fetch_osrm_quick_quote(origin_lat: float, origin_lng: float, dest_lat: float, dest_lng: float) -> Dict[str, Any]:
+    """
+    Lightweight fast highway distance and toll calculator with 2-second timeout and Haversine fallback.
+    Queries OSRM routing engine or falls back to road_km.
+    """
+    osrm_url = os.environ.get("OSRM_URL", "https://router.project-osrm.org").rstrip("/")
+    url = f"{osrm_url}/route/v1/driving/{origin_lng},{origin_lat};{dest_lng},{dest_lat}?overview=full&geometries=geojson"
+
+    distance_km = None
+    duration_min = None
+    geometry = None
+    source = "OSRM"
+
+    try:
+        resp = requests.get(url, timeout=2.0)
+        if resp.status_code == 200:
+            data = resp.json()
+            if data.get("code") == "Ok" and data.get("routes") and len(data["routes"]) > 0:
+                primary = data["routes"][0]
+                distance_km = round(primary["distance"] / 1000.0, 2)
+                duration_min = int(round(primary["duration"] / 60.0))
+                geometry = primary.get("geometry")
+    except Exception:
+        pass
+
+    # Fallback to road_km (Haversine * 1.30 detour factor)
+    if distance_km is None:
+        distance_km = round(road_km(origin_lat, origin_lng, dest_lat, dest_lng, 1.30), 2)
+        duration_min = int(round((distance_km / 50.0) * 60))
+        geometry = {
+            "type": "LineString",
+            "coordinates": [[origin_lng, origin_lat], [dest_lng, dest_lat]]
+        }
+        source = "ESTIMATED_HAVERSINE"
+
+    # Toll estimation for Maharashtra agricultural highway corridors:
+    # Key toll plazas on NH-60, NH-48, Samruddhi Mahamarg (approx ₹60-₹120 per plaza)
+    if distance_km > 100:
+        toll_estimate_rs = 180.0
+    elif distance_km > 60:
+        toll_estimate_rs = 120.0
+    elif distance_km > 35:
+        toll_estimate_rs = 60.0
+    else:
+        toll_estimate_rs = 0.0
+
+    return {
+        "distanceKm": distance_km,
+        "durationMinutes": duration_min,
+        "tollEstimateRs": toll_estimate_rs,
+        "highwayDistanceKm": round(distance_km * 0.75, 2),
+        "stateHighwayDistanceKm": round(distance_km * 0.18, 2),
+        "ruralDistanceKm": round(distance_km * 0.07, 2),
+        "source": source,
+        "geometry": geometry,
+    }
+
+
+@app.post("/routes/quick-quote")
+def quick_quote_post(req: QuickQuoteRequest):
+    """
+    POST /routes/quick-quote
+    Instant highway distance, duration, and toll estimate for checkout and dispatch quoting.
+    """
+    quote = fetch_osrm_quick_quote(req.originLat, req.originLng, req.destLat, req.destLng)
+    return {
+        "success": True,
+        "data": {
+            **quote,
+            "weightKg": req.weightKg,
+            "isPerishable": req.isPerishable,
+            "vehicleType": req.vehicleType,
+        }
+    }
+
+
+@app.get("/routes/quick-quote")
+def quick_quote_get(
+    originLat: float = Query(..., description="Origin latitude"),
+    originLng: float = Query(..., description="Origin longitude"),
+    destLat: float = Query(..., description="Destination latitude"),
+    destLng: float = Query(..., description="Destination longitude"),
+    weightKg: Optional[float] = Query(10.0, description="Payload weight in kg"),
+    isPerishable: Optional[bool] = Query(False, description="Whether produce requires refrigeration"),
+    vehicleType: Optional[str] = Query("PARCEL_SHARED", description="Vehicle type preference"),
+):
+    """
+    GET /routes/quick-quote
+    Query-param fast quote endpoint for instant distance and toll calculation.
+    """
+    quote = fetch_osrm_quick_quote(originLat, originLng, destLat, destLng)
+    return {
+        "success": True,
+        "data": {
+            **quote,
+            "weightKg": weightKg,
+            "isPerishable": isPerishable,
+            "vehicleType": vehicleType,
+        }
+    }
+
+
+@app.get("/routes/distance")
+def get_distance(
+    originLat: float = Query(..., description="Origin latitude"),
+    originLng: float = Query(..., description="Origin longitude"),
+    destLat: float = Query(..., description="Destination latitude"),
+    destLng: float = Query(..., description="Destination longitude"),
+):
+    """
+    GET /routes/distance
+    Lightweight distance and toll lookup endpoint.
+    """
+    quote = fetch_osrm_quick_quote(originLat, originLng, destLat, destLng)
+    return {
+        "success": True,
+        "data": quote
+    }
 
 
 if __name__ == "__main__":

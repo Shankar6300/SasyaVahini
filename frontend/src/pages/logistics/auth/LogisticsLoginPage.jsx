@@ -9,7 +9,7 @@ import Alert from '../../../components/Alert';
 import LanguageSelector from '../../../components/LanguageSelector';
 
 export default function LogisticsLoginPage() {
-  const { login } = useAuth();
+  const { login, previewLogin } = useAuth();
   const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
@@ -121,6 +121,36 @@ export default function LogisticsLoginPage() {
             Access Operations Center
           </Button>
         </form>
+
+        {import.meta.env.DEV && (
+          <div className="mt-4 pt-3 border-t border-slate-200 space-y-2">
+            <p className="text-[11px] font-semibold text-slate-500 text-center">
+              Development Preview (No DB Required)
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  previewLogin('VEHICLE_OWNER');
+                  navigate('/logistics', { replace: true });
+                }}
+                className="px-3 py-2 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-100"
+              >
+                🚚 Owner-Driver Demo
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  previewLogin('FLEET_OPERATOR');
+                  navigate('/logistics', { replace: true });
+                }}
+                className="px-3 py-2 rounded-lg text-xs font-bold bg-teal-50 text-teal-800 border border-teal-300 hover:bg-teal-100"
+              >
+                🏢 Fleet Org Demo
+              </button>
+            </div>
+          </div>
+        )}
 
         <p style={{ textAlign: 'center', fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)', marginTop: 'var(--space-6)' }}>
           New transport partner?{' '}

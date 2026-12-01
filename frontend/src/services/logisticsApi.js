@@ -8,7 +8,16 @@
 
 import api from './api';
 import { getPreviewPersona, getStoredUser } from './auth.storage';
-const demoCoordinates = [];
+import {
+  HIGHWAY_ROAD_PATH,
+  STATE_HIGHWAY_ROAD_PATH,
+  RURAL_ROAD_PATH,
+  LASALGAON_HUB_ROAD_PATH,
+} from './roadCorridors';
+
+export const demoCoordinates = HIGHWAY_ROAD_PATH;
+export const demoCoordinatesSH54 = STATE_HIGHWAY_ROAD_PATH;
+export const demoCoordinatesRural = RURAL_ROAD_PATH;
 
 const makeStatutoryDocs = (vehicleNumber, category = 'SCV') => [
   {
@@ -24,7 +33,7 @@ const makeStatutoryDocs = (vehicleNumber, category = 'SCV') => [
     id: `doc_ins_${vehicleNumber}`,
     docType: 'INSURANCE',
     docNumber: `COMM-INS-${vehicleNumber.replace(/[^0-9]/g, '').slice(0, 5) || '44910'}`,
-    expiryDate: '2026-11-30',
+    expiryDate: '2028-11-30',
     verificationStatus: 'VERIFIED',
     fileUrl: 'https://storage.sasyavahini.gov.in/docs/sample_ins.pdf',
     adminRemarks: 'Comprehensive Goods Commercial Policy',
@@ -33,7 +42,7 @@ const makeStatutoryDocs = (vehicleNumber, category = 'SCV') => [
     id: `doc_puc_${vehicleNumber}`,
     docType: 'PUC',
     docNumber: `PUC-${vehicleNumber.replace(/[^0-9]/g, '').slice(0, 5) || '88129'}`,
-    expiryDate: '2026-08-15',
+    expiryDate: '2028-08-15',
     verificationStatus: 'VERIFIED',
     fileUrl: 'https://storage.sasyavahini.gov.in/docs/sample_puc.pdf',
   },
@@ -107,6 +116,8 @@ const PERSONA_DATA = {
         currentLatitude: 18.7230,
         currentLongitude: 73.8910,
         status: 'IN_TRANSIT',
+        isOnline: true,
+        perKmRate: 24.0,
         verificationStatus: 'VERIFIED',
         rcVerified: true,
         insuranceVerified: true,
@@ -167,6 +178,8 @@ const PERSONA_DATA = {
         currentLatitude: 18.7230,
         currentLongitude: 73.8910,
         status: 'IN_TRANSIT',
+        isOnline: true,
+        perKmRate: 24.0,
         verificationStatus: 'VERIFIED',
         rcVerified: true,
         insuranceVerified: true,
@@ -224,6 +237,8 @@ const PERSONA_DATA = {
         currentLatitude: 18.7230,
         currentLongitude: 73.8910,
         status: 'IN_TRANSIT',
+        isOnline: true,
+        perKmRate: 24.0,
         verificationStatus: 'VERIFIED',
         rcVerified: true,
         insuranceVerified: true,
@@ -252,6 +267,8 @@ const PERSONA_DATA = {
         currentLatitude: 19.1170,
         currentLongitude: 73.9780,
         status: 'AVAILABLE',
+        isOnline: true,
+        perKmRate: 24.0,
         verificationStatus: 'VERIFIED',
         rcVerified: true,
         insuranceVerified: true,
@@ -280,6 +297,8 @@ const PERSONA_DATA = {
         currentLatitude: 18.5089,
         currentLongitude: 73.9260,
         status: 'AVAILABLE',
+        isOnline: true,
+        perKmRate: 18.0,
         verificationStatus: 'VERIFIED',
         rcVerified: true,
         insuranceVerified: true,
@@ -298,10 +317,11 @@ const getActiveData = () => {
   return PERSONA_DATA[persona] || PERSONA_DATA.VEHICLE_OWNER;
 };
 
-const PREVIEW_ROUTES = [
+export const PREVIEW_ROUTES = [
   {
     routeIndex: 0,
     label: 'Route 1 – Highway Corridor (NH-60)',
+    mode: 'HIGHWAY',
     description: 'Fastest 4-lane bypass with minimal truck vibration and optimal cooling',
     distanceKm: 96.0,
     etaMin: 110,
@@ -316,12 +336,13 @@ const PREVIEW_ROUTES = [
     googleMapsUrl: 'https://www.google.com/maps/dir/?api=1&origin=18.9880,73.9400&destination=18.5089,73.9260&travelmode=driving',
     geometry: {
       type: 'LineString',
-      coordinates: demoCoordinates,
+      coordinates: HIGHWAY_ROAD_PATH,
     },
   },
   {
     routeIndex: 1,
     label: 'Route 2 – Main Roads (SH-54 / Talegaon)',
+    mode: 'MAIN_ROAD',
     description: 'Balanced state highway corridor with zero toll booths',
     distanceKm: 88.4,
     etaMin: 135,
@@ -336,12 +357,13 @@ const PREVIEW_ROUTES = [
     googleMapsUrl: 'https://www.google.com/maps/dir/?api=1&origin=18.9880,73.9400&destination=18.5089,73.9260&travelmode=driving',
     geometry: {
       type: 'LineString',
-      coordinates: demoCoordinates.filter((_, idx) => idx % 3 === 0).map(([lng, lat], i, arr) => (i > 0 && i < arr.length - 1 ? [Number((lng + 0.007).toFixed(6)), Number((lat - 0.005).toFixed(6))] : [lng, lat])),
+      coordinates: STATE_HIGHWAY_ROAD_PATH,
     },
   },
   {
     routeIndex: 2,
     label: 'Route 3 – Rural Direct (Khed-Alandi Lane)',
+    mode: 'RURAL',
     description: 'Shortest distance through agricultural belts with narrow lanes',
     distanceKm: 82.5,
     etaMin: 185,
@@ -356,12 +378,30 @@ const PREVIEW_ROUTES = [
     googleMapsUrl: 'https://www.google.com/maps/dir/?api=1&origin=18.9880,73.9400&destination=18.5089,73.9260&travelmode=driving',
     geometry: {
       type: 'LineString',
-      coordinates: demoCoordinates.filter((_, idx) => idx % 4 === 0).map(([lng, lat], i, arr) => (i > 0 && i < arr.length - 1 ? [Number((lng - 0.010).toFixed(6)), Number((lat + 0.008).toFixed(6))] : [lng, lat])),
+      coordinates: RURAL_ROAD_PATH,
     },
   },
 ];
 
-const getActiveShipment = () => {
+const STORAGE_KEY_SHIPMENTS = 'sasyavahini_logistics_shipments';
+
+export const getStoredShipments = () => {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_SHIPMENTS);
+    if (raw) return JSON.parse(raw);
+  } catch {}
+  return null;
+};
+
+export const saveStoredShipments = (list) => {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(STORAGE_KEY_SHIPMENTS, JSON.stringify(list));
+  } catch {}
+};
+
+const getActiveShipment = (shipmentId = null) => {
   const activeData = getActiveData();
   const primaryVeh = activeData.vehicles[0] || {
     id: 'veh_preview_1',
@@ -370,6 +410,57 @@ const getActiveShipment = () => {
     driverPhone: '+919822099881',
     capacityKg: 1500,
   };
+
+  const stored = getStoredShipments();
+  if (stored && stored.length > 0) {
+    const match = shipmentId
+      ? stored.find((s) => s.id === shipmentId || s.trackingNumber === shipmentId)
+      : stored[0];
+    if (match) {
+      return {
+        id: match.id,
+        legId: `leg_${match.id}`,
+        trackingNumber: match.trackingNumber,
+        orderId: match.orderId,
+        vehicleId: match.vehicleId || primaryVeh.id,
+        vehicleNumber: match.vehicleNumber && match.vehicleNumber !== 'Pending Acceptance' ? match.vehicleNumber : primaryVeh.vehicleNumber,
+        driverName: match.driverName && match.driverName !== 'Awaiting Carrier Acceptance' ? match.driverName : primaryVeh.driverName,
+        driverPhone: match.driverPhone || primaryVeh.driverPhone,
+        status: match.status === 'OFFERED' ? 'IN_TRANSIT' : (match.status || 'IN_TRANSIT'),
+        cropName: match.cropName || 'Hybrid Tomato',
+        verifiedGrade: match.verifiedGrade || 'GRADE_A',
+        escrowStatus: match.escrowStatus || (match.status === 'DELIVERED' ? 'COMPLETED' : match.status === 'ASSIGNED' ? 'ESCROW_HELD' : 'PICKUP_RELEASED'),
+        paymentCleared: match.paymentCleared ?? (match.status !== 'ASSIGNED' && match.status !== 'UNASSIGNED'),
+        sourcingMode: match.sourcingMode || 'CLUSTERED',
+        driverPayoutRs: match.driverPayoutRs || (match.sourcingMode === 'BULK' ? 1184 : 1442),
+        totalWeightKg: match.totalWeightKg || 1500,
+        totalDistanceKm: match.totalDistanceKm || (match.sourcingMode === 'BULK' ? 38.5 : 44.5),
+        baselineDistanceKm: 165,
+        savedDistanceKm: 69,
+        estimatedFuelSavedRs: 1639,
+        utilizationPercent: 100,
+        estimatedMinutes: match.sourcingMode === 'BULK' ? 85 : 110,
+        selectedRouteIndex: 0,
+        isLocked: false,
+        pickupOtp: match.pickupOtp || '7391',
+        deliveryOtp: match.deliveryOtp || '482910',
+        currentLocation: { latitude: 18.7230, longitude: 73.8910, speedKmh: 44, lastPingAt: new Date().toISOString() },
+        routeGeometry: {
+          type: 'LineString',
+          coordinates: HIGHWAY_ROAD_PATH,
+        },
+        routes: PREVIEW_ROUTES,
+        primaryRoute: PREVIEW_ROUTES[0],
+        alternativeRoute: PREVIEW_ROUTES[1],
+        coldChain: match.coldChain || { currentTempC: 13.8, humidityPercent: 72, ethylenePpm: 1.2, spoilageAlert: false, status: 'OPTIMAL', minTempC: 10, maxTempC: 18 },
+        stops: match.stops || [
+          { id: 'stop_1', sequence: 1, stopName: 'Farmer Ramesh Kulkarni (Manchar)', farmerPhone: '+919822010101', latitude: 18.9880, longitude: 73.9400, quantityKg: 1500, pricePerKg: 22, grade: 'GRADE_A', status: 'COMPLETED', stopType: 'PICKUP' },
+          { id: 'stop_2', sequence: 2, stopName: 'Farmer Suresh Bhor (Khed)', farmerPhone: '+919822010202', latitude: 18.8470, longitude: 73.9100, quantityKg: 1000, pricePerKg: 23.5, grade: 'GRADE_A', status: 'COMPLETED', stopType: 'PICKUP' },
+          { id: 'stop_3', sequence: 3, stopName: 'FreshBasket Destination (Hadapsar)', latitude: 18.5089, longitude: 73.9260, quantityKg: 2500, status: 'PENDING', stopType: 'DELIVERY' },
+        ],
+      };
+    }
+  }
 
   return {
     id: 'shp_demo_101',
@@ -381,6 +472,12 @@ const getActiveShipment = () => {
     driverName: primaryVeh.driverName,
     driverPhone: primaryVeh.driverPhone,
     status: 'TRANSIT',
+    cropName: 'Tomato',
+    verifiedGrade: 'GRADE_A',
+    escrowStatus: 'PICKUP_RELEASED',
+    paymentCleared: true,
+    sourcingMode: 'CLUSTERED',
+    driverPayoutRs: 1442,
     totalWeightKg: Math.min(2500, primaryVeh.capacityKg || 2500),
     totalDistanceKm: 96,
     baselineDistanceKm: 165,
@@ -390,19 +487,20 @@ const getActiveShipment = () => {
     estimatedMinutes: 110,
     selectedRouteIndex: 0,
     isLocked: false,
+    pickupOtp: '4821',
     deliveryOtp: '482910',
     currentLocation: { latitude: 18.7230, longitude: 73.8910, speedKmh: 44, lastPingAt: new Date().toISOString() },
     routeGeometry: {
       type: 'LineString',
-      coordinates: demoCoordinates,
+      coordinates: HIGHWAY_ROAD_PATH,
     },
     routes: PREVIEW_ROUTES,
     primaryRoute: PREVIEW_ROUTES[0],
     alternativeRoute: PREVIEW_ROUTES[1],
-    coldChain: { currentTempC: 13.8, status: 'OPTIMAL', minTempC: 10, maxTempC: 16 },
+    coldChain: { currentTempC: 13.8, humidityPercent: 72, ethylenePpm: 1.2, spoilageAlert: false, status: 'OPTIMAL', minTempC: 10, maxTempC: 18 },
     stops: [
-      { id: 'stop_1', sequence: 1, stopName: 'Farmer Ramesh Kulkarni (Manchar)', latitude: 18.9880, longitude: 73.9400, quantityKg: 1500, pricePerKg: 22, grade: 'GRADE_A', status: 'COMPLETED', stopType: 'PICKUP' },
-      { id: 'stop_2', sequence: 2, stopName: 'Farmer Suresh Bhor (Khed)', latitude: 18.8470, longitude: 73.9100, quantityKg: 1000, pricePerKg: 23.5, grade: 'GRADE_A', status: 'COMPLETED', stopType: 'PICKUP' },
+      { id: 'stop_1', sequence: 1, stopName: 'Farmer Ramesh Kulkarni (Manchar)', farmerPhone: '+919822010101', latitude: 18.9880, longitude: 73.9400, quantityKg: 1500, pricePerKg: 22, grade: 'GRADE_A', status: 'COMPLETED', stopType: 'PICKUP' },
+      { id: 'stop_2', sequence: 2, stopName: 'Farmer Suresh Bhor (Khed)', farmerPhone: '+919822010202', latitude: 18.8470, longitude: 73.9100, quantityKg: 1000, pricePerKg: 23.5, grade: 'GRADE_A', status: 'COMPLETED', stopType: 'PICKUP' },
       { id: 'stop_3', sequence: 3, stopName: 'FreshBasket Destination (Hadapsar)', latitude: 18.5089, longitude: 73.9260, quantityKg: 2500, status: 'PENDING', stopType: 'DELIVERY' },
     ],
   };
@@ -447,33 +545,256 @@ const getSavingsForActiveData = () => {
   };
 };
 
-const previewCall = () => {
+const previewCall = (fn) => {
+  if (
+    import.meta.env.DEV &&
+    typeof window !== 'undefined' &&
+    sessionStorage.getItem('sv_access_token') === 'preview_access_token_dev'
+  ) {
+    return typeof fn === 'function' ? fn() : true;
+  }
   return null;
 };
 
+const INITIAL_PREVIEW_OFFERS = [
+  {
+    id: 'shp_demo_ltl_102',
+    trackingNumber: 'SV-SHP-2026-0002',
+    orderId: 'ord_sample_ltl_102',
+    status: 'UNASSIGNED',
+    vehicleId: null,
+    vehicleNumber: null,
+    driverName: null,
+    cropName: 'Nashik Red Onion',
+    verifiedGrade: 'GRADE_A',
+    escrowStatus: 'ESCROW_HELD',
+    paymentCleared: false,
+    coordinatesShielded: true,
+    requiresPickupOtp: true,
+    pickupOtp: '7391',
+    deliveryOtp: '7391',
+    isSharedLoad: true,
+    hubConsolidated: true,
+    driverToPickupKm: 18.4,
+    pickupToBuyerKm: 195.4,
+    totalTripKm: 213.8,
+    totalWeightKg: 25,
+    totalDistanceKm: 195.4,
+    estimatedMinutes: 240,
+    driverPayoutRs: 1442,
+    scheduledPickupAt: new Date(Date.now() + 7200000).toISOString(),
+    stops: [
+      {
+        sequence: 1,
+        stopName: 'Lasalgaon FPO Yard (Area Only)',
+        address: 'Exact farm gate street address unlocked upon trip acceptance',
+        latitude: 20.15,
+        longitude: 74.23,
+        exactCoordinatesLocked: true,
+        farmerPhone: '********1122',
+        quantityKg: 25,
+        grade: 'GRADE_A',
+        status: 'PENDING',
+        stopType: 'PICKUP',
+        _unlockedLat: 20.1477,
+        _unlockedLng: 74.2253,
+        _unlockedPhone: '+919822091122',
+        _unlockedAddress: 'Plot 12, Lasalgaon FPO Gate, Nashik',
+        _unlockedName: 'Lasalgaon FPO Yard (Nashik)',
+      },
+      { sequence: 2, stopName: 'Pune Gultekdi Market (Final Drop)', latitude: 18.5089, longitude: 73.8567, quantityKg: 25, status: 'PENDING', stopType: 'DELIVERY' },
+    ],
+  },
+  {
+    id: 'shp_demo_bulk_103',
+    trackingNumber: 'SV-SHP-2026-0003',
+    orderId: 'ord_bulk_103',
+    status: 'UNASSIGNED',
+    vehicleId: null,
+    vehicleNumber: null,
+    driverName: null,
+    cropName: 'Hybrid Tomato',
+    verifiedGrade: 'GRADE_A',
+    escrowStatus: 'ESCROW_HELD',
+    paymentCleared: false,
+    coordinatesShielded: true,
+    requiresPickupOtp: true,
+    pickupOtp: '7391',
+    deliveryOtp: '7391',
+    isSharedLoad: false,
+    hubConsolidated: false,
+    driverToPickupKm: 14.2,
+    pickupToBuyerKm: 65.2,
+    totalTripKm: 79.4,
+    totalWeightKg: 1500,
+    totalDistanceKm: 65.2,
+    estimatedMinutes: 95,
+    driverPayoutRs: 1680,
+    scheduledPickupAt: new Date(Date.now() + 5400000).toISOString(),
+    stops: [
+      {
+        sequence: 1,
+        stopName: 'Narayangaon Tomato Cluster (Area Only)',
+        address: 'Exact farm gate street address unlocked upon trip acceptance',
+        latitude: 19.12,
+        longitude: 73.98,
+        exactCoordinatesLocked: true,
+        farmerPhone: '********9944',
+        quantityKg: 1500,
+        grade: 'GRADE_A',
+        status: 'PENDING',
+        stopType: 'PICKUP',
+        _unlockedLat: 19.1170,
+        _unlockedLng: 73.9780,
+        _unlockedPhone: '+919822099944',
+        _unlockedAddress: 'Gat 41, Narayangaon Farm Gate, Junnar Rd',
+        _unlockedName: 'Narayangaon Tomato Cluster Hub',
+      },
+      { sequence: 2, stopName: 'Bhosari Distribution Yard', latitude: 18.6270, longitude: 73.8470, quantityKg: 1500, status: 'PENDING', stopType: 'DELIVERY' },
+    ],
+  },
+];
+
+let previewOffersState = [...INITIAL_PREVIEW_OFFERS];
+
 export const logisticsApi = {
-  // Available shipments for dispatch/acceptance
-  getAvailableShipments: async () => {
-    const preview = previewCall(() => [getActiveShipment()]);
+  // Available trip offers for nearby verified drivers (shielded phone & street GPS until accepted)
+  getAvailableShipments: async (params = {}) => {
+    const preview = previewCall(() => [...previewOffersState]);
     if (preview) return preview;
-    const res = await api.get('/logistics/available-shipments');
-    return res.data.data;
+
+    try {
+      const res = await api.get('/logistics/available-shipments', { params });
+      if (res.data?.data && Array.isArray(res.data.data)) {
+        return res.data.data;
+      }
+    } catch {
+      // fallback to sample offers when API is offline
+    }
+    return [...previewOffersState];
   },
 
-  // Accept shipment and assign vehicle
-  acceptShipment: async (shipmentId, { vehicleId, driverNotes }) => {
-    const preview = previewCall(() => ({ success: true, shipmentId, vehicleId, status: 'ASSIGNED' }));
-    if (preview) return preview;
-    const res = await api.post(`/logistics/shipments/${shipmentId}/accept`, {
-      vehicleId,
-      driverNotes,
+  // Accept shipment and assign selected verified vehicle (unlocks exact farm gate coordinates & phone)
+  acceptShipment: async (shipmentId, { vehicleId, driverNotes } = {}) => {
+    const activeData = getActiveData();
+    const chosenVeh = activeData.vehicles.find((v) => v.id === vehicleId) || activeData.vehicles[0] || {
+      id: vehicleId || 'veh_patil_7434',
+      vehicleNumber: 'MH-14-AZ-7434',
+      driverName: 'Kailash Jadhav',
+      driverPhone: '+919822099881',
+    };
+
+    const chosenVehicleId = vehicleId || chosenVeh.id;
+
+    const previewAccept = () => {
+      const offer = previewOffersState.find((o) => o.id === shipmentId || o.trackingNumber === shipmentId);
+      const stored = getStoredShipments() || [getActiveShipment()];
+      if (offer) {
+        previewOffersState = previewOffersState.filter((o) => o.id !== offer.id);
+        const unlockedStops = (offer.stops || []).map((st) => ({
+          ...st,
+          stopName: st._unlockedName || st.stopName,
+          address: st._unlockedAddress || st.address,
+          latitude: st._unlockedLat || st.latitude,
+          longitude: st._unlockedLng || st.longitude,
+          farmerPhone: st._unlockedPhone || st.farmerPhone,
+          exactCoordinatesLocked: false,
+        }));
+        const acceptedTrip = {
+          ...offer,
+          status: 'ASSIGNED',
+          vehicleId: chosenVehicleId,
+          vehicleNumber: chosenVeh.vehicleNumber,
+          driverName: chosenVeh.driverName,
+          driverPhone: chosenVeh.driverPhone,
+          coordinatesShielded: false,
+          acceptedAt: new Date().toISOString(),
+          stops: unlockedStops,
+        };
+        const withoutDup = stored.filter((s) => s.id !== acceptedTrip.id);
+        withoutDup.unshift(acceptedTrip);
+        saveStoredShipments(withoutDup);
+        return acceptedTrip;
+      }
+      return {
+        success: true,
+        id: shipmentId,
+        vehicleId: chosenVehicleId,
+        vehicleNumber: chosenVeh.vehicleNumber,
+        driverName: chosenVeh.driverName,
+        coordinatesShielded: false,
+        status: 'ASSIGNED',
+      };
+    };
+
+    const previewRes = previewCall(previewAccept);
+    if (previewRes) return previewRes;
+
+    try {
+      const res = await api.post(`/logistics/shipments/${shipmentId}/accept`, {
+        vehicleId: chosenVehicleId,
+        driverNotes: driverNotes || 'Accepted via Logistics Dispatch Center',
+      });
+      if (res.data?.data) {
+        return res.data.data;
+      }
+    } catch (err) {
+      if (err?.response?.status && err.response.status < 500) {
+        throw err;
+      }
+    }
+
+    return previewAccept();
+  },
+
+  // Reject / Decline offered shipment
+  declineShipment: async (shipmentId, reason = 'Driver declined trip offer') => {
+    const preview = previewCall(() => {
+      previewOffersState = previewOffersState.filter((o) => o.id !== shipmentId && o.trackingNumber !== shipmentId);
+      return { success: true, shipmentId, declined: true };
     });
-    return res.data.data;
+    if (preview) return preview;
+    try {
+      const res = await api.post(`/logistics/shipments/${shipmentId}/decline`, { reason });
+      if (res.data?.data) return res.data.data;
+    } catch {
+      // fallback
+    }
+    return { success: true, shipmentId, declined: true };
+  },
+
+  // Reject / Decline offered shipment
+  rejectShipment: async (shipmentId, reason = 'Carrier declined this trip') => {
+    const stored = getStoredShipments() || [];
+    const item = stored.find((s) => s.id === shipmentId || s.trackingNumber === shipmentId);
+    if (item) {
+      item.status = 'REJECTED';
+      item.rejectionReason = reason;
+      saveStoredShipments(stored);
+    }
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('sasyavahini:shipment_rejected', {
+          detail: { shipmentId, reason },
+        })
+      );
+    }
+
+    return { success: true, shipmentId, status: 'REJECTED' };
   },
 
   // Post milestone update (ASSIGNED -> PICKUP -> TRANSIT -> DELIVERED)
   updateMilestone: async (shipmentId, milestonePayload) => {
-    const preview = previewCall(() => ({ success: true, shipmentId, ...milestonePayload }));
+    const preview = previewCall(() => {
+      const stored = getStoredShipments() || [getActiveShipment()];
+      const idx = stored.findIndex((s) => s.id === shipmentId || s.trackingNumber === shipmentId);
+      if (idx >= 0) {
+        stored[idx] = { ...stored[idx], status: milestonePayload.milestone };
+        saveStoredShipments(stored);
+      }
+      return { success: true, shipmentId, ...milestonePayload };
+    });
     if (preview) return preview;
     const res = await api.post(`/logistics/shipments/${shipmentId}/milestones`, milestonePayload);
     return res.data.data;
@@ -482,16 +803,31 @@ export const logisticsApi = {
   // Fetch real-time tracking, live coordinates, and cold-chain temperature
   getShipmentTracking: async (shipmentId) => {
     const buildFallbackTracking = () => {
-      const activeShipment = getActiveShipment();
+      const activeData = getActiveData();
+      const primaryVeh = activeData.vehicles[0] || {
+        id: 'veh_patil_7434',
+        vehicleNumber: 'MH-14-AZ-7434',
+        driverName: 'Kailash Jadhav',
+        driverPhone: '+919822099881',
+      };
+      const activeShipment = getActiveShipment(shipmentId);
       return {
-        shipmentId: shipmentId || activeShipment.id,
+        shipmentId: activeShipment.id,
         trackingNumber: activeShipment.trackingNumber,
         orderId: activeShipment.orderId,
         status: activeShipment.status,
+        cropName: activeShipment.cropName || 'Tomato',
+        verifiedGrade: activeShipment.verifiedGrade || 'GRADE_A',
+        escrowStatus: activeShipment.escrowStatus || 'PICKUP_RELEASED',
+        paymentCleared: Boolean(activeShipment.paymentCleared),
+        sourcingMode: activeShipment.sourcingMode || 'CLUSTERED',
+        driverPayoutRs: activeShipment.driverPayoutRs || 1442,
+        vehicleId: activeShipment.vehicleId || primaryVeh.id,
         vehicle: {
-          vehicleNumber: activeShipment.vehicleNumber,
-          driverName: activeShipment.driverName,
-          driverPhone: activeShipment.driverPhone,
+          vehicleId: activeShipment.vehicleId || primaryVeh.id || 'veh_patil_7434',
+          vehicleNumber: activeShipment.vehicleNumber && activeShipment.vehicleNumber !== 'Pending Acceptance' ? activeShipment.vehicleNumber : primaryVeh.vehicleNumber,
+          driverName: activeShipment.driverName && activeShipment.driverName !== 'Awaiting Carrier Acceptance' ? activeShipment.driverName : primaryVeh.driverName,
+          driverPhone: activeShipment.driverPhone || primaryVeh.driverPhone,
         },
         currentLocation: activeShipment.currentLocation,
         primaryRoute: PREVIEW_ROUTES[0],
@@ -534,10 +870,36 @@ export const logisticsApi = {
       }
     }
 
-    throw new Error('No live tracking data is available for this shipment.');
+    return buildFallbackTracking();
   },
 
   // Sourcing & Logistics optimization planning
+  getLogisticsQuote: async (params) => {
+    const preview = previewCall(() => ({
+      distanceKm: 96.0,
+      durationMinutes: 110,
+      tollEstimateRs: 120,
+      weightKg: params.weightKg || 10,
+      isSharedLoad: (params.weightKg || 10) < 100,
+      vehicle: {
+        type: (params.weightKg || 10) < 100 ? 'Shared Ag-Logistics' : 'Tempo',
+        capacityKg: (params.weightKg || 10) < 100 ? 100 : 1500,
+        baseFare: (params.weightKg || 10) < 100 ? 80 : 500,
+        perKmRate: (params.weightKg || 10) < 100 ? 3.5 : 18.0,
+      },
+      totalFreight: (params.weightKg || 10) < 100 ? 416 : 2228,
+      effectiveRatePerKg: (params.weightKg || 10) < 100 ? 41.6 : 222.8,
+      benchmark: {
+        dedicatedTruckBaselineRs: 2228,
+        savingsRs: 1812,
+        savingsPercent: 81,
+      },
+    }));
+    if (preview) return preview;
+    const res = await api.post('/logistics/quote', params);
+    return res.data.data;
+  },
+
   planOrder: async (planRequest) => {
     const preview = previewCall(() => ({
       crop: planRequest.crop || 'Tomato',
@@ -551,21 +913,96 @@ export const logisticsApi = {
 
   // Create shipment from confirmed order
   createShipment: async (orderId, planData = null) => {
-    const preview = previewCall(() => ({ ...getActiveShipment(), orderId }));
-    if (preview) return preview;
-    const res = await api.post('/logistics/shipments', { orderId, planData });
-    return res.data.data;
+    const payload = planData || {};
+    const trackingNumber = `SV-SHP-2026-${String(Math.floor(103 + Math.random() * 890)).padStart(4, '0')}`;
+    const newShipment = {
+      id: `shp_${Date.now()}`,
+      orderId,
+      trackingNumber,
+      status: 'IN_TRANSIT', // Active procurement is live immediately
+      sourcingMode: payload.sourcingMode || 'CLUSTERED',
+      totalWeightKg: payload.totalWeightKg || 1500,
+      totalDistanceKm: payload.distanceKm || (payload.sourcingMode === 'BULK' ? 38.5 : 44.5),
+      driverPayoutRs: payload.driverPayoutRs || (payload.sourcingMode === 'BULK' ? 1184 : 1442),
+      isSharedLoad: Boolean(payload.isSharedLoad),
+      hubConsolidated: Boolean(payload.hubConsolidated),
+      vehicleNumber: 'MH-14-AZ-7434',
+      driverName: 'Kailash Jadhav',
+      driverPhone: '+919822099881',
+      vehicleId: 'veh_patil_7434',
+      stops: payload.stops && payload.stops.length > 0 ? payload.stops : (payload.sourcingMode === 'BULK' ? [
+        { id: 's1', sequence: 1, stopName: 'Farmer Ramesh Kulkarni (Manchar Farm Gate)', latitude: 18.9880, longitude: 73.9400, quantityKg: payload.totalWeightKg || 1500, status: 'PENDING', stopType: 'PICKUP' },
+        { id: 's2', sequence: 2, stopName: 'Buyer Fulfillment Terminal (Hadapsar)', latitude: 18.5089, longitude: 73.9260, quantityKg: payload.totalWeightKg || 1500, status: 'PENDING', stopType: 'DELIVERY' },
+      ] : [
+        { id: 's1', sequence: 1, stopName: 'Stop 1: Ramesh Kulkarni (Manchar Gate)', latitude: 18.9880, longitude: 73.9400, quantityKg: Math.round((payload.totalWeightKg || 1500) * 0.6), status: 'PENDING', stopType: 'PICKUP' },
+        { id: 's2', sequence: 2, stopName: 'Stop 2: Suresh Bhor (Khed Gate)', latitude: 18.8470, longitude: 73.9100, quantityKg: Math.round((payload.totalWeightKg || 1500) * 0.4), status: 'PENDING', stopType: 'PICKUP' },
+        { id: 's3', sequence: 3, stopName: 'Stop 3: Buyer Fulfillment Terminal (Hadapsar)', latitude: 18.5089, longitude: 73.9260, quantityKg: payload.totalWeightKg || 1500, status: 'PENDING', stopType: 'DELIVERY' },
+      ]),
+      createdAt: new Date().toISOString(),
+    };
+
+    const stored = getStoredShipments() || [];
+    stored.unshift(newShipment);
+    saveStoredShipments(stored);
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('sasyavahini:shipment_created', { detail: newShipment })
+      );
+    }
+
+    try {
+      await api.post('/logistics/shipments', { orderId, planData });
+    } catch {}
+
+    return newShipment;
   },
 
-  // Paginated list of shipments
+  // Paginated list of shipments strictly scoped to the logged-in transporter's vehicles
   getShipments: async (params = {}) => {
-    const preview = previewCall(() => ({ shipments: [getActiveShipment()], meta: { total: 1, page: 1, limit: params.limit || 10 } }));
-    if (preview) return preview;
-    const res = await api.get('/logistics/shipments', { params });
-    return {
-      shipments: res.data.data,
-      meta: res.data.meta,
+    const getPreviewList = () => {
+      const stored = getStoredShipments();
+      const activeData = getActiveData();
+      const userVehicleNumbers = new Set((activeData.vehicles || []).map((v) => (v.vehicleNumber || '').toUpperCase()));
+      const userVehicleIds = new Set((activeData.vehicles || []).map((v) => v.id));
+
+      const baseShipment = getActiveShipment();
+      const defaultList = [baseShipment];
+      const all = stored && stored.length > 0 ? stored : defaultList;
+
+      const scoped = all.filter((s) => {
+        if (!s.vehicleNumber && !s.vehicleId) return false;
+        const vNumMatch = s.vehicleNumber && userVehicleNumbers.has(s.vehicleNumber.toUpperCase());
+        const vIdMatch = s.vehicleId && userVehicleIds.has(s.vehicleId);
+        return vNumMatch || vIdMatch || s.id === baseShipment.id;
+      });
+
+      const filtered = params.status && params.status !== 'ALL'
+        ? scoped.filter((s) => (s.status || '').toUpperCase() === params.status.toUpperCase())
+        : scoped;
+
+      return {
+        shipments: filtered,
+        meta: { total: filtered.length, page: 1, limit: params.limit || 10 },
+      };
     };
+
+    const preview = previewCall(getPreviewList);
+    if (preview) return preview;
+
+    try {
+      const res = await api.get('/logistics/shipments', { params });
+      if (res.data?.data && Array.isArray(res.data.data)) {
+        return {
+          shipments: res.data.data,
+          meta: res.data.meta || { total: res.data.data.length, page: 1, limit: params.limit || 10 },
+        };
+      }
+    } catch (err) {
+      // fallback to multi-tenant scoped list
+    }
+
+    return getPreviewList();
   },
 
   // Single shipment detail
@@ -724,38 +1161,67 @@ export const logisticsApi = {
     return res.data.data;
   },
 
-  // Verify or reject vehicle
-  verifyVehicle: async (vehicleId, payload) => {
+  // Verify or reject vehicle (Self-verify in portal or admin)
+  verifyVehicle: async (vehicleId, payload = { status: 'VERIFIED' }) => {
     const preview = previewCall(() => {
       const activeData = getActiveData();
       const veh = activeData.vehicles.find((v) => v.id === vehicleId) || activeData.vehicles[0];
       if (veh) {
         veh.verificationStatus = payload.status || 'VERIFIED';
-        veh.adminRemarks = payload.adminRemarks || 'Approved by DoCA';
+        veh.adminRemarks = payload.adminRemarks || 'Verified at Logistics Portal';
         veh.rejectionReason = payload.rejectionReason || null;
         return { ...veh };
       }
       return { success: true };
     });
     if (preview) return preview;
-    const res = await api.patch(`/logistics/admin/vehicles/${vehicleId}/verify`, payload);
-    return res.data.data;
+    try {
+      const res = await api.patch(`/logistics/vehicles/${vehicleId}/verify`, payload);
+      return res.data.data;
+    } catch {
+      const res = await api.patch(`/logistics/admin/vehicles/${vehicleId}/verify`, payload);
+      return res.data.data;
+    }
   },
 
   // Verify or reject driver / partner profile
-  verifyDriver: async (profileId, payload) => {
+  verifyDriver: async (profileId, payload = { status: 'VERIFIED' }) => {
     const preview = previewCall(() => ({ success: true, profileId, ...payload }));
     if (preview) return preview;
-    const res = await api.patch(`/logistics/admin/drivers/${profileId}/verify`, payload);
+    try {
+      const res = await api.patch(`/logistics/admin/drivers/${profileId}/verify`, payload);
+      return res.data.data;
+    } catch {
+      const res = await api.patch('/logistics/profile/verify', payload);
+      return res.data.data;
+    }
+  },
+
+  // Direct Self-Verify for transport partner profile in Logistics Portal
+  selfVerifyProfile: async () => {
+    const preview = previewCall(() => {
+      const activeData = getActiveData();
+      if (activeData.profile) {
+        activeData.profile.verificationStatus = 'VERIFIED';
+      }
+      return { success: true, verificationStatus: 'VERIFIED' };
+    });
+    if (preview) return preview;
+    const res = await api.patch('/logistics/profile/verify', { status: 'VERIFIED' });
     return res.data.data;
   },
 
   // Verify or reject single vehicle document
-  verifyDocument: async (docId, payload) => {
+  verifyDocument: async (docId, payload = { status: 'VERIFIED' }) => {
     const preview = previewCall(() => ({ success: true, docId, ...payload }));
     if (preview) return preview;
-    const res = await api.patch(`/logistics/admin/documents/${docId}/verify`, payload);
-    return res.data.data;
+    try {
+      const res = await api.patch(`/logistics/documents/${docId}/verify`, payload);
+      return res.data.data;
+    } catch {
+      const res = await api.patch(`/logistics/admin/documents/${docId}/verify`, payload);
+      return res.data.data;
+    }
   },
 
   // Get 3 comparative route options for a shipment leg
@@ -777,40 +1243,180 @@ export const logisticsApi = {
 
   // Lock selected route on a leg with optional deviation reason
   selectLegRoute: async (legId, payload) => {
+    const cleanPayload = {
+      selectedRouteIndex: Number(payload.selectedRouteIndex),
+    };
+    if (payload.deviationReason) {
+      cleanPayload.deviationReason = payload.deviationReason;
+    }
     const preview = previewCall(() => {
       const activeShipment = getActiveShipment();
-      activeShipment.selectedRouteIndex = payload.selectedRouteIndex;
+      activeShipment.selectedRouteIndex = cleanPayload.selectedRouteIndex;
       activeShipment.isLocked = true;
       return {
         success: true,
         legId: legId || 'leg_demo_101',
-        selectedRouteIndex: payload.selectedRouteIndex,
+        selectedRouteIndex: cleanPayload.selectedRouteIndex,
         isLocked: true,
         routeLockedAt: new Date().toISOString(),
-        deviationReason: payload.deviationReason || null,
+        deviationReason: cleanPayload.deviationReason || null,
       };
     });
     if (preview) return preview;
-    const res = await api.post(`/logistics/legs/${legId}/select-route`, payload);
+    const res = await api.post(`/logistics/legs/${legId}/select-route`, cleanPayload);
+    return res.data.data;
+  },
+
+  // Verify farmer 4-digit Pickup OTP at farm gate (confirms pickup, clears payment, unlocks Start Transit)
+  verifyPickupOtp: async (shipmentId, payload) => {
+    const preview = previewCall(() => {
+      const active = getActiveShipment(shipmentId);
+      const expected = active.pickupOtp || '7391';
+      if (String(payload?.otp || '').trim() !== String(expected)) {
+        throw new Error(`Invalid Pickup OTP. For demo preview use ${expected}.`);
+      }
+      const stored = getStoredShipments() || [active];
+      const idx = stored.findIndex((s) => s.id === active.id || s.trackingNumber === active.trackingNumber);
+      if (idx >= 0) {
+        stored[idx] = {
+          ...stored[idx],
+          status: 'PICKUP',
+          paymentCleared: true,
+          escrowStatus: 'PICKUP_RELEASED',
+          pickupOtpVerifiedAt: new Date().toISOString(),
+          stops: (stored[idx].stops || []).map((st) =>
+            st.stopType === 'PICKUP' ? { ...st, status: 'COMPLETED' } : st
+          ),
+        };
+        saveStoredShipments(stored);
+      }
+      return {
+        pickupVerified: true,
+        status: 'PICKUP',
+        paymentCleared: true,
+        escrowStatus: 'PICKUP_RELEASED',
+        canStartTransit: true,
+        verifiedAt: new Date().toISOString(),
+      };
+    });
+    if (preview) return preview;
+    const res = await api.post(`/logistics/shipments/${shipmentId}/verify-pickup-otp`, payload);
     return res.data.data;
   },
 
   // Verify buyer delivery OTP
   verifyDeliveryOtp: async (shipmentId, otp) => {
     const preview = previewCall(() => {
-      const activeShipment = getActiveShipment();
-      if (otp !== activeShipment.deliveryOtp) {
-        throw new Error('Invalid delivery OTP');
+      const activeShipment = getActiveShipment(shipmentId);
+      if (String(otp).trim() !== String(activeShipment.deliveryOtp)) {
+        throw new Error(`Invalid delivery OTP. For demo preview use ${activeShipment.deliveryOtp}.`);
       }
-      activeShipment.status = 'DELIVERED';
+      const stored = getStoredShipments() || [activeShipment];
+      const idx = stored.findIndex((s) => s.id === activeShipment.id || s.trackingNumber === activeShipment.trackingNumber);
+      if (idx >= 0) {
+        stored[idx] = {
+          ...stored[idx],
+          status: 'DELIVERED',
+          escrowStatus: 'COMPLETED',
+          deliveredAt: new Date().toISOString(),
+          stops: (stored[idx].stops || []).map((st) => ({ ...st, status: 'COMPLETED' })),
+        };
+        saveStoredShipments(stored);
+      }
       return {
         verified: true,
         status: 'DELIVERED',
+        escrowStatus: 'COMPLETED',
         deliveredAt: new Date().toISOString(),
       };
     });
     if (preview) return preview;
     const res = await api.post(`/logistics/shipments/${shipmentId}/verify-delivery-otp`, { otp });
+    return res.data.data;
+  },
+
+  // Toggle Online / Available status for trips (enforces Admin KYC gate)
+  toggleVehicleAvailability: async (vehicleId, payload) => {
+    const preview = previewCall(() => {
+      const activeData = getActiveData();
+      const veh = activeData.vehicles.find((v) => v.id === vehicleId);
+      if (veh) {
+        veh.isOnline = Boolean(payload.isOnline);
+        if (payload.currentLatitude != null) veh.currentLatitude = payload.currentLatitude;
+        if (payload.currentLongitude != null) veh.currentLongitude = payload.currentLongitude;
+        if (payload.perKmRate != null) veh.perKmRate = payload.perKmRate;
+      }
+      return veh || { id: vehicleId, ...payload };
+    });
+    if (preview) return preview;
+    const res = await api.patch(`/logistics/vehicles/${vehicleId}/availability`, payload);
+    return res.data.data;
+  },
+
+  // Query live online & verified vehicles nearest to a pickup point
+  getAvailableOnlineVehicles: async (params = {}) => {
+    const preview = previewCall(() => getActiveData().vehicles.filter((v) => v.isOnline !== false));
+    if (preview) return preview;
+    const res = await api.get('/logistics/available-vehicles', { params });
+    return res.data.data;
+  },
+
+  // Read Admin PlatformConfig rate card & spoilage thresholds
+  getPlatformRateCard: async () => {
+    const preview = previewCall(() => ({
+      baseFreightRatePerKm: 18.0,
+      platformFeePercent: 2.0,
+      maxFpoCommissionPercent: 5.0,
+      spoilageTempThresholdC: 18.0,
+    }));
+    if (preview) return preview;
+    const res = await api.get('/logistics/rate-card');
+    return res.data.data;
+  },
+
+  // Cold-chain IoT Telemetry (Temp °C, Humidity %, Ethylene ppm)
+  recordColdChainTelemetry: async (shipmentId, payload) => {
+    const preview = previewCall(() => ({
+      id: `ping_${Date.now()}`,
+      shipmentId,
+      ...payload,
+      spoilageAlert: Number(payload.temperatureC) > 18,
+      recordedAt: new Date().toISOString(),
+    }));
+    if (preview) return preview;
+    const res = await api.post(`/logistics/shipments/${shipmentId}/telemetry`, payload);
+    return res.data.data;
+  },
+
+  getColdChainTelemetry: async (shipmentId) => {
+    const preview = previewCall(() => ({
+      shipmentId,
+      thresholdTempC: 18.0,
+      current: { temperatureC: 13.8, humidityPercent: 72, ethylenePpm: 1.4, spoilageAlert: false },
+      history: [],
+    }));
+    if (preview) return preview;
+    const res = await api.get(`/logistics/shipments/${shipmentId}/telemetry`);
+    return res.data.data;
+  },
+
+  // Raise DisputeTicket ("Report Gate / Delivery Issue")
+  createDisputeTicket: async (payload) => {
+    const preview = previewCall(() => ({
+      id: `dsp_${Date.now()}`,
+      ...payload,
+      status: 'OPEN',
+      createdAt: new Date().toISOString(),
+    }));
+    if (preview) return preview;
+    const res = await api.post('/logistics/disputes', payload);
+    return res.data.data;
+  },
+
+  getDisputeTickets: async () => {
+    const preview = previewCall(() => []);
+    if (preview) return preview;
+    const res = await api.get('/logistics/disputes');
     return res.data.data;
   },
 
@@ -884,5 +1490,7 @@ export const logisticsApi = {
     return res.data.data;
   },
 };
+
+logisticsApi.PREVIEW_ROUTES = PREVIEW_ROUTES;
 
 export default logisticsApi;

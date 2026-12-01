@@ -70,6 +70,19 @@ const verifyOtp = async (req, res, next) => {
   }
 };
 
+const loginWithOtp = async (req, res, next) => {
+  try {
+    const { phone, code } = req.body;
+    const result = await authService.loginWithOtp(phone, code, {
+      userAgent: req.headers['user-agent'],
+      ipAddress: req.ip,
+    });
+    return sendSuccess(res, result);
+  } catch (err) {
+    next(err);
+  }
+};
+
 const me = async (req, res, next) => {
   try {
     const { id, email, role, status } = req.user;
@@ -79,4 +92,4 @@ const me = async (req, res, next) => {
   }
 };
 
-module.exports = { register, login, refresh, logout, requestOtp, verifyOtp, me };
+module.exports = { register, login, refresh, logout, requestOtp, verifyOtp, loginWithOtp, me };

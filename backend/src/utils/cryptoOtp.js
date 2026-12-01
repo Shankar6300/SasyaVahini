@@ -23,15 +23,26 @@ const OTP_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const failedAttemptsMap = new Map();
 
 /**
- * Generate a cryptographically secure 6-digit delivery OTP.
+ * Generate a cryptographically secure numeric OTP (defaults to 6 digits, or 4 digits for Dual-OTP pins).
+ * @param {number} digits
  * @returns {{ rawOtp: string, hashedOtp: string, expiresAt: Date }}
  */
-function generateDeliveryOtp() {
-  const num = crypto.randomInt(100000, 1000000);
+function generatePinOtp(digits = 4) {
+  const min = digits === 4 ? 1000 : 100000;
+  const max = digits === 4 ? 10000 : 1000000;
+  const num = crypto.randomInt(min, max);
   const rawOtp = num.toString();
   const hashedOtp = hashOtp(rawOtp);
   const expiresAt = new Date(Date.now() + OTP_TTL_MS);
   return { rawOtp, hashedOtp, expiresAt };
+}
+
+/**
+ * Generate a cryptographically secure 6-digit delivery OTP.
+ * @returns {{ rawOtp: string, hashedOtp: string, expiresAt: Date }}
+ */
+function generateDeliveryOtp() {
+  return generatePinOtp(6);
 }
 
 /**
@@ -131,10 +142,19 @@ function resetOtpAttempts(shipmentId) {
   failedAttemptsMap.delete(shipmentId);
 }
 
+/**
+ * Verify pickup OTP using constant-time comparison and rate-limiting (shares attempt guard cleanly).
+ */
+function verifyPickupOtp(shipmentId, inputOtp, storedOtp, expiresAt = null) {
+  return verifyDeliveryOtp(`pickup:${shipmentId}`, inputOtp, storedOtp, expiresAt);
+}
+
 module.exports = {
+  generatePinOtp,
   generateDeliveryOtp,
   hashOtp,
   verifyDeliveryOtp,
+  verifyPickupOtp,
   generateHandoverCode,
   resetOtpAttempts,
   MAX_OTP_ATTEMPTS,

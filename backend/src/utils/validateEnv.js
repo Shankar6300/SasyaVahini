@@ -22,6 +22,7 @@ const OPTIONAL_WITH_DEFAULTS = {
   ML_SERVICE_TIMEOUT_MS: '5000',
   ENABLE_REAL_OTP: 'false',
   OTP_EXPIRY_SECONDS: '300',
+  OTP_SECRET: '',
   LOGISTICS_DATA_SOURCE: 'prisma',
   OSRM_BASE_URL: 'https://router.project-osrm.org',
   ROUTING_TIMEOUT_MS: '3500',

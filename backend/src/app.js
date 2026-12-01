@@ -37,9 +37,18 @@ app.set('trust proxy', 1);
 // ─── Security middleware ───────────────────────────────────────────────────────
 app.use(helmet());
 
-const allowedOrigins = process.env.CORS_ORIGIN
+const envOrigins = process.env.CORS_ORIGIN
   ? process.env.CORS_ORIGIN.split(',').map((o) => o.trim())
-  : ['http://localhost:5173', 'http://localhost:5174', 'http://localhost:3000'];
+  : [];
+const defaultOrigins = [
+  'http://localhost:5173',
+  'http://localhost:5174',
+  'http://127.0.0.1:5173',
+  'http://127.0.0.1:5174',
+  'http://localhost:3000',
+  'http://localhost:8080',
+];
+const allowedOrigins = Array.from(new Set([...envOrigins, ...defaultOrigins]));
 
 app.use(
   cors({
@@ -111,6 +120,7 @@ app.use('/api/auth', authLimiter, authRoutes);
 
 // Member 2 Routes: Farmer & FPO
 app.use('/api/farmers', require('./routes/farmer.routes'));
+app.use('/api/farmer', require('./routes/farmer.routes'));
 app.use('/api/fpo', require('./routes/fpo.routes'));
 app.use('/api/notifications', require('./routes/notification.routes'));
 app.use('/api/tts', require('./routes/tts.routes'));

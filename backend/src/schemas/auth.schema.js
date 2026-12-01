@@ -133,10 +133,16 @@ const otpVerifySchema = z.object({
   purpose: z.enum(['LOGIN', 'PHONE_VERIFY', 'PASSWORD_RESET']),
 });
 
+const otpLoginSchema = z.object({
+  phone: z.string().regex(/^\+?[0-9]{10,15}$/),
+  code: z.string().length(6),
+});
+
 module.exports = {
   registerSchema,
   loginSchema,
   refreshSchema,
   otpRequestSchema,
   otpVerifySchema,
+  otpLoginSchema,
 };

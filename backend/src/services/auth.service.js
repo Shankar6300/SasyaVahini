@@ -9,6 +9,7 @@
 
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
 const { v4: uuidv4 } = require('uuid');
 const prisma = require('../lib/prisma');
 const logger = require('../utils/logger');
@@ -17,9 +18,26 @@ const {
   AuthenticationError,
   NotFoundError,
   BusinessRuleError,
+  RateLimitError,
 } = require('../utils/errors');
 
 const BCRYPT_ROUNDS = 12;
+const MAX_OTP_ATTEMPTS = 5;
+
+function normalizePhone(phone) {
+  return (phone || '').trim();
+}
+
+function hashOtp(code) {
+  const secret = process.env.OTP_SECRET || process.env.JWT_ACCESS_SECRET;
+  return crypto.createHmac('sha256', secret).update(code).digest('hex');
+}
+
+function codesMatch(input, stored) {
+  const inputHash = Buffer.from(hashOtp(input), 'hex');
+  const storedHash = Buffer.from(stored, 'hex');
+  return inputHash.length === storedHash.length && crypto.timingSafeEqual(inputHash, storedHash);
+}
 
 // ─── Token helpers ────────────────────────────────────────────────────────────
 
@@ -44,6 +62,25 @@ function calcRefreshExpiry() {
   const d = new Date();
   d.setDate(d.getDate() + days);
   return d;
+}
+
+async function issueTokens(user, meta = {}) {
+  const accessToken = signAccessToken(user);
+  const refreshToken = signRefreshToken(user);
+  const tokenHash = await bcrypt.hash(refreshToken, 10);
+
+  await prisma.refreshToken.create({
+    data: {
+      userId: user.id,
+      tokenHash,
+      expiresAt: calcRefreshExpiry(),
+      userAgent: meta.userAgent,
+      ipAddress: meta.ipAddress,
+    },
+  });
+
+  const { passwordHash: _ph, ...safeUser } = user;
+  return { user: safeUser, accessToken, refreshToken };
 }
 
 // ─── Registration ─────────────────────────────────────────────────────────────
@@ -407,25 +444,8 @@ async function login(email, password, meta = {}) {
     throw new AuthenticationError('Your account has been suspended. Contact support.');
   }
 
-  // Issue tokens
-  const accessToken = signAccessToken(user);
-  const refreshToken = signRefreshToken(user);
-  const tokenHash = await bcrypt.hash(refreshToken, 10);
-
-  await prisma.refreshToken.create({
-    data: {
-      userId: user.id,
-      tokenHash,
-      expiresAt: calcRefreshExpiry(),
-      userAgent: meta.userAgent,
-      ipAddress: meta.ipAddress,
-    },
-  });
-
   logger.info('User logged in', { userId: user.id, role: user.role });
-
-  const { passwordHash: _ph, ...safeUser } = user;
-  return { user: safeUser, accessToken, refreshToken };
+  return issueTokens(user, meta);
 }
 
 // ─── Refresh Token ────────────────────────────────────────────────────────────
@@ -500,8 +520,20 @@ async function refreshAccessToken(rawRefreshToken) {
  * In production, integrate Twilio or another provider and set ENABLE_REAL_OTP=true.
  */
 async function requestOtp(phone, purpose) {
-  const user = await prisma.user.findUnique({ where: { phone }, select: { id: true } });
+  const normalizedPhone = normalizePhone(phone);
+  const user = await prisma.user.findUnique({ where: { phone: normalizedPhone }, select: { id: true } });
   if (!user) throw new NotFoundError('User with this phone number');
+
+  const recentRequestCount = await prisma.otpCode.count({
+    where: {
+      userId: user.id,
+      purpose,
+      createdAt: { gte: new Date(Date.now() - 60 * 1000) },
+    },
+  });
+  if (recentRequestCount >= 3) {
+    throw new RateLimitError('Too many OTP requests. Please wait one minute before trying again.');
+  }
 
   // Invalidate existing OTPs for this user/purpose
   await prisma.otpCode.updateMany({
@@ -509,12 +541,12 @@ async function requestOtp(phone, purpose) {
     data: { usedAt: new Date() },
   });
 
-  const code = Math.floor(100000 + Math.random() * 900000).toString();
+  const code = crypto.randomInt(100000, 1000000).toString();
   const expirySeconds = parseInt(process.env.OTP_EXPIRY_SECONDS || '300', 10);
   const expiresAt = new Date(Date.now() + expirySeconds * 1000);
 
   await prisma.otpCode.create({
-    data: { userId: user.id, code, purpose, expiresAt },
+    data: { userId: user.id, code: hashOtp(code), purpose, expiresAt },
   });
 
   const enableReal = process.env.ENABLE_REAL_OTP === 'true';
@@ -523,7 +555,13 @@ async function requestOtp(phone, purpose) {
     throw new BusinessRuleError('Real OTP delivery not yet configured. Set ENABLE_REAL_OTP=false for development.');
   }
 
-  logger.info('[DEV-OTP] OTP generated (not sent via SMS)', { phone, purpose, code });
+  if (process.env.NODE_ENV !== 'production') {
+    logger.info('[DEV-OTP] OTP generated (not sent via SMS)', {
+      phone: normalizedPhone,
+      purpose,
+      code,
+    });
+  }
 
   // Return code only in development — never in production
   return {
@@ -534,7 +572,11 @@ async function requestOtp(phone, purpose) {
 }
 
 async function verifyOtp(phone, code, purpose) {
-  const user = await prisma.user.findUnique({ where: { phone }, select: { id: true } });
+  const normalizedPhone = normalizePhone(phone);
+  const user = await prisma.user.findUnique({
+    where: { phone: normalizedPhone },
+    select: { id: true, status: true },
+  });
   if (!user) throw new AuthenticationError('Invalid OTP');
 
   const otp = await prisma.otpCode.findFirst({
@@ -547,18 +589,65 @@ async function verifyOtp(phone, code, purpose) {
     orderBy: { createdAt: 'desc' },
   });
 
-  if (!otp || otp.code !== code) {
+  if (!otp) {
     throw new AuthenticationError('Invalid or expired OTP');
+  }
+  if (otp.lockedUntil && otp.lockedUntil > new Date()) {
+    throw new AuthenticationError('Too many invalid OTP attempts. Try again later.', 'OTP_LOCKED');
+  }
+
+  if (!codesMatch(code, otp.code)) {
+    const attempts = otp.attempts + 1;
+    const lockedUntil = attempts >= MAX_OTP_ATTEMPTS
+      ? new Date(Date.now() + 15 * 60 * 1000)
+      : null;
+    await prisma.otpCode.update({
+      where: { id: otp.id },
+      data: { attempts, lockedUntil },
+    });
+    throw new AuthenticationError(
+      lockedUntil ? 'Too many invalid OTP attempts. Try again later.' : 'Invalid or expired OTP',
+      lockedUntil ? 'OTP_LOCKED' : 'AUTHENTICATION_ERROR',
+    );
   }
 
   await prisma.otpCode.update({ where: { id: otp.id }, data: { usedAt: new Date() } });
 
   if (purpose === 'PHONE_VERIFY') {
-    await prisma.user.update({ where: { id: user.id }, data: { isPhoneVerified: true } });
+    await prisma.user.update({
+      where: { id: user.id },
+      data: user.status === 'PENDING_VERIFICATION'
+        ? { isPhoneVerified: true, status: 'ACTIVE' }
+        : { isPhoneVerified: true },
+    });
   }
 
   logger.info('OTP verified', { userId: user.id, purpose });
   return { verified: true };
+}
+
+async function loginWithOtp(phone, code, meta = {}) {
+  const normalizedPhone = normalizePhone(phone);
+  const user = await prisma.user.findUnique({
+    where: { phone: normalizedPhone },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      phone: true,
+      role: true,
+      status: true,
+      passwordHash: true,
+    },
+  });
+  if (!user) throw new AuthenticationError('Invalid OTP');
+  if (user.status === 'SUSPENDED') {
+    throw new AuthenticationError('Your account has been suspended. Contact support.');
+  }
+
+  await verifyOtp(normalizedPhone, code, 'LOGIN');
+  logger.info('User logged in with OTP', { userId: user.id, role: user.role });
+  return issueTokens(user, meta);
 }
 
 // ─── Logout ───────────────────────────────────────────────────────────────────
@@ -578,4 +667,4 @@ async function logout(userId, rawRefreshToken) {
   logger.info('User logged out', { userId });
 }
 
-module.exports = { register, login, refreshAccessToken, requestOtp, verifyOtp, logout };
+module.exports = { register, login, refreshAccessToken, requestOtp, verifyOtp, loginWithOtp, logout };
