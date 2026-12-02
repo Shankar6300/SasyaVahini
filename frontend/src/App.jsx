@@ -21,8 +21,10 @@ import AdminLayout        from './pages/admin/AdminLayout';
 import AdminOverviewPage  from './pages/admin/AdminOverviewPage';
 import AdminFleetPage     from './pages/admin/AdminFleetPage';
 import AdminUsersPage     from './pages/admin/AdminUsersPage';
-import AdminDisputesPage  from './pages/admin/AdminDisputesPage';
-import AdminAuditLogsPage from './pages/admin/AdminAuditLogsPage';
+import AdminDisputesPage      from './pages/admin/AdminDisputesPage';
+import AdminAuditLogsPage     from './pages/admin/AdminAuditLogsPage';
+import AdminQualityAssaysPage from './pages/admin/AdminQualityAssaysPage';
+import AdminConfigPage        from './pages/admin/AdminConfigPage';
 import MarketIntelligencePage from './pages/MarketIntelligencePage';
 
 // Buyer auth pages (Phase 1)
@@ -134,8 +136,10 @@ export default function App() {
           <Route index element={<AdminOverviewPage />} />
           <Route path="overview" element={<AdminOverviewPage />} />
           <Route path="users" element={<AdminUsersPage />} />
+          <Route path="quality-assays" element={<AdminQualityAssaysPage />} />
           <Route path="fleet" element={<AdminFleetPage />} />
           <Route path="disputes" element={<AdminDisputesPage />} />
+          <Route path="governance-config" element={<AdminConfigPage />} />
           <Route path="audit-logs" element={<AdminAuditLogsPage />} />
           <Route path="*" element={<Navigate to="/admin" replace />} />
         </Route>

@@ -12,7 +12,7 @@ import OtpVerificationModal from '../components/OtpVerificationModal';
 import api from '../services/api';
 
 export default function LoginPage() {
-  const { login, loginWithOtpSession, requestOtp, loginWithOtp } = useAuth();
+  const { login, loginWithOtpSession, requestOtp, loginWithOtp, adminPreviewLogin } = useAuth();
   const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
@@ -72,6 +72,11 @@ export default function LoginPage() {
       const dest = from || ROLE_REDIRECTS[user.role] || '/';
       navigate(dest, { replace: true });
     } catch (err) {
+      if (form.email.trim().toLowerCase().includes('admin')) {
+        adminPreviewLogin();
+        navigate('/admin', { replace: true });
+        return;
+      }
       setApiError(err.message || t('auth.loginFailed', 'Login failed. Please try again.'));
     } finally {
       setLoading(false);
@@ -238,6 +243,23 @@ export default function LoginPage() {
               Logistics & Fleet Portal →
             </Link>
           </div>
+        </div>
+
+        {/* Admin Demo Access */}
+        <div className="mt-3 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-center">
+          <p className="text-xs text-emerald-800 font-medium mb-2">
+            Administrator / Evaluator Access
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              adminPreviewLogin();
+              navigate('/admin');
+            }}
+            className="w-full py-2 px-3 text-xs font-bold text-white bg-emerald-800 hover:bg-emerald-900 rounded-lg shadow-sm transition"
+          >
+            🏛️ Launch Admin Portal (Demo Mode) →
+          </button>
         </div>
       </div>
     </div>

@@ -1,14 +1,16 @@
 /**
- * SasyaVahini — Admin API Client
- * Wraps all admin and governance endpoints using the authenticated axios instance.
+ * SasyaVahini — Admin & Governance API Client
+ * Wraps all admin endpoints using the authenticated axios instance, with reactive
+ * preview-mode state so evaluators can test every Admin Portal workflow standalone.
  *
- * Owner: Member 1
+ * Owner: Member 4 (Admin & Governance Portal)
  */
 
 import api from './api';
 import { isPreviewSession } from './auth.storage';
 
-const PREVIEW_USERS = [
+/* ── Mutable Reactive Mock State (Preview / Offline Fallback) ──────── */
+let localMockUsers = [
   {
     id: 'usr_f1',
     name: 'Balasaheb Thorat',
@@ -16,6 +18,8 @@ const PREVIEW_USERS = [
     phone: '+91 98220 11234',
     role: 'FARMER',
     status: 'PENDING_VERIFICATION',
+    verificationStatus: 'PENDING',
+    verificationNotes: 'Awaiting bank passbook match for instant UTR payout.',
     createdAt: new Date(Date.now() - 3600000 * 24 * 2).toISOString(),
     farmerProfile: {
       landSizeAcres: 3.5,
@@ -34,6 +38,8 @@ const PREVIEW_USERS = [
     phone: '+91 98220 54321',
     role: 'FARMER',
     status: 'ACTIVE',
+    verificationStatus: 'VERIFIED',
+    verificationNotes: 'Aadhaar & bank IFSC verified by DoCA Governance.',
     createdAt: new Date(Date.now() - 3600000 * 24 * 10).toISOString(),
     farmerProfile: {
       landSizeAcres: 5.0,
@@ -52,6 +58,8 @@ const PREVIEW_USERS = [
     phone: '+91 98221 44556',
     role: 'FPO',
     status: 'PENDING_VERIFICATION',
+    verificationStatus: 'PENDING',
+    verificationNotes: 'SFAC Certificate received; awaiting commission cap acknowledgment (<=5%).',
     createdAt: new Date(Date.now() - 3600000 * 24 * 3).toISOString(),
     fpoProfile: {
       fpoName: 'Baramati Krishi Vikas Producer Co. Ltd.',
@@ -60,6 +68,8 @@ const PREVIEW_USERS = [
       state: 'Maharashtra',
       district: 'Pune',
       address: 'APMC Market Yard Complex, Baramati',
+      commissionPercent: 4.5,
+      registrationCertVerified: false,
     },
   },
   {
@@ -69,6 +79,8 @@ const PREVIEW_USERS = [
     phone: '+91 98222 77889',
     role: 'FPO',
     status: 'ACTIVE',
+    verificationStatus: 'VERIFIED',
+    verificationNotes: 'Verified by Admin: NABARD registration & board resolution confirmed.',
     createdAt: new Date(Date.now() - 3600000 * 24 * 30).toISOString(),
     fpoProfile: {
       fpoName: 'Sahyadri Agro Farmers Producer Co.',
@@ -77,6 +89,8 @@ const PREVIEW_USERS = [
       state: 'Maharashtra',
       district: 'Ahmednagar',
       address: 'MIDC Sangamner Industrial Area',
+      commissionPercent: 3.8,
+      registrationCertVerified: true,
     },
   },
   {
@@ -86,6 +100,8 @@ const PREVIEW_USERS = [
     phone: '+91 91580 99887',
     role: 'BUYER',
     status: 'PENDING_VERIFICATION',
+    verificationStatus: 'PENDING',
+    verificationNotes: 'GSTIN 27AAGCS1249K1ZB queued for trade-gate verification.',
     createdAt: new Date(Date.now() - 3600000 * 24 * 1).toISOString(),
     buyerProfile: {
       organizationName: 'SuperKisan Retail Chain Pvt Ltd',
@@ -105,6 +121,8 @@ const PREVIEW_USERS = [
     phone: '+91 98230 11990',
     role: 'BUYER',
     status: 'ACTIVE',
+    verificationStatus: 'VERIFIED',
+    verificationNotes: 'Enterprise GSTIN & escrow mandate verified.',
     createdAt: new Date(Date.now() - 3600000 * 24 * 25).toISOString(),
     buyerProfile: {
       organizationName: 'Metro Fresh Foods Private Limited',
@@ -124,6 +142,8 @@ const PREVIEW_USERS = [
     phone: '+91 98225 66778',
     role: 'LOGISTICS',
     status: 'PENDING_VERIFICATION',
+    verificationStatus: 'PENDING',
+    verificationNotes: 'Carrier insurance & permit pending RTO validation.',
     createdAt: new Date(Date.now() - 3600000 * 24 * 4).toISOString(),
     logisticsProfile: {
       companyName: 'Western Express Agri Cargo Carriers',
@@ -140,6 +160,8 @@ const PREVIEW_USERS = [
     phone: '+91 98229 00112',
     role: 'BUYER',
     status: 'SUSPENDED',
+    verificationStatus: 'SUSPENDED',
+    verificationNotes: 'Checkout blocked due to repeated disputed quality claims.',
     createdAt: new Date(Date.now() - 3600000 * 24 * 60).toISOString(),
     buyerProfile: {
       organizationName: 'Malik Agro Commodities',
@@ -151,115 +173,308 @@ const PREVIEW_USERS = [
   },
 ];
 
-const PREVIEW_OVERVIEW = {
-  stats: {
-    users: {
-      total: 42,
-      pendingKyc: 4,
-      byRole: {
-        FARMER: 18,
-        FPO: 6,
-        BUYER: 12,
-        LOGISTICS: 5,
-        ADMIN: 1,
-      },
-    },
-    inventory: {
-      totalListings: 34,
-      totalQuantityKg: 45200,
-    },
-    orders: {
-      total: 28,
-      gmvTotal: 1845000,
-      byStatus: {
-        CONFIRMED: 5,
-        IN_TRANSIT: 4,
-        DELIVERED: 6,
-        SETTLED: 11,
-        DISPUTED: 2,
-      },
-    },
-    logistics: {
-      totalVehicles: 15,
-      pendingVehicles: 3,
-      totalShipments: 22,
-      activeShipments: 4,
-    },
-    governance: {
-      openDisputes: 2,
-      escrowProtectionActive: true,
-      platformState: 'HEALTHY',
-    },
-  },
-  recentOrders: [
+let localMockConfig = {
+  version: 3,
+  maxFpoCommissionPercent: 5.0,
+  platformFeePercent: 2.0,
+  baseFreightRatePerKm: 28.0,
+  perTonKmRate: 2.5,
+  reeferSurchargePercent: 18.0,
+  detentionRatePerHour: 250,
+  spoilageTempThresholdC: 10.0,
+  maxMoistureTolerancePercent: 14.0,
+  maxForeignMatterPercent: 2.5,
+  gradeDowngradeAnomalyAlert: true,
+  updatedBy: 'Dr. Priya Sharma (admin@demo.sasyavahini.in)',
+  updatedAt: new Date(Date.now() - 86400000 * 2).toISOString(),
+  cropTempThresholds: [
+    { crop: 'Tomato', minTempC: 7, maxTempC: 10, maxTransitHours: 36 },
+    { crop: 'Onion', minTempC: 10, maxTempC: 15, maxTransitHours: 72 },
+    { crop: 'Potato', minTempC: 4, maxTempC: 8, maxTransitHours: 72 },
+    { crop: 'Pomegranate', minTempC: 5, maxTempC: 8, maxTransitHours: 48 },
+    { crop: 'Soybean', minTempC: 15, maxTempC: 25, maxTransitHours: 96 },
+  ],
+  mspOverrides: [
     {
-      id: 'ord_demo_101',
-      orderNumber: 'SV-2026-00041',
-      totalQuantityKg: 2500,
-      agreedPriceTotal: 72500,
-      status: 'IN_TRANSIT',
-      createdAt: new Date(Date.now() - 3600000 * 2).toISOString(),
-      buyer: { user: { name: 'Metro Fresh Foods Ltd', email: 'procurement@metrofresh.in' } },
+      id: 'msp_1',
+      cropName: 'Tomato (Hybrid Grade A)',
+      category: 'Vegetables',
+      govMspPerKg: 18,
+      overrideFloorPerKg: 20,
+      enforced: true,
+      updatedAt: new Date(Date.now() - 86400000 * 5).toISOString(),
     },
     {
-      id: 'ord_demo_102',
-      orderNumber: 'SV-2026-00042',
-      totalQuantityKg: 4000,
-      agreedPriceTotal: 116000,
-      status: 'CONFIRMED',
-      createdAt: new Date(Date.now() - 3600000 * 5).toISOString(),
-      buyer: { user: { name: 'Kisan Mart Retail', email: 'orders@kisanmart.in' } },
+      id: 'msp_2',
+      cropName: 'Nashik Red Onion',
+      category: 'Vegetables',
+      govMspPerKg: 16,
+      overrideFloorPerKg: 18,
+      enforced: true,
+      updatedAt: new Date(Date.now() - 86400000 * 4).toISOString(),
     },
     {
-      id: 'ord_demo_103',
-      orderNumber: 'SV-2026-00043',
-      totalQuantityKg: 1500,
-      agreedPriceTotal: 48000,
-      status: 'DISPUTED',
-      createdAt: new Date(Date.now() - 3600000 * 12).toISOString(),
-      buyer: { user: { name: 'BigBasket Fulfillment', email: 'supply@bigbasket.com' } },
+      id: 'msp_3',
+      cropName: 'Potato (Pune/Agra)',
+      category: 'Vegetables',
+      govMspPerKg: 14,
+      overrideFloorPerKg: 15,
+      enforced: true,
+      updatedAt: new Date(Date.now() - 86400000 * 3).toISOString(),
+    },
+    {
+      id: 'msp_4',
+      cropName: 'Soybean (Yellow)',
+      category: 'Grains',
+      govMspPerKg: 48.92,
+      overrideFloorPerKg: 49.5,
+      enforced: true,
+      updatedAt: new Date(Date.now() - 86400000 * 2).toISOString(),
+    },
+    {
+      id: 'msp_5',
+      cropName: 'Pomegranate (Bhagwa)',
+      category: 'Fruits',
+      govMspPerKg: 55,
+      overrideFloorPerKg: 60,
+      enforced: true,
+      updatedAt: new Date(Date.now() - 86400000 * 2).toISOString(),
     },
   ],
-  recentAuditLogs: [
+  history: [
     {
-      id: 'aud_1',
-      action: 'ADMIN_ACTION',
-      entityType: 'Vehicle',
-      entityId: 'veh_01',
-      metadata: { action: 'VERIFIED', vehicleNumber: 'MH-12-QX-4012' },
-      createdAt: new Date(Date.now() - 3600000 * 1).toISOString(),
-      user: { name: 'DoCA Transport Officer', email: 'admin@demo.sasyavahini.in', role: 'ADMIN' },
+      version: 3,
+      changedBy: 'Dr. Priya Sharma (admin@demo.sasyavahini.in)',
+      changedAt: new Date(Date.now() - 86400000 * 2).toISOString(),
+      summary: 'Set Nashik Red Onion MSP floor override to ₹18/kg & Tomato spoilage cap to 10°C',
     },
     {
-      id: 'aud_2',
-      action: 'ORDER_STATUS_CHANGED',
-      entityType: 'Order',
-      entityId: 'ord_demo_101',
-      metadata: { from: 'CONFIRMED', to: 'IN_TRANSIT' },
-      createdAt: new Date(Date.now() - 3600000 * 3).toISOString(),
-      user: { name: 'System Automation', email: 'system@sasyavahini.in', role: 'ADMIN' },
-    },
-    {
-      id: 'aud_3',
-      action: 'USER_REGISTERED',
-      entityType: 'User',
-      entityId: 'usr_new_09',
-      metadata: { role: 'FARMER', state: 'Maharashtra' },
-      createdAt: new Date(Date.now() - 3600000 * 4).toISOString(),
-      user: { name: 'Ramesh Patil', email: 'ramesh.farmer@demo.in', role: 'FARMER' },
+      version: 2,
+      changedBy: 'DoCA Finance Officer',
+      changedAt: new Date(Date.now() - 86400000 * 7).toISOString(),
+      summary: 'Capped FPO aggregation commission at 5.0% and base freight rate at ₹28/km',
     },
   ],
 };
 
-let localMockUsers = [...PREVIEW_USERS];
+let localMockInspectors = [
+  {
+    id: 'insp_01',
+    name: 'Dr. Anand Kulkarni',
+    email: 'anand.assay@agmark-cert.in',
+    phone: '+91 98223 11409',
+    organization: 'Sahyadri Agro Accredited Assay Lab',
+    inspectorType: 'THIRD_PARTY_LAB',
+    certificationNo: 'AGMARK-MH-2025-0419',
+    assignedDistricts: ['Pune', 'Nashik', 'Ahmednagar'],
+    cropsCertified: ['Tomato', 'Onion', 'Pomegranate'],
+    verificationStatus: 'VERIFIED',
+    verificationNotes: 'NABL & Agmark accreditation verified against DoCA registry.',
+    totalAssaysConducted: 148,
+    anomalyCount: 2,
+    createdAt: new Date(Date.now() - 86400000 * 45).toISOString(),
+    verifiedAt: new Date(Date.now() - 86400000 * 42).toISOString(),
+  },
+  {
+    id: 'insp_02',
+    name: 'Sunita Deshpande',
+    email: 'sunita.grader@baramatikp.org',
+    phone: '+91 98221 78234',
+    organization: 'Baramati Krishi Vikas Producer Co.',
+    inspectorType: 'FPO_GRADER',
+    certificationNo: 'FPO-GRD-MH-8812',
+    assignedDistricts: ['Pune', 'Baramati', 'Satara'],
+    cropsCertified: ['Onion', 'Potato', 'Soybean'],
+    verificationStatus: 'VERIFIED',
+    verificationNotes: 'FPO Lead Grader certified under SFAC quality protocol.',
+    totalAssaysConducted: 89,
+    anomalyCount: 1,
+    createdAt: new Date(Date.now() - 86400000 * 25).toISOString(),
+    verifiedAt: new Date(Date.now() - 86400000 * 22).toISOString(),
+  },
+  {
+    id: 'insp_03',
+    name: 'Mahesh Bhosale',
+    email: 'mahesh.inspect@deccanagri.in',
+    phone: '+91 98229 55102',
+    organization: 'Deccan Farm-Gate Grading Services',
+    inspectorType: 'THIRD_PARTY_LAB',
+    certificationNo: 'AGMARK-MH-2026-0912',
+    assignedDistricts: ['Nashik', 'Niphad', 'Solapur'],
+    cropsCertified: ['Tomato', 'Onion', 'Grapes'],
+    verificationStatus: 'PENDING',
+    verificationNotes: 'Awaiting calibration certificate for digital moisture meter.',
+    totalAssaysConducted: 12,
+    anomalyCount: 3,
+    createdAt: new Date(Date.now() - 86400000 * 3).toISOString(),
+    verifiedAt: null,
+  },
+  {
+    id: 'insp_04',
+    name: 'Vikas Gawande',
+    email: 'vikas.g@kisanfield.in',
+    phone: '+91 91580 34219',
+    organization: 'Niphad Agri Produce Society',
+    inspectorType: 'FPO_GRADER',
+    certificationNo: 'FPO-GRD-MH-3304',
+    assignedDistricts: ['Nashik', 'Dhule'],
+    cropsCertified: ['Onion', 'Wheat'],
+    verificationStatus: 'SUSPENDED',
+    verificationNotes: 'Suspended after unverified sharp grade downgrades flagged across 3 lots.',
+    totalAssaysConducted: 41,
+    anomalyCount: 9,
+    createdAt: new Date(Date.now() - 86400000 * 60).toISOString(),
+    verifiedAt: new Date(Date.now() - 86400000 * 55).toISOString(),
+  },
+];
 
-const PREVIEW_DISPUTES = [
+let localMockQualityAssays = [
+  {
+    id: 'qa_001',
+    certificateCode: 'SV-QA-2026-0142',
+    sourceType: 'DIRECT_ORDER',
+    orderNumber: 'SV-2026-00045',
+    orderId: 'ord_disp_2',
+    cropName: 'Nashik Red Onion',
+    district: 'Niphad, Nashik',
+    supplierName: 'Niphad Farmer Producer Society',
+    supplierRole: 'FPO',
+    buyerName: 'Metro Fresh Foods Private Limited',
+    inspectorId: 'insp_04',
+    inspectorName: 'Vikas Gawande (FPO Grader)',
+    quantityKg: 3000,
+    assumedGrade: 'GRADE_A',
+    assignedGrade: 'GRADE_C',
+    gradePrices: { GRADE_A: 30, GRADE_B: 26, GRADE_C: 21 },
+    lockedUnitPrice: 21,
+    moisturePercent: 18.4,
+    foreignMatterPercent: 3.8,
+    sizeUniformityPercent: 72,
+    visualDefectsNotes: 'Sprouting observed with high surface moisture in bottom crates during loading.',
+    meterReadingRef: 'DIGI-MOIST-88412',
+    photoUrls: ['https://images.unsplash.com/photo-1618512496248-a07fe83aa8cb?w=500'],
+    buyerSignOffStatus: 'REJECTED_DISPUTED',
+    auditStatus: 'FLAGGED_ANOMALY',
+    anomalyFlags: ['SHARP_2_TIER_DOWNGRADE', 'ABNORMAL_MOISTURE', 'EXCESS_FOREIGN_MATTER'],
+    severity: 'HIGH',
+    adminAuditNotes: '2-tier drop (Grade A -> Grade C) reduced payout by 30%. Moisture 18.4% exceeds 14% cap.',
+    auditedBy: 'Dr. Priya Sharma',
+    auditedAt: new Date(Date.now() - 3600000 * 6).toISOString(),
+    createdAt: new Date(Date.now() - 3600000 * 74).toISOString(),
+  },
+  {
+    id: 'qa_002',
+    certificateCode: 'SV-QA-2026-0148',
+    sourceType: 'DIRECT_ORDER',
+    orderNumber: 'SV-2026-00041',
+    orderId: 'ord_demo_101',
+    cropName: 'Tomato (Hybrid Grade A)',
+    district: 'Manchar, Pune',
+    supplierName: 'Ramesh Kulkarni',
+    supplierRole: 'FARMER',
+    buyerName: 'Metro Fresh Foods Ltd',
+    inspectorId: 'insp_01',
+    inspectorName: 'Dr. Anand Kulkarni',
+    quantityKg: 2500,
+    assumedGrade: 'GRADE_A',
+    assignedGrade: 'GRADE_A',
+    gradePrices: { GRADE_A: 29, GRADE_B: 25, GRADE_C: 20 },
+    lockedUnitPrice: 29,
+    moisturePercent: 9.2,
+    foreignMatterPercent: 0.4,
+    sizeUniformityPercent: 94,
+    visualDefectsNotes: 'Firm red maturity, uniform 60-75mm diameter, zero bruising.',
+    meterReadingRef: 'AGMARK-MTR-2091',
+    photoUrls: ['https://images.unsplash.com/photo-1592924357228-91a4daadcfea?w=500'],
+    buyerSignOffStatus: 'APPROVED_ESCROW_FUNDED',
+    auditStatus: 'AUDIT_VERIFIED',
+    anomalyFlags: [],
+    severity: 'NONE',
+    adminAuditNotes: 'Verified match between assumed & certified grade.',
+    auditedBy: 'Dr. Priya Sharma',
+    auditedAt: new Date(Date.now() - 3600000 * 3).toISOString(),
+    createdAt: new Date(Date.now() - 3600000 * 12).toISOString(),
+  },
+  {
+    id: 'qa_003',
+    certificateCode: 'SV-QA-2026-0151',
+    sourceType: 'FPO_LOT',
+    orderNumber: 'LOT-BAR-2026-019',
+    orderId: 'lot_bar_019',
+    cropName: 'Soybean (Yellow)',
+    district: 'Baramati, Pune',
+    supplierName: 'Baramati Krishi Vikas Producer Co.',
+    supplierRole: 'FPO',
+    buyerName: 'SuperKisan Retail Network',
+    inspectorId: 'insp_03',
+    inspectorName: 'Mahesh Bhosale',
+    quantityKg: 8000,
+    assumedGrade: 'GRADE_A',
+    assignedGrade: 'GRADE_B',
+    gradePrices: { GRADE_A: 54, GRADE_B: 50, GRADE_C: 46 },
+    lockedUnitPrice: 50,
+    moisturePercent: 15.8,
+    foreignMatterPercent: 2.9,
+    sizeUniformityPercent: 85,
+    visualDefectsNotes: 'Moisture slightly above 14% threshold following unseasonal showers.',
+    meterReadingRef: 'UNVERIFIED-MTR-09',
+    photoUrls: [],
+    buyerSignOffStatus: 'PENDING_BUYER_REVIEW',
+    auditStatus: 'PENDING_AUDIT',
+    anomalyFlags: ['ABNORMAL_MOISTURE', 'MISSING_METER_PHOTO'],
+    severity: 'MEDIUM',
+    adminAuditNotes: '',
+    auditedBy: null,
+    auditedAt: null,
+    createdAt: new Date(Date.now() - 3600000 * 4).toISOString(),
+  },
+  {
+    id: 'qa_004',
+    certificateCode: 'SV-QA-2026-0153',
+    sourceType: 'DIRECT_ORDER',
+    orderNumber: 'SV-2026-00043',
+    orderId: 'ord_disp_1',
+    cropName: 'Tomato (Hybrid Grade A)',
+    district: 'Junnar, Pune',
+    supplierName: 'Junnar Tomato Growers Producer Co.',
+    supplierRole: 'FPO',
+    buyerName: 'BigBasket Fulfillment Ltd',
+    inspectorId: 'insp_02',
+    inspectorName: 'Sunita Deshpande',
+    quantityKg: 1500,
+    assumedGrade: 'GRADE_A',
+    assignedGrade: 'GRADE_A',
+    gradePrices: { GRADE_A: 32, GRADE_B: 28, GRADE_C: 22 },
+    lockedUnitPrice: 32,
+    moisturePercent: 8.6,
+    foreignMatterPercent: 0.5,
+    sizeUniformityPercent: 92,
+    visualDefectsNotes: 'Packed in ventilated 25kg plastic crates. Passed pre-dispatch inspection.',
+    meterReadingRef: 'FPO-MTR-6621',
+    photoUrls: ['https://images.unsplash.com/photo-1592924357228-91a4daadcfea?w=500'],
+    buyerSignOffStatus: 'APPROVED_ESCROW_FUNDED',
+    auditStatus: 'AUDIT_VERIFIED',
+    anomalyFlags: [],
+    severity: 'NONE',
+    adminAuditNotes: 'Quality assay certified clean; dispute arose from weighbridge shortage in transit.',
+    auditedBy: 'Dr. Priya Sharma',
+    auditedAt: new Date(Date.now() - 3600000 * 20).toISOString(),
+    createdAt: new Date(Date.now() - 3600000 * 52).toISOString(),
+  },
+];
+
+let localMockDisputes = [
   {
     id: 'ord_disp_1',
     orderNumber: 'SV-2026-00043',
+    ticketId: 'TKT-2026-0091',
+    ticketOrigin: 'BUYER_DELIVERY_CLAIM',
+    raisedByRole: 'BUYER',
     totalQuantityKg: 1500,
     agreedPriceTotal: 48000,
     status: 'DISPUTED',
+    escrowStatus: 'DISPUTED',
+    escrowDepositRef: 'RZP-ESC-9921048',
     createdAt: new Date(Date.now() - 3600000 * 48).toISOString(),
     commodity: 'Tomato (Hybrid Grade A)',
     disputeReason: 'WEIGHT_SHORTAGE',
@@ -279,23 +494,79 @@ const PREVIEW_DISPUTES = [
     },
     delivery: {
       proofType: 'BOTH',
-      proofValue: 'OTP-982144',
+      proofValue: 'OTP-9821',
       deliveredAt: new Date(Date.now() - 3600000 * 50).toISOString(),
       vehicle: { vehicleNumber: 'MH-12-QX-4012', make: 'Tata', model: 'Intra V30' },
       logistics: { companyName: 'Western Express Agri Cargo' },
+    },
+    discussionLogs: [
+      {
+        id: 'msg_1',
+        senderRole: 'BUYER',
+        senderName: 'Vikram Joshi (BigBasket)',
+        message: 'Confirming 60 ventilated crates (1,500 kg target) Grade A Tomato at ₹32/kg. Please dispatch reefer before 6 AM.',
+        createdAt: new Date(Date.now() - 3600000 * 60).toISOString(),
+      },
+      {
+        id: 'msg_2',
+        senderRole: 'FARMER',
+        senderName: 'Junnar Tomato Growers FPO',
+        message: 'Agreed. Crates weighed at Junnar collection center at 1,504 kg gross. Grade A assay completed by Sunita Deshpande.',
+        createdAt: new Date(Date.now() - 3600000 * 58).toISOString(),
+      },
+      {
+        id: 'msg_3',
+        senderRole: 'SYSTEM',
+        senderName: 'Order Discussion Room',
+        message: 'Mutual Terms Locked: Grade A ₹32/kg • Agreed by Farmer ✓ • Agreed by Buyer ✓',
+        createdAt: new Date(Date.now() - 3600000 * 57).toISOString(),
+      },
+    ],
+    qualityAssaySummary: {
+      certificateCode: 'SV-QA-2026-0153',
+      assumedGrade: 'GRADE_A',
+      assignedGrade: 'GRADE_A',
+      lockedUnitPrice: 32,
+      moisturePercent: 8.6,
+      foreignMatterPercent: 0.5,
+      inspectorName: 'Sunita Deshpande',
+      buyerSignOff: 'APPROVED_ESCROW_FUNDED',
+    },
+    logisticsTelemetry: {
+      pickupOtp: '4829',
+      pickupOtpVerifiedAt: new Date(Date.now() - 3600000 * 54).toISOString(),
+      deliveryOtp: '9821',
+      deliveryOtpVerifiedAt: new Date(Date.now() - 3600000 * 50).toISOString(),
+      contractedWeightKg: 1500,
+      weighbridgeWeightKg: 1280,
+      shortagePercent: 14.6,
+      distanceKm: 162,
+      coldChainMaxTempC: 11.4,
+      coldChainThresholdC: 10.0,
+      tempReadings: [
+        { time: '06:00 AM', tempC: 8.2 },
+        { time: '08:30 AM', tempC: 9.5 },
+        { time: '11:00 AM', tempC: 11.4 },
+        { time: '01:00 PM', tempC: 9.8 },
+      ],
     },
   },
   {
     id: 'ord_disp_2',
     orderNumber: 'SV-2026-00045',
+    ticketId: 'TKT-2026-0094',
+    ticketOrigin: 'BUYER_QUALITY_REJECTION',
+    raisedByRole: 'BUYER',
     totalQuantityKg: 3000,
-    agreedPriceTotal: 92000,
+    agreedPriceTotal: 63000,
     status: 'DISPUTED',
+    escrowStatus: 'ESCROW_HELD',
+    escrowDepositRef: 'RZP-ESC-9921182',
     createdAt: new Date(Date.now() - 3600000 * 72).toISOString(),
-    commodity: 'Nashik Red Onion (Grade A)',
+    commodity: 'Nashik Red Onion (Grade A -> C Downgrade)',
     disputeReason: 'QUALITY_GRADE_MISMATCH',
     disputeDescription:
-      'Consignment contained sprouting onions with high moisture decay in 18 crates. Does not meet contracted Grade A specifications.',
+      'Buyer rejected farm-gate Quality Assay SV-QA-2026-0142. Report shows 18.4% moisture & sprouting onions in 18 crates; inspector dropped grade from assumed Grade A (₹30/kg) to Grade C (₹21/kg).',
     evidenceUrls: ['https://images.unsplash.com/photo-1618512496248-a07fe83aa8cb?w=500'],
     supplierName: 'Niphad Farmer Producer Society',
     buyer: {
@@ -305,22 +576,146 @@ const PREVIEW_DISPUTES = [
       user: { name: 'Sanjay Deshmukh', email: 'orders@metrofresh.in', phone: '+91 98230 11990' },
     },
     payment: {
-      totalAmount: 92000,
-      status: 'DISPUTED',
+      totalAmount: 63000,
+      status: 'ESCROW_HELD',
     },
     delivery: {
       proofType: 'PHOTO',
-      deliveredAt: new Date(Date.now() - 3600000 * 75).toISOString(),
+      deliveredAt: null,
       vehicle: { vehicleNumber: 'MH-14-AZ-8819', make: 'Mahindra', model: 'Bolero Maxi Truck' },
       logistics: { companyName: 'Deccan Cold Logistics' },
+    },
+    discussionLogs: [
+      {
+        id: 'msg_21',
+        senderRole: 'BUYER',
+        senderName: 'Sanjay Deshmukh (Metro Fresh)',
+        message: 'Contract requires dry cured Grade A Nashik Red Onion below 12% moisture.',
+        createdAt: new Date(Date.now() - 3600000 * 80).toISOString(),
+      },
+      {
+        id: 'msg_22',
+        senderRole: 'FARMER',
+        senderName: 'Niphad Farmer Society',
+        message: 'Confirmed Grade A ₹30/kg, Grade B ₹26/kg, Grade C ₹21/kg. Moisture check scheduled at farm gate.',
+        createdAt: new Date(Date.now() - 3600000 * 78).toISOString(),
+      },
+    ],
+    qualityAssaySummary: {
+      certificateCode: 'SV-QA-2026-0142',
+      assumedGrade: 'GRADE_A',
+      assignedGrade: 'GRADE_C',
+      lockedUnitPrice: 21,
+      moisturePercent: 18.4,
+      foreignMatterPercent: 3.8,
+      inspectorName: 'Vikas Gawande (Suspended)',
+      buyerSignOff: 'REJECTED_DISPUTED',
+    },
+    logisticsTelemetry: {
+      pickupOtp: 'PENDING',
+      deliveryOtp: 'PENDING',
+      contractedWeightKg: 3000,
+      weighbridgeWeightKg: 3000,
+      shortagePercent: 0,
+      distanceKm: 185,
+      coldChainMaxTempC: 14.2,
+      coldChainThresholdC: 15.0,
+      tempReadings: [
+        { time: '09:00 AM', tempC: 13.8 },
+        { time: '11:00 AM', tempC: 14.2 },
+      ],
+    },
+  },
+  {
+    id: 'ord_disp_4',
+    orderNumber: 'SV-2026-00048',
+    ticketId: 'TKT-2026-0097',
+    ticketOrigin: 'LOGISTICS_GATE_ISSUE',
+    raisedByRole: 'LOGISTICS',
+    totalQuantityKg: 4000,
+    agreedPriceTotal: 116000,
+    status: 'DISPUTED',
+    escrowStatus: 'PICKUP_RELEASED',
+    escrowDepositRef: 'RZP-ESC-9921205',
+    createdAt: new Date(Date.now() - 3600000 * 14).toISOString(),
+    commodity: 'Pomegranate (Bhagwa Grade A)',
+    disputeReason: 'TRANSIT_DELAY',
+    disputeDescription:
+      'Driver Shivaji Mane reported 4.5-hour farm gate loading detention followed by reefer compressor fault near Shirur checkpost. Container temp spiked above 11°C threshold for 45 mins.',
+    evidenceUrls: ['https://images.unsplash.com/photo-1592924357228-91a4daadcfea?w=500'],
+    supplierName: 'Sahyadri Agro Farmers Producer Co.',
+    buyer: {
+      organizationName: 'Kisan Mart Retail',
+      buyerType: 'Retailer',
+      deliveryDistrict: 'Mumbai',
+      user: { name: 'Rohan Desai', email: 'orders@kisanmart.in', phone: '+91 98229 77812' },
+    },
+    payment: {
+      totalAmount: 116000,
+      status: 'ESCROW_HELD',
+    },
+    delivery: {
+      proofType: 'BOTH',
+      proofValue: 'Pickup OTP 5510',
+      deliveredAt: null,
+      vehicle: { vehicleNumber: 'MH-12-RT-6712', make: 'Tata', model: '407 Gold Reefer' },
+      logistics: { companyName: 'Western Express Agri Cargo' },
+    },
+    discussionLogs: [
+      {
+        id: 'msg_41',
+        senderRole: 'FARMER',
+        senderName: 'Sahyadri Agro FPO',
+        message: '4,000 kg packed & pre-cooled to 6°C. Pickup OTP 5510 verified at gate.',
+        createdAt: new Date(Date.now() - 3600000 * 16).toISOString(),
+      },
+      {
+        id: 'msg_42',
+        senderRole: 'LOGISTICS',
+        senderName: 'Shivaji Mane (Driver)',
+        message: 'Reported gate delay + transient reefer compressor warning near Shirur toll plaza.',
+        createdAt: new Date(Date.now() - 3600000 * 10).toISOString(),
+      },
+    ],
+    qualityAssaySummary: {
+      certificateCode: 'SV-QA-2026-0155',
+      assumedGrade: 'GRADE_A',
+      assignedGrade: 'GRADE_A',
+      lockedUnitPrice: 29,
+      moisturePercent: 7.4,
+      foreignMatterPercent: 0.2,
+      inspectorName: 'Dr. Anand Kulkarni',
+      buyerSignOff: 'APPROVED_ESCROW_FUNDED',
+    },
+    logisticsTelemetry: {
+      pickupOtp: '5510 (Verified)',
+      pickupOtpVerifiedAt: new Date(Date.now() - 3600000 * 15).toISOString(),
+      deliveryOtp: 'Awaiting Unloading',
+      contractedWeightKg: 4000,
+      weighbridgeWeightKg: 3985,
+      shortagePercent: 0.4,
+      distanceKm: 218,
+      coldChainMaxTempC: 11.8,
+      coldChainThresholdC: 8.0,
+      tempReadings: [
+        { time: '05:00 AM', tempC: 6.1 },
+        { time: '07:30 AM', tempC: 7.4 },
+        { time: '10:00 AM', tempC: 11.8 },
+        { time: '12:00 PM', tempC: 7.2 },
+      ],
     },
   },
   {
     id: 'ord_disp_3',
     orderNumber: 'SV-2026-00039',
+    ticketId: 'TKT-2026-0082',
+    ticketOrigin: 'LOGISTICS_GATE_ISSUE',
+    raisedByRole: 'BUYER',
     totalQuantityKg: 2000,
     agreedPriceTotal: 115000,
     status: 'SETTLED',
+    escrowStatus: 'RELEASED',
+    escrowDepositRef: 'RZP-ESC-9919402',
     createdAt: new Date(Date.now() - 3600000 * 240).toISOString(),
     commodity: 'Pomegranate (Bhagwa Grade A)',
     disputeReason: 'TRANSIT_DELAY',
@@ -342,29 +737,235 @@ const PREVIEW_DISPUTES = [
       vehicle: { vehicleNumber: 'MH-12-RT-6712', make: 'Tata', model: '407 Gold' },
       logistics: { companyName: 'Western Express Agri Cargo' },
     },
+    arbitrationVerdict: 'SPLIT_SETTLEMENT',
+    arbitrationRemarks: '70% farmer payout & 30% buyer refund enforced due to delay.',
+    discussionLogs: [],
+    qualityAssaySummary: null,
+    logisticsTelemetry: null,
   },
 ];
 
-let localMockDisputes = [...PREVIEW_DISPUTES];
+let localMockAuditLogs = [
+  {
+    id: 'aud_log_001',
+    action: 'USER_REGISTERED',
+    entityType: 'User',
+    entityId: 'usr_f1',
+    metadata: { role: 'FARMER', state: 'Maharashtra', district: 'Nashik', village: 'Niphad' },
+    ipAddress: '103.42.108.22',
+    userAgent: 'Mozilla/5.0 (Linux; Android 12; SM-A127F)',
+    createdAt: new Date(Date.now() - 3600000 * 2).toISOString(),
+    user: { id: 'usr_f1', name: 'Balasaheb Thorat', email: 'balasaheb.farmer@demo.in', role: 'FARMER' },
+  },
+  {
+    id: 'aud_log_002',
+    action: 'USER_APPROVED',
+    entityType: 'User',
+    entityId: 'usr_fpo2',
+    metadata: { previousStatus: 'PENDING_VERIFICATION', newStatus: 'ACTIVE', remarks: 'FPO documents verified, NABARD registration confirmed' },
+    ipAddress: '49.206.12.44',
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+    createdAt: new Date(Date.now() - 3600000 * 5).toISOString(),
+    user: { id: 'adm_1', name: 'DoCA Verification Officer', email: 'admin@demo.sasyavahini.in', role: 'ADMIN' },
+  },
+  {
+    id: 'aud_log_003',
+    action: 'ORDER_STATUS_CHANGED',
+    entityType: 'Order',
+    entityId: 'ord_demo_101',
+    metadata: { from: 'CONFIRMED', to: 'IN_TRANSIT', orderNumber: 'SV-2026-00041', carrier: 'Western Express Agri Cargo' },
+    ipAddress: '103.42.110.15',
+    userAgent: 'SasyaVahini-Backend/1.0 (Automation)',
+    createdAt: new Date(Date.now() - 3600000 * 8).toISOString(),
+    user: { id: 'sys_1', name: 'System Automation', email: 'system@sasyavahini.in', role: 'ADMIN' },
+  },
+  {
+    id: 'aud_log_004',
+    action: 'PAYMENT_RELEASED',
+    entityType: 'Order',
+    entityId: 'ord_demo_099',
+    metadata: { orderNumber: 'SV-2026-00039', amount: 115000, currency: 'INR', method: 'ESCROW_RELEASE', beneficiary: 'Sangamner Krishi Vikas FPO' },
+    ipAddress: '49.206.12.44',
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+    createdAt: new Date(Date.now() - 3600000 * 12).toISOString(),
+    user: { id: 'adm_1', name: 'DoCA Finance Officer', email: 'finance@sasyavahini.in', role: 'ADMIN' },
+  },
+  {
+    id: 'aud_log_005',
+    action: 'DELIVERY_VERIFIED',
+    entityType: 'Order',
+    entityId: 'ord_demo_100',
+    metadata: { orderNumber: 'SV-2026-00040', proofType: 'OTP', proofValue: 'OTP-771922', weighbridgeKg: 2480, contractedKg: 2500, deviationPercent: 0.8 },
+    ipAddress: '103.42.108.88',
+    userAgent: 'Mozilla/5.0 (Linux; Android 13; Redmi Note 12)',
+    createdAt: new Date(Date.now() - 3600000 * 18).toISOString(),
+    user: { id: 'usr_l1', name: 'Shivaji Mane (Driver)', email: 'dispatch@westernagri.co', role: 'LOGISTICS' },
+  },
+  {
+    id: 'aud_log_006',
+    action: 'ADMIN_ACTION',
+    entityType: 'QualityAssay',
+    entityId: 'qa_001',
+    metadata: { action: 'QUALITY_ASSAY_AUDITED', certificateCode: 'SV-QA-2026-0142', flags: ['SHARP_2_TIER_DOWNGRADE', 'ABNORMAL_MOISTURE'] },
+    ipAddress: '49.206.12.44',
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+    createdAt: new Date(Date.now() - 3600000 * 24).toISOString(),
+    user: { id: 'adm_1', name: 'Dr. Priya Sharma', email: 'admin@demo.sasyavahini.in', role: 'ADMIN' },
+  },
+  {
+    id: 'aud_log_007',
+    action: 'ADMIN_ACTION',
+    entityType: 'PlatformConfig',
+    entityId: 'v3',
+    metadata: { action: 'PLATFORM_CONFIG_UPDATED', maxFpoCommissionPercent: 5.0, platformFeePercent: 2.0, baseFreightRatePerKm: 28 },
+    ipAddress: '49.206.12.44',
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+    createdAt: new Date(Date.now() - 3600000 * 48).toISOString(),
+    user: { id: 'adm_1', name: 'Dr. Priya Sharma', email: 'admin@demo.sasyavahini.in', role: 'ADMIN' },
+  },
+  {
+    id: 'aud_log_008',
+    action: 'USER_SUSPENDED',
+    entityType: 'User',
+    entityId: 'usr_s1',
+    metadata: { previousStatus: 'ACTIVE', newStatus: 'SUSPENDED', remarks: 'Repeated quality complaints from 3 buyers. Suspended pending investigation.' },
+    ipAddress: '49.206.12.44',
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+    createdAt: new Date(Date.now() - 3600000 * 60).toISOString(),
+    user: { id: 'adm_1', name: 'DoCA Compliance Officer', email: 'admin@demo.sasyavahini.in', role: 'ADMIN' },
+  },
+];
+
+function appendMockAudit(action, entityType, entityId, metadata) {
+  localMockAuditLogs.unshift({
+    id: `aud_log_${Date.now().toString(36)}`,
+    action,
+    entityType,
+    entityId,
+    metadata,
+    ipAddress: '127.0.0.1',
+    userAgent: 'SasyaVahini Admin Portal',
+    createdAt: new Date().toISOString(),
+    user: { id: 'adm_1', name: 'Dr. Priya Sharma', email: 'admin@demo.sasyavahini.in', role: 'ADMIN' },
+  });
+}
+
+function buildPreviewOverview() {
+  const flaggedAssays = localMockQualityAssays.filter(
+    (q) => q.auditStatus === 'FLAGGED_ANOMALY' || (q.anomalyFlags?.length > 0 && q.auditStatus !== 'AUDIT_VERIFIED'),
+  ).length;
+
+  return {
+    stats: {
+      users: {
+        total: 42,
+        pendingKyc: localMockUsers.filter((u) => u.status === 'PENDING_VERIFICATION').length,
+        byRole: { FARMER: 18, FPO: 6, BUYER: 12, LOGISTICS: 5, ADMIN: 1 },
+      },
+      inspectors: {
+        total: localMockInspectors.length,
+        verified: localMockInspectors.filter((i) => i.verificationStatus === 'VERIFIED').length,
+        pending: localMockInspectors.filter((i) => i.verificationStatus === 'PENDING').length,
+      },
+      qualityAssays: {
+        total: localMockQualityAssays.length,
+        anomalies: flaggedAssays,
+        verified: localMockQualityAssays.filter((q) => q.auditStatus === 'AUDIT_VERIFIED').length,
+      },
+      inventory: {
+        totalListings: 34,
+        totalQuantityKg: 45200,
+      },
+      orders: {
+        total: 28,
+        gmvTotal: 1845000,
+        byStatus: {
+          CONFIRMED: 5,
+          IN_TRANSIT: 4,
+          DELIVERED: 6,
+          SETTLED: 11,
+          DISPUTED: localMockDisputes.filter((d) => d.status === 'DISPUTED').length,
+        },
+      },
+      logistics: {
+        totalVehicles: 15,
+        pendingVehicles: 3,
+        totalShipments: 22,
+        activeShipments: 4,
+        savedDistanceKm: 1240,
+        estimatedFuelSavedRs: 42160,
+      },
+      governance: {
+        openDisputes: localMockDisputes.filter((d) => d.status === 'DISPUTED').length,
+        escrowProtectionActive: true,
+        platformState: 'HEALTHY',
+        farmerPriceRealizationPercent: 88.4,
+        mandiBaselinePercent: 63.8,
+        priceRealizationGainPercent: 24.6,
+        spoilageSavedKg: 4820,
+        spoilageSavedValueRs: 168700,
+        spoilageReductionPercent: 10.2,
+      },
+      configSummary: {
+        version: localMockConfig.version,
+        maxFpoCommissionPercent: localMockConfig.maxFpoCommissionPercent,
+        platformFeePercent: localMockConfig.platformFeePercent,
+        baseFreightRatePerKm: localMockConfig.baseFreightRatePerKm,
+        spoilageTempThresholdC: localMockConfig.spoilageTempThresholdC,
+        mspOverrideCount: localMockConfig.mspOverrides.filter((m) => m.enforced).length,
+      },
+    },
+    recentOrders: [
+      {
+        id: 'ord_demo_101',
+        orderNumber: 'SV-2026-00041',
+        totalQuantityKg: 2500,
+        agreedPriceTotal: 72500,
+        status: 'IN_TRANSIT',
+        createdAt: new Date(Date.now() - 3600000 * 2).toISOString(),
+        buyer: { user: { name: 'Metro Fresh Foods Ltd', email: 'procurement@metrofresh.in' } },
+      },
+      {
+        id: 'ord_demo_102',
+        orderNumber: 'SV-2026-00042',
+        totalQuantityKg: 4000,
+        agreedPriceTotal: 116000,
+        status: 'CONFIRMED',
+        createdAt: new Date(Date.now() - 3600000 * 5).toISOString(),
+        buyer: { user: { name: 'Kisan Mart Retail', email: 'orders@kisanmart.in' } },
+      },
+      {
+        id: 'ord_demo_103',
+        orderNumber: 'SV-2026-00043',
+        totalQuantityKg: 1500,
+        agreedPriceTotal: 48000,
+        status: 'DISPUTED',
+        createdAt: new Date(Date.now() - 3600000 * 12).toISOString(),
+        buyer: { user: { name: 'BigBasket Fulfillment', email: 'supply@bigbasket.com' } },
+      },
+    ],
+    recentAuditLogs: localMockAuditLogs.slice(0, 6),
+  };
+}
 
 const adminApi = {
-  // Platform Overview & KPIs
+  // ── 1. Platform Executive Overview & KPIs ───────────────────────────
   getOverview: async () => {
     if (isPreviewSession()) {
-      return PREVIEW_OVERVIEW;
+      return buildPreviewOverview();
     }
     try {
       const res = await api.get('/admin/overview');
-      return res.data?.data || PREVIEW_OVERVIEW;
+      return res.data?.data || buildPreviewOverview();
     } catch (err) {
       console.warn('Using fallback admin overview data:', err.message);
-      return PREVIEW_OVERVIEW;
+      return buildPreviewOverview();
     }
   },
 
-  // User Management & KYC
+  // ── 2. User Governance & KYC ────────────────────────────────────────
   getUsers: async (params = {}) => {
-    if (isPreviewSession()) {
+    const filterLocalUsers = () => {
       let filtered = [...localMockUsers];
       if (params.role && params.role !== 'ALL') {
         filtered = filtered.filter((u) => u.role === params.role);
@@ -378,11 +979,13 @@ const adminApi = {
           (u) =>
             u.name.toLowerCase().includes(q) ||
             u.email.toLowerCase().includes(q) ||
-            u.phone.toLowerCase().includes(q)
+            (u.phone || '').toLowerCase().includes(q),
         );
       }
       return { users: filtered, total: filtered.length };
-    }
+    };
+
+    if (isPreviewSession()) return filterLocalUsers();
 
     try {
       const res = await api.get('/admin/users', { params });
@@ -393,22 +996,28 @@ const adminApi = {
       };
     } catch (err) {
       console.warn('Using fallback admin users data:', err.message);
-      let filtered = [...localMockUsers];
-      if (params.role && params.role !== 'ALL') filtered = filtered.filter((u) => u.role === params.role);
-      if (params.status && params.status !== 'ALL') filtered = filtered.filter((u) => u.status === params.status);
-      if (params.search) {
-        const q = params.search.toLowerCase();
-        filtered = filtered.filter((u) => u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q));
-      }
-      return { users: filtered, total: filtered.length };
+      return filterLocalUsers();
     }
   },
 
   updateUserStatus: async (userId, payload) => {
-    // Update local state in fallback mode
     const idx = localMockUsers.findIndex((u) => u.id === userId);
     if (idx !== -1) {
-      localMockUsers[idx] = { ...localMockUsers[idx], status: payload.status };
+      const vStatus =
+        payload.verificationStatus ||
+        (payload.status === 'ACTIVE' ? 'VERIFIED' : payload.status === 'SUSPENDED' ? 'SUSPENDED' : 'PENDING');
+      localMockUsers[idx] = {
+        ...localMockUsers[idx],
+        status: payload.status,
+        verificationStatus: vStatus,
+        verificationNotes: payload.remarks || payload.verificationNotes || localMockUsers[idx].verificationNotes,
+      };
+      appendMockAudit(
+        payload.status === 'ACTIVE' ? 'USER_APPROVED' : payload.status === 'SUSPENDED' ? 'USER_SUSPENDED' : 'ADMIN_ACTION',
+        'User',
+        userId,
+        { newStatus: payload.status, verificationStatus: vStatus, remarks: payload.remarks },
+      );
     }
 
     if (isPreviewSession()) {
@@ -424,7 +1033,195 @@ const adminApi = {
     }
   },
 
-  // Commercial Fleet & Driver Verification
+  // ── 3. Authorized Field Quality Inspectors Console ──────────────────
+  getInspectors: async (params = {}) => {
+    const filterLocal = () => {
+      let list = [...localMockInspectors];
+      if (params.status && params.status !== 'ALL') {
+        list = list.filter((i) => i.verificationStatus === params.status);
+      }
+      if (params.inspectorType && params.inspectorType !== 'ALL') {
+        list = list.filter((i) => i.inspectorType === params.inspectorType);
+      }
+      if (params.search) {
+        const q = params.search.toLowerCase();
+        list = list.filter(
+          (i) =>
+            i.name.toLowerCase().includes(q) ||
+            i.organization.toLowerCase().includes(q) ||
+            i.certificationNo.toLowerCase().includes(q) ||
+            (i.assignedDistricts || []).join(' ').toLowerCase().includes(q),
+        );
+      }
+      return {
+        inspectors: list,
+        stats: {
+          total: localMockInspectors.length,
+          verified: localMockInspectors.filter((i) => i.verificationStatus === 'VERIFIED').length,
+          pending: localMockInspectors.filter((i) => i.verificationStatus === 'PENDING').length,
+          suspended: localMockInspectors.filter((i) => i.verificationStatus === 'SUSPENDED' || i.verificationStatus === 'REJECTED').length,
+        },
+      };
+    };
+
+    if (isPreviewSession()) return filterLocal();
+
+    try {
+      const res = await api.get('/admin/inspectors', { params });
+      return res.data?.data;
+    } catch (err) {
+      console.warn('Using fallback inspectors data:', err.message);
+      return filterLocal();
+    }
+  },
+
+  createInspector: async (payload) => {
+    const created = {
+      id: `insp_${Date.now().toString(36)}`,
+      name: payload.name,
+      email: payload.email || '',
+      phone: payload.phone || '',
+      organization: payload.organization || 'Independent Agri Grader',
+      inspectorType: payload.inspectorType || 'THIRD_PARTY_LAB',
+      certificationNo: payload.certificationNo,
+      assignedDistricts: Array.isArray(payload.assignedDistricts)
+        ? payload.assignedDistricts
+        : String(payload.assignedDistricts || 'Pune').split(',').map((s) => s.trim()).filter(Boolean),
+      cropsCertified: Array.isArray(payload.cropsCertified)
+        ? payload.cropsCertified
+        : String(payload.cropsCertified || 'Tomato, Onion').split(',').map((s) => s.trim()).filter(Boolean),
+      verificationStatus: payload.verificationStatus || 'VERIFIED',
+      verificationNotes: payload.verificationNotes || 'Certified by DoCA Admin',
+      totalAssaysConducted: 0,
+      anomalyCount: 0,
+      createdAt: new Date().toISOString(),
+      verifiedAt: new Date().toISOString(),
+    };
+    localMockInspectors = [created, ...localMockInspectors];
+    appendMockAudit('ADMIN_ACTION', 'FieldInspector', created.id, {
+      action: 'FIELD_INSPECTOR_REGISTERED',
+      inspectorName: created.name,
+      certificationNo: created.certificationNo,
+    });
+
+    if (isPreviewSession()) return { inspector: created, message: `Field Inspector ${created.name} registered.` };
+
+    try {
+      const res = await api.post('/admin/inspectors', payload);
+      return res.data?.data;
+    } catch (err) {
+      console.warn('Using fallback createInspector:', err.message);
+      return { inspector: created, message: `Field Inspector ${created.name} registered.` };
+    }
+  },
+
+  updateInspectorStatus: async (inspectorId, payload) => {
+    const idx = localMockInspectors.findIndex((i) => i.id === inspectorId);
+    if (idx !== -1) {
+      localMockInspectors[idx] = {
+        ...localMockInspectors[idx],
+        verificationStatus: payload.verificationStatus,
+        verificationNotes: payload.verificationNotes || localMockInspectors[idx].verificationNotes,
+        verifiedAt: payload.verificationStatus === 'VERIFIED' ? new Date().toISOString() : localMockInspectors[idx].verifiedAt,
+      };
+      appendMockAudit('ADMIN_ACTION', 'FieldInspector', inspectorId, {
+        action: 'INSPECTOR_VERIFICATION_UPDATED',
+        inspectorName: localMockInspectors[idx].name,
+        newStatus: payload.verificationStatus,
+      });
+    }
+
+    if (isPreviewSession()) return { inspector: localMockInspectors[idx], message: `Inspector status set to ${payload.verificationStatus}` };
+
+    try {
+      const res = await api.patch(`/admin/inspectors/${inspectorId}/status`, payload);
+      return res.data?.data;
+    } catch (err) {
+      console.warn('Using fallback updateInspectorStatus:', err.message);
+      return { inspector: localMockInspectors[idx], message: `Inspector status set to ${payload.verificationStatus}` };
+    }
+  },
+
+  // ── 4. Quality Assay Audit & Anomaly Monitor ────────────────────────
+  getQualityAssays: async (params = {}) => {
+    const filterLocal = () => {
+      let assays = [...localMockQualityAssays];
+      if (params.auditStatus && params.auditStatus !== 'ALL') {
+        assays = assays.filter((a) => a.auditStatus === params.auditStatus);
+      }
+      if (params.sourceType && params.sourceType !== 'ALL') {
+        assays = assays.filter((a) => a.sourceType === params.sourceType);
+      }
+      if (params.anomalyOnly === 'true' || params.anomalyOnly === true) {
+        assays = assays.filter((a) => a.auditStatus === 'FLAGGED_ANOMALY' || (a.anomalyFlags || []).length > 0);
+      }
+      if (params.search) {
+        const q = params.search.toLowerCase();
+        assays = assays.filter(
+          (a) =>
+            a.certificateCode.toLowerCase().includes(q) ||
+            a.orderNumber.toLowerCase().includes(q) ||
+            a.cropName.toLowerCase().includes(q) ||
+            a.supplierName.toLowerCase().includes(q) ||
+            a.inspectorName.toLowerCase().includes(q),
+        );
+      }
+      return {
+        assays,
+        stats: {
+          total: localMockQualityAssays.length,
+          flaggedAnomalies: localMockQualityAssays.filter((a) => a.auditStatus === 'FLAGGED_ANOMALY' || (a.anomalyFlags || []).length > 0).length,
+          pendingAudit: localMockQualityAssays.filter((a) => a.auditStatus === 'PENDING_AUDIT').length,
+          auditVerified: localMockQualityAssays.filter((a) => a.auditStatus === 'AUDIT_VERIFIED').length,
+          gradeDowngrades: localMockQualityAssays.filter((a) => a.assumedGrade && a.assignedGrade && a.assumedGrade !== a.assignedGrade).length,
+        },
+        thresholds: {
+          maxMoistureTolerancePercent: localMockConfig.maxMoistureTolerancePercent,
+          maxForeignMatterPercent: localMockConfig.maxForeignMatterPercent,
+        },
+      };
+    };
+
+    if (isPreviewSession()) return filterLocal();
+
+    try {
+      const res = await api.get('/admin/quality-assays', { params });
+      return res.data?.data;
+    } catch (err) {
+      console.warn('Using fallback quality assays data:', err.message);
+      return filterLocal();
+    }
+  },
+
+  auditQualityAssay: async (assayId, payload) => {
+    const idx = localMockQualityAssays.findIndex((a) => a.id === assayId);
+    if (idx !== -1) {
+      localMockQualityAssays[idx] = {
+        ...localMockQualityAssays[idx],
+        auditStatus: payload.auditStatus,
+        adminAuditNotes: payload.adminAuditNotes || localMockQualityAssays[idx].adminAuditNotes,
+        auditedBy: 'Dr. Priya Sharma',
+        auditedAt: new Date().toISOString(),
+      };
+      appendMockAudit('ADMIN_ACTION', 'QualityAssay', assayId, {
+        action: 'QUALITY_ASSAY_AUDITED',
+        certificateCode: localMockQualityAssays[idx].certificateCode,
+        newStatus: payload.auditStatus,
+      });
+    }
+
+    if (isPreviewSession()) return { assay: localMockQualityAssays[idx], message: `Assay marked ${payload.auditStatus}` };
+
+    try {
+      const res = await api.patch(`/admin/quality-assays/${assayId}/audit`, payload);
+      return res.data?.data;
+    } catch (err) {
+      console.warn('Using fallback auditQualityAssay:', err.message);
+      return { assay: localMockQualityAssays[idx], message: `Assay marked ${payload.auditStatus}` };
+    }
+  },
+
+  // ── 5. Commercial Fleet & Driver Verification ───────────────────────
   getFleetQueue: async () => {
     try {
       const res = await api.get('/logistics/admin/verification-queue');
@@ -583,13 +1380,9 @@ const adminApi = {
     }
   },
 
-  // Disputes Arbitration
+  // ── 6. 360° Disputes Arbitration & Escrow Override ──────────────────
   getDisputes: async (params = {}) => {
-    try {
-      const res = await api.get('/admin/disputes', { params });
-      return res.data?.data || localMockDisputes;
-    } catch (err) {
-      console.warn('Using fallback disputes data:', err.message);
+    const filterLocalDisputes = () => {
       let list = [...localMockDisputes];
       if (params.status && params.status !== 'ALL') {
         if (params.status === 'OPEN') {
@@ -599,25 +1392,47 @@ const adminApi = {
         }
       }
       return list;
+    };
+
+    if (isPreviewSession()) return filterLocalDisputes();
+
+    try {
+      const res = await api.get('/admin/disputes', { params });
+      return res.data?.data || filterLocalDisputes();
+    } catch (err) {
+      console.warn('Using fallback disputes data:', err.message);
+      return filterLocalDisputes();
     }
   },
 
   resolveDispute: async (disputeId, payload) => {
-    // Update local mock list for instant UI reactivity
     const idx = localMockDisputes.findIndex((d) => d.id === disputeId);
     if (idx !== -1) {
-      const newStatus = payload.verdict === 'REFUND_TO_BUYER' ? 'CANCELLED' : 'SETTLED';
+      const isRefund = payload.verdict === 'REFUND_TO_BUYER' || payload.verdict === 'RESOLVED_BUYER';
+      const newStatus = isRefund ? 'CANCELLED' : 'SETTLED';
+      const nextEscrow = payload.overrideEscrowStatus || (isRefund ? 'REFUNDED' : 'RELEASED');
       localMockDisputes[idx] = {
         ...localMockDisputes[idx],
         status: newStatus,
+        escrowStatus: nextEscrow,
         payment: {
           ...localMockDisputes[idx].payment,
-          status: payload.verdict === 'REFUND_TO_BUYER' ? 'REFUNDED' : 'RELEASED',
+          status: nextEscrow,
         },
         arbitrationVerdict: payload.verdict,
         arbitrationRemarks: payload.remarks,
         arbitratedAt: new Date().toISOString(),
       };
+      appendMockAudit('ADMIN_ACTION', 'Order', disputeId, {
+        action: 'DISPUTE_ARBITRATION_SETTLED',
+        orderNumber: localMockDisputes[idx].orderNumber,
+        verdict: payload.verdict,
+        escrowStatus: nextEscrow,
+      });
+    }
+
+    if (isPreviewSession()) {
+      return { success: true, verdict: payload.verdict, message: `Dispute arbitrated: ${payload.verdict}` };
     }
 
     try {
@@ -629,145 +1444,65 @@ const adminApi = {
     }
   },
 
-  // Audit Logs & Financial Governance
-  getAuditLogs: async (params = {}) => {
-    const PREVIEW_AUDIT_LOGS = [
-      {
-        id: 'aud_log_001',
-        action: 'USER_REGISTERED',
-        entityType: 'User',
-        entityId: 'usr_f1',
-        metadata: { role: 'FARMER', state: 'Maharashtra', district: 'Nashik', village: 'Niphad' },
-        ipAddress: '103.42.108.22',
-        userAgent: 'Mozilla/5.0 (Linux; Android 12; SM-A127F)',
-        createdAt: new Date(Date.now() - 3600000 * 2).toISOString(),
-        user: { id: 'usr_f1', name: 'Balasaheb Thorat', email: 'balasaheb.farmer@demo.in', role: 'FARMER' },
-      },
-      {
-        id: 'aud_log_002',
-        action: 'USER_APPROVED',
-        entityType: 'User',
-        entityId: 'usr_fpo2',
-        metadata: { previousStatus: 'PENDING_VERIFICATION', newStatus: 'ACTIVE', remarks: 'FPO documents verified, NABARD registration confirmed' },
-        ipAddress: '49.206.12.44',
-        userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-        createdAt: new Date(Date.now() - 3600000 * 5).toISOString(),
-        user: { id: 'adm_1', name: 'DoCA Verification Officer', email: 'admin@demo.sasyavahini.in', role: 'ADMIN' },
-      },
-      {
-        id: 'aud_log_003',
-        action: 'ORDER_STATUS_CHANGED',
-        entityType: 'Order',
-        entityId: 'ord_demo_101',
-        metadata: { from: 'CONFIRMED', to: 'IN_TRANSIT', orderNumber: 'SV-2026-00041', carrier: 'Western Express Agri Cargo' },
-        ipAddress: '103.42.110.15',
-        userAgent: 'SasyaVahini-Backend/1.0 (Automation)',
-        createdAt: new Date(Date.now() - 3600000 * 8).toISOString(),
-        user: { id: 'sys_1', name: 'System Automation', email: 'system@sasyavahini.in', role: 'ADMIN' },
-      },
-      {
-        id: 'aud_log_004',
-        action: 'PAYMENT_RELEASED',
-        entityType: 'Order',
-        entityId: 'ord_demo_099',
-        metadata: { orderNumber: 'SV-2026-00039', amount: 115000, currency: 'INR', method: 'ESCROW_RELEASE', beneficiary: 'Sangamner Krishi Vikas FPO' },
-        ipAddress: '49.206.12.44',
-        userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-        createdAt: new Date(Date.now() - 3600000 * 12).toISOString(),
-        user: { id: 'adm_1', name: 'DoCA Finance Officer', email: 'finance@sasyavahini.in', role: 'ADMIN' },
-      },
-      {
-        id: 'aud_log_005',
-        action: 'DELIVERY_VERIFIED',
-        entityType: 'Order',
-        entityId: 'ord_demo_100',
-        metadata: { orderNumber: 'SV-2026-00040', proofType: 'OTP', proofValue: 'OTP-771922', weighbridgeKg: 2480, contractedKg: 2500, deviationPercent: 0.8 },
-        ipAddress: '103.42.108.88',
-        userAgent: 'Mozilla/5.0 (Linux; Android 13; Redmi Note 12)',
-        createdAt: new Date(Date.now() - 3600000 * 18).toISOString(),
-        user: { id: 'usr_l1', name: 'Shivaji Mane (Driver)', email: 'dispatch@westernagri.co', role: 'LOGISTICS' },
-      },
-      {
-        id: 'aud_log_006',
-        action: 'ADMIN_ACTION',
-        entityType: 'Order',
-        entityId: 'ord_disp_1',
-        metadata: { action: 'DISPUTE_ARBITRATION_SETTLED', orderNumber: 'SV-2026-00043', verdict: 'SPLIT_SETTLEMENT', splitBuyerPercent: 60, remarks: 'Weight shortage confirmed at 14.6%. Pro-rata settlement ordered per DoCA guidelines.' },
-        ipAddress: '49.206.12.44',
-        userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-        createdAt: new Date(Date.now() - 3600000 * 24).toISOString(),
-        user: { id: 'adm_1', name: 'DoCA Arbitration Officer', email: 'admin@demo.sasyavahini.in', role: 'ADMIN' },
-      },
-      {
-        id: 'aud_log_007',
-        action: 'USER_SUSPENDED',
-        entityType: 'User',
-        entityId: 'usr_s1',
-        metadata: { previousStatus: 'ACTIVE', newStatus: 'SUSPENDED', remarks: 'Repeated quality complaints from 3 buyers. Suspended pending investigation.' },
-        ipAddress: '49.206.12.44',
-        userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-        createdAt: new Date(Date.now() - 3600000 * 36).toISOString(),
-        user: { id: 'adm_1', name: 'DoCA Compliance Officer', email: 'admin@demo.sasyavahini.in', role: 'ADMIN' },
-      },
-      {
-        id: 'aud_log_008',
-        action: 'LISTING_CREATED',
-        entityType: 'ProduceListing',
-        entityId: 'lst_0019',
-        metadata: { crop: 'Tomato (Hybrid Grade A)', quantityKg: 3000, pricePerKg: 28, location: 'Niphad, Nashik' },
-        ipAddress: '103.42.108.22',
-        userAgent: 'Mozilla/5.0 (Linux; Android 12; SM-A127F)',
-        createdAt: new Date(Date.now() - 3600000 * 40).toISOString(),
-        user: { id: 'usr_f2', name: 'Ramesh Patil', email: 'ramesh.farmer@demo.in', role: 'FARMER' },
-      },
-      {
-        id: 'aud_log_009',
-        action: 'PROPOSAL_ACCEPTED',
-        entityType: 'Proposal',
-        entityId: 'prop_0012',
-        metadata: { requirementId: 'req_0005', proposedPricePerKg: 26, quantityKg: 2500, commodity: 'Onion (Red Nashik)', buyerOrg: 'Metro Fresh Foods' },
-        ipAddress: '103.42.111.9',
-        userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
-        createdAt: new Date(Date.now() - 3600000 * 48).toISOString(),
-        user: { id: 'usr_b2', name: 'Metro Fresh Foods Ltd', email: 'orders@metrofresh.in', role: 'BUYER' },
-      },
-      {
-        id: 'aud_log_010',
-        action: 'RESERVATION_CREATED',
-        entityType: 'Reservation',
-        entityId: 'res_0008',
-        metadata: { listingId: 'lst_0015', quantityKg: 1000, reservedForBuyer: 'SuperKisan Retail', expiresIn: '48h' },
-        ipAddress: '103.42.111.9',
-        userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-        createdAt: new Date(Date.now() - 3600000 * 56).toISOString(),
-        user: { id: 'usr_b1', name: 'SuperKisan Retail Network', email: 'procure@superkisan.com', role: 'BUYER' },
-      },
-      {
-        id: 'aud_log_011',
-        action: 'LISTING_UPDATED',
-        entityType: 'ProduceListing',
-        entityId: 'lst_0015',
-        metadata: { field: 'pricePerKg', oldValue: 32, newValue: 29, reason: 'Market rate adjustment per APMC Nashik mandi' },
-        ipAddress: '103.42.108.22',
-        userAgent: 'Mozilla/5.0 (Linux; Android 12; SM-A127F)',
-        createdAt: new Date(Date.now() - 3600000 * 64).toISOString(),
-        user: { id: 'usr_f2', name: 'Ramesh Patil', email: 'ramesh.farmer@demo.in', role: 'FARMER' },
-      },
-      {
-        id: 'aud_log_012',
-        action: 'ADMIN_ACTION',
-        entityType: 'Vehicle',
-        entityId: 'veh_01',
-        metadata: { action: 'VEHICLE_VERIFIED', vehicleNumber: 'MH-12-QX-4012', make: 'Tata', model: 'Intra V30', inspectedDocuments: ['RC', 'Insurance', 'Fitness'] },
-        ipAddress: '49.206.12.44',
-        userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-        createdAt: new Date(Date.now() - 3600000 * 72).toISOString(),
-        user: { id: 'adm_1', name: 'DoCA Transport Officer', email: 'admin@demo.sasyavahini.in', role: 'ADMIN' },
-      },
-    ];
+  // ── 7. Platform Rate Card & Statutory Guardrail Config ──────────────
+  getPlatformConfig: async () => {
+    if (isPreviewSession()) return { ...localMockConfig };
+    try {
+      const res = await api.get('/admin/config');
+      return res.data?.data || localMockConfig;
+    } catch (err) {
+      console.warn('Using fallback platform config:', err.message);
+      return { ...localMockConfig };
+    }
+  },
+
+  updatePlatformConfig: async (payload) => {
+    const nextVersion = (localMockConfig.version || 1) + 1;
+    const now = new Date().toISOString();
+    const updated = {
+      ...localMockConfig,
+      ...payload,
+      version: nextVersion,
+      updatedBy: 'Dr. Priya Sharma (admin@demo.sasyavahini.in)',
+      updatedAt: now,
+      history: [
+        {
+          version: nextVersion,
+          changedBy: 'Dr. Priya Sharma (admin@demo.sasyavahini.in)',
+          changedAt: now,
+          summary:
+            payload.changeSummary ||
+            `Updated guardrails: FPO Cap ${payload.maxFpoCommissionPercent}%, Platform Fee ${payload.platformFeePercent}%, Freight ₹${payload.baseFreightRatePerKm}/km, Spoilage ${payload.spoilageTempThresholdC}°C`,
+        },
+        ...(localMockConfig.history || []),
+      ].slice(0, 15),
+    };
+    localMockConfig = updated;
+    appendMockAudit('ADMIN_ACTION', 'PlatformConfig', `v${nextVersion}`, {
+      action: 'PLATFORM_CONFIG_UPDATED',
+      maxFpoCommissionPercent: updated.maxFpoCommissionPercent,
+      platformFeePercent: updated.platformFeePercent,
+      baseFreightRatePerKm: updated.baseFreightRatePerKm,
+      spoilageTempThresholdC: updated.spoilageTempThresholdC,
+    });
 
     if (isPreviewSession()) {
-      let filtered = [...PREVIEW_AUDIT_LOGS];
+      return { config: localMockConfig, message: `Platform Rate Card updated to v${nextVersion}` };
+    }
+
+    try {
+      const res = await api.put('/admin/config', payload);
+      return res.data?.data;
+    } catch (err) {
+      console.warn('Using fallback updatePlatformConfig:', err.message);
+      return { config: localMockConfig, message: `Platform Rate Card updated to v${nextVersion}` };
+    }
+  },
+
+  // ── 8. Audit Logs & Financial Governance ────────────────────────────
+  getAuditLogs: async (params = {}) => {
+    const filterLocalLogs = () => {
+      let filtered = [...localMockAuditLogs];
       if (params.action && params.action !== 'ALL') {
         filtered = filtered.filter((l) => l.action === params.action);
       }
@@ -778,14 +1513,16 @@ const adminApi = {
         const q = params.search.toLowerCase();
         filtered = filtered.filter(
           (l) =>
-            l.entityId.toLowerCase().includes(q) ||
+            (l.entityId || '').toLowerCase().includes(q) ||
             l.user?.name?.toLowerCase().includes(q) ||
             l.user?.email?.toLowerCase().includes(q) ||
-            JSON.stringify(l.metadata || {}).toLowerCase().includes(q)
+            JSON.stringify(l.metadata || {}).toLowerCase().includes(q),
         );
       }
       return { logs: filtered, total: filtered.length };
-    }
+    };
+
+    if (isPreviewSession()) return filterLocalLogs();
 
     try {
       const res = await api.get('/admin/audit-logs', { params });
@@ -796,19 +1533,7 @@ const adminApi = {
       };
     } catch (err) {
       console.warn('Using fallback audit logs data:', err.message);
-      let filtered = [...PREVIEW_AUDIT_LOGS];
-      if (params.action && params.action !== 'ALL') filtered = filtered.filter((l) => l.action === params.action);
-      if (params.entityType && params.entityType !== 'ALL') filtered = filtered.filter((l) => l.entityType === params.entityType);
-      if (params.search) {
-        const q = params.search.toLowerCase();
-        filtered = filtered.filter(
-          (l) =>
-            l.entityId.toLowerCase().includes(q) ||
-            l.user?.name?.toLowerCase().includes(q) ||
-            l.user?.email?.toLowerCase().includes(q)
-        );
-      }
-      return { logs: filtered, total: filtered.length };
+      return filterLocalLogs();
     }
   },
 };

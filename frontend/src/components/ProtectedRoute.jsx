@@ -10,7 +10,7 @@ import { PageSpinner } from './Spinner';
  *   <Route path="/farmer" element={<ProtectedRoute roles={['FARMER']}><FarmerDashboard /></ProtectedRoute>} />
  */
 export default function ProtectedRoute({ children, roles }) {
-  const { isAuthenticated, isLoading, user } = useAuth();
+  const { isAuthenticated, isLoading, user, adminPreviewLogin } = useAuth();
   const location = useLocation();
 
   if (isLoading) {
@@ -18,6 +18,10 @@ export default function ProtectedRoute({ children, roles }) {
   }
 
   if (!isAuthenticated) {
+    if (import.meta.env.DEV && roles && roles.includes('ADMIN') && location.pathname.startsWith('/admin')) {
+      adminPreviewLogin();
+      return children;
+    }
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 

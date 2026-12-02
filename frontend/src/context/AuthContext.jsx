@@ -55,6 +55,13 @@ const PERSONA_USERS = {
 
 const DEV_PREVIEW_USER = PERSONA_USERS.VEHICLE_OWNER;
 
+const DEV_ADMIN_USER = {
+  id: 'dev-admin-preview',
+  name: 'DoCA Senior Administrator',
+  email: 'admin@demo.sasyavahini.in',
+  role: 'ADMIN',
+};
+
 const AUTH_ACTIONS = {
   RESTORE_START:  'RESTORE_START',
   RESTORE_DONE:   'RESTORE_DONE',
@@ -110,6 +117,8 @@ export function AuthProvider({ children }) {
           // Access token invalid — clearSession is handled by api interceptor
           dispatch({ type: AUTH_ACTIONS.RESTORE_DONE, payload: null });
         }
+      } else if (storedUser && isPreviewSession()) {
+        dispatch({ type: AUTH_ACTIONS.RESTORE_DONE, payload: storedUser });
       } else {
         dispatch({ type: AUTH_ACTIONS.RESTORE_DONE, payload: null });
       }
@@ -186,6 +195,13 @@ export function AuthProvider({ children }) {
     return personaUser;
   }, []);
 
+  const adminPreviewLogin = useCallback(() => {
+    setPreviewSession();
+    setStoredUser(DEV_ADMIN_USER);
+    dispatch({ type: AUTH_ACTIONS.LOGIN_SUCCESS, payload: DEV_ADMIN_USER });
+    return DEV_ADMIN_USER;
+  }, []);
+
   const register = useCallback(async (formData) => {
     dispatch({ type: AUTH_ACTIONS.CLEAR_ERROR });
     try {
@@ -250,6 +266,7 @@ export function AuthProvider({ children }) {
         loginWithOtp,
         previewLogin,
         switchPreviewPersona,
+        adminPreviewLogin,
         register,
         logout,
         clearError,

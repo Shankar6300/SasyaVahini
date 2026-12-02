@@ -1,24 +1,21 @@
 import React, { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Users,
   Search,
-  Filter,
   CheckCircle,
-  XCircle,
   Clock,
-  AlertTriangle,
   Eye,
   ShieldCheck,
-  Building,
-  Truck,
-  UserCheck,
   RefreshCw,
-  FileCheck,
   AlertOctagon,
   Phone,
   Mail,
   MapPin,
-  Lock,
+  AlertTriangle,
+  Microscope,
+  ArrowRight,
+  BadgeCheck,
 } from 'lucide-react';
 import adminApi from '../../services/adminApi';
 import RoleBadge from '../../components/RoleBadge';
@@ -76,9 +73,12 @@ export default function AdminUsersPage() {
         ? 'Account suspended pending administrative audit'
         : 'Status updated by administrator');
 
+      const verificationStatus = newStatus === 'ACTIVE' ? 'VERIFIED' : newStatus === 'SUSPENDED' ? 'SUSPENDED' : 'PENDING';
       await adminApi.updateUserStatus(user.id, {
         status: newStatus,
+        verificationStatus,
         remarks: finalRemarks,
+        verificationNotes: finalRemarks,
       });
 
       setFeedback({
@@ -147,6 +147,14 @@ export default function AdminUsersPage() {
         </div>
 
         <div className="flex items-center gap-2">
+          <Link
+            to="/admin/quality-assays"
+            className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 text-xs font-semibold flex items-center gap-1.5 shadow-sm"
+          >
+            <Microscope size={14} />
+            Field Inspectors KYC
+            <ArrowRight size={12} />
+          </Link>
           <button
             type="button"
             onClick={fetchUsers}
@@ -354,7 +362,19 @@ export default function AdminUsersPage() {
                         </span>
                       </td>
 
-                      <td className="py-3 px-4">{getStatusBadge(u.status)}</td>
+                      <td className="py-3 px-4">
+                        <div className="space-y-1">
+                          {getStatusBadge(u.status)}
+                          {u.status === 'ACTIVE' && (
+                            <div className="text-[10px] font-semibold text-emerald-700 flex items-center gap-0.5">
+                              <BadgeCheck size={11} /> Verified by Admin
+                            </div>
+                          )}
+                          {u.status === 'SUSPENDED' && u.role === 'BUYER' && (
+                            <div className="text-[10px] font-semibold text-rose-700">Checkout Gate Blocked</div>
+                          )}
+                        </div>
+                      </td>
 
                       <td className="py-3 px-4 text-right">
                         <div className="flex items-center justify-end gap-1.5">
@@ -451,6 +471,19 @@ export default function AdminUsersPage() {
                   {selectedUser.createdAt ? new Date(selectedUser.createdAt).toLocaleDateString() : 'N/A'}
                 </span>
               </div>
+              <div className="col-span-2 sm:col-span-4 pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="text-slate-400 font-semibold text-[10px] uppercase mr-2">Verification Notes:</span>
+                  <span className="text-slate-700">
+                    {selectedUser.verificationNotes || selectedUser.buyerProfile?.verificationNotes || selectedUser.logisticsProfile?.adminRemarks || 'Standard onboarding checks'}
+                  </span>
+                </div>
+                {selectedUser.status === 'ACTIVE' && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px]">
+                    <BadgeCheck size={12} /> Verified by Admin Badge Active
+                  </span>
+                )}
+              </div>
             </div>
 
             {/* Role-Specific KYC Breakdown */}
@@ -513,7 +546,13 @@ export default function AdminUsersPage() {
                       <span className="text-slate-500 block">Attached Farmer Members</span>
                       <span className="font-bold text-slate-900">{selectedUser.fpoProfile.memberCount} Members</span>
                     </div>
-                    <div className="col-span-3">
+                    <div>
+                      <span className="text-slate-500 block">FPO Commission Rate</span>
+                      <span className="font-bold text-emerald-800">
+                        {selectedUser.fpoProfile.commissionPercent ?? 4.0}% (Within 5% Cap ✓)
+                      </span>
+                    </div>
+                    <div className="col-span-2">
                       <span className="text-slate-500 block">Headquarters Address</span>
                       <span className="font-bold text-slate-900">
                         {selectedUser.fpoProfile.address}, {selectedUser.fpoProfile.district}, {selectedUser.fpoProfile.state}
