@@ -111,7 +111,10 @@ app.use('/api/auth', authLimiter, authRoutes);
 
 // Member 2 Routes: Farmer & FPO
 app.use('/api/farmers', require('./routes/farmer.routes'));
+app.use('/api/farmer', require('./routes/farmer.routes'));
 app.use('/api/fpo', require('./routes/fpo.routes'));
+app.use('/api/orders', require('./routes/orderDiscussion.routes'));
+app.use('/api/disputes', require('./routes/dispute.routes'));
 app.use('/api/notifications', require('./routes/notification.routes'));
 app.use('/api/tts', require('./routes/tts.routes'));
 

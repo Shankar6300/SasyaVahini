@@ -23,7 +23,10 @@ const {
   createDeliverySchema,
   updateStopStatusSchema,
   generateSettlementSchema,
-  recordSettlementPaymentSchema
+  recordSettlementPaymentSchema,
+  createQualityAssaySchema,
+  endorseCreditApplicationSchema,
+  instantPayoutSchema
 } = require('../schemas/farmer.schema');
 
 const fpoOnly = [authenticate, requireRole(['FPO', 'ADMIN'])];
@@ -90,6 +93,16 @@ router.get('/settlements', fpoOnly, fpoController.getFpoSettlements);
 router.get('/settlements/:id', fpoOnly, fpoController.getFpoSettlementById);
 router.post('/orders/:id/settlements/generate', fpoOnly, validate(generateSettlementSchema), fpoController.generateOrderSettlements);
 router.post('/settlements/:id/payments', fpoOnly, validate(recordSettlementPaymentSchema), fpoController.recordSettlementPayment);
+
+// Phase 8: Digital Quality Assaying & Visual Inspection Certificates
+router.post('/lots/:lotId/assay', fpoOnly, validate(createQualityAssaySchema), fpoController.recordLotQualityAssay);
+router.get('/lots/:lotId/assay', fpoOnly, fpoController.getLotQualityAssays);
+router.get('/lots/:lotId/assay/certificate', fpoOnly, fpoController.getLotInspectionCertificate);
+
+// Phase 9: Farmer Credit Applications & Instant Settlements
+router.get('/credit-applications', fpoOnly, fpoController.getFpoCreditApplications);
+router.patch('/credit-applications/:id/endorse', fpoOnly, validate(endorseCreditApplicationSchema), fpoController.endorseCreditApplication);
+router.post('/settlements/:settlementId/instant-payout', fpoOnly, validate(instantPayoutSchema), fpoController.executeInstantSettlementPayout);
 
 router.get('/proposals', fpoOnly, fpoController.getFpoProposals);
 router.put('/profile', fpoOnly, validate(updateFpoProfileSchema), fpoController.updateFpoProfile);

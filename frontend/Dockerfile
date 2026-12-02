@@ -3,7 +3,11 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY backend/package.json ./backend/package.json
 COPY frontend/package.json ./frontend/package.json
-RUN npm ci --workspace=frontend && npm install @rollup/rollup-linux-x64-musl --save-optional
+RUN npm ci --workspace=frontend && \
+    case $(uname -m) in \
+      x86_64) npm install --no-save @rollup/rollup-linux-x64-musl ;; \
+      aarch64) npm install --no-save @rollup/rollup-linux-arm64-musl ;; \
+    esac
 COPY frontend ./frontend
 ARG VITE_API_BASE_URL=/api
 ARG VITE_GOOGLE_CLIENT_ID

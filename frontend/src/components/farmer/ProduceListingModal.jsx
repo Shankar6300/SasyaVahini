@@ -48,6 +48,10 @@ const ProduceListingModal = ({
     harvestOption: 'TODAY', // 'TODAY' | 'IN_3_DAYS' | 'NEXT_WEEK' | 'CUSTOM'
     harvestDate: initialData?.harvestDate || translateHarvestDate('TODAY'),
     qualityGrade: initialData?.qualityGrade || 'GRADE_A',
+    assumedGrade: initialData?.assumedGrade || initialData?.qualityGrade || 'GRADE_A',
+    gradeAPrice: initialData?.gradeAPrice?.toString() || initialData?.askingPricePerKg?.toString() || '25',
+    gradeBPrice: initialData?.gradeBPrice?.toString() || ((initialData?.askingPricePerKg || 25) * 0.9).toFixed(1),
+    gradeCPrice: initialData?.gradeCPrice?.toString() || ((initialData?.askingPricePerKg || 25) * 0.78).toFixed(1),
     isOrganic: initialData?.isOrganic || false,
     location: initialData?.location || defaultLocation || 'Pune Farm Hub',
     pickupAddress: initialData?.pickupAddress || defaultLocation || '',
@@ -86,6 +90,10 @@ const ProduceListingModal = ({
         harvestOption: 'CUSTOM',
         harvestDate: initialData.harvestDate || translateHarvestDate('TODAY'),
         qualityGrade: initialData.qualityGrade || 'GRADE_A',
+        assumedGrade: initialData.assumedGrade || initialData.qualityGrade || 'GRADE_A',
+        gradeAPrice: initialData.gradeAPrice?.toString() || initialData.askingPricePerKg?.toString() || '25',
+        gradeBPrice: initialData.gradeBPrice?.toString() || ((initialData.askingPricePerKg || 25) * 0.9).toFixed(1),
+        gradeCPrice: initialData.gradeCPrice?.toString() || ((initialData.askingPricePerKg || 25) * 0.78).toFixed(1),
         isOrganic: initialData.isOrganic || false,
         location: initialData.location || defaultLocation || 'Pune Farm Hub',
         pickupAddress: initialData.pickupAddress || initialData.location || defaultLocation || '',
@@ -210,6 +218,10 @@ const ProduceListingModal = ({
         minPricePerKg: parseFloat(formData.minPricePerKg || (formData.askingPricePerKg * 0.9)),
         harvestDate: formData.harvestDate,
         qualityGrade: formData.qualityGrade,
+        assumedGrade: formData.assumedGrade || formData.qualityGrade || 'GRADE_A',
+        gradeAPrice: parseFloat(formData.gradeAPrice || formData.askingPricePerKg),
+        gradeBPrice: parseFloat(formData.gradeBPrice || (parseFloat(formData.askingPricePerKg) * 0.9).toFixed(1)),
+        gradeCPrice: parseFloat(formData.gradeCPrice || (parseFloat(formData.askingPricePerKg) * 0.78).toFixed(1)),
         isOrganic: formData.isOrganic,
         location: formData.location || defaultLocation || 'Pune Region',
         pickupAddress: formData.pickupAddress || formData.location || defaultLocation || 'Farm Hub',
@@ -838,6 +850,80 @@ const ProduceListingModal = ({
         {listingMode === 'DETAILED' && (
           <form id="panel-detailed-listing" role="tabpanel" aria-labelledby="tab-detailed-listing" onSubmit={handleSubmit} className="space-y-4 text-xs font-medium">
             
+
+            {/* 3-Tier Grade Pricing Inputs (Member 1 Upgrades) */}
+            <div className="p-4 bg-emerald-50/50 border border-emerald-200/80 rounded-2xl space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-emerald-900 uppercase tracking-wider flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
+                  {t('farmer.threeTierPricingTitle', '3-Tier Quality Grade Pricing')}
+                </span>
+                <span className="text-[11px] text-emerald-700">Farm-gate scientific tiers</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    {t('farmer.assumedGrade', 'Assumed Grade')}
+                  </label>
+                  <select
+                    value={formData.assumedGrade}
+                    onChange={(e) => setFormData({ ...formData, assumedGrade: e.target.value })}
+                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-slate-800 text-xs font-semibold focus:border-[#07875B] outline-none"
+                  >
+                    <option value="GRADE_A">Grade A (Premium)</option>
+                    <option value="GRADE_B">Grade B (Standard)</option>
+                    <option value="GRADE_C">Grade C (Processing)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Grade A Price (₹/kg)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="1"
+                    value={formData.gradeAPrice}
+                    onChange={(e) => setFormData({ ...formData, gradeAPrice: e.target.value })}
+                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-slate-800 text-xs font-bold focus:border-[#07875B] outline-none"
+                  />
+                  <span className="text-[10px] text-slate-400">Premium export</span>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Grade B Price (₹/kg)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="1"
+                    value={formData.gradeBPrice}
+                    onChange={(e) => setFormData({ ...formData, gradeBPrice: e.target.value })}
+                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-slate-800 text-xs font-bold focus:border-[#07875B] outline-none"
+                  />
+                  <span className="text-[10px] text-slate-400">Fair commercial</span>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Grade C Price (₹/kg)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="1"
+                    value={formData.gradeCPrice}
+                    onChange={(e) => setFormData({ ...formData, gradeCPrice: e.target.value })}
+                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-slate-800 text-xs font-bold focus:border-[#07875B] outline-none"
+                  />
+                  <span className="text-[10px] text-slate-400">Processing discount</span>
+                </div>
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <div className="flex items-center justify-between mb-1">

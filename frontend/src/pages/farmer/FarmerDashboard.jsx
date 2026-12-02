@@ -22,6 +22,8 @@ import FarmerFpoDirectorySection from '../../components/farmer/FarmerFpoDirector
 import FarmerContributionsSection from '../../components/farmer/FarmerContributionsSection';
 import FarmerPickupsSection from '../../components/farmer/FarmerPickupsSection';
 import FarmerSettlementsSection from '../../components/farmer/FarmerSettlementsSection';
+import FarmerBuyerOrdersSection from '../../components/farmer/FarmerBuyerOrdersSection';
+import FarmerCreditSection from '../../components/farmer/FarmerCreditSection';
 import LanguageSelector from '../../components/LanguageSelector';
 import VoiceAssistant from '../../components/VoiceAssistant';
 import NotificationBell from '../../components/NotificationBell';
@@ -259,10 +261,12 @@ const FarmerDashboard = () => {
     { key: 'OVERVIEW',     label: t('farmer.overview', 'Overview'),                     icon: LayoutDashboard },
     { key: 'INTELLIGENCE', label: t('farmer.marketIntelligence', 'Market Intelligence'), icon: Sparkles },
     { key: 'LISTINGS',     label: t('farmer.myListings', 'My Listings'),               icon: Package,   badge: produceListings.length },
+    { key: 'BUYER_ORDERS', label: t('farmer.buyerOrders', 'Buyer Orders'),             icon: Handshake },
     { key: 'INVENTORY',    label: t('farmer.inventory', 'Inventory'),                 icon: Layers },
     { key: 'PROPOSALS',    label: t('farmer.proposals', 'Allocation Requests'),       icon: HandCoins, badge: proposalsCount },
     { key: 'EARNINGS',     label: t('farmer.earnings', 'Earnings'),                  icon: TrendingUp },
     { key: 'SETTLEMENTS',  label: t('farmer.settlementsNav', 'FPO Settlements'),       icon: Receipt },
+    { key: 'CREDIT',       label: t('farmer.creditScoreNav', 'Credit Score & Loans'), icon: ShieldCheck },
     { key: 'CONTRIBUTIONS', label: t('farmer.fpoContributions', 'FPO Contributions'), icon: Handshake, badge: pendingContributionsCount },
     { key: 'PICKUPS',      label: t('farmer.pickups', 'Produce Pickups'),             icon: Truck,     badge: pickupsCount },
     { key: 'FPO_DIRECTORY', label: t('farmer.fpoDirectory', 'FPO Directory / Join'), icon: Building, badge: membershipInvites.length },
@@ -308,6 +312,20 @@ const FarmerDashboard = () => {
   // ── OVERVIEW ─────────────────────────────────────────────────────────────
   const OverviewSection = () => (
     <div className="space-y-5">
+      {/* Account Suspension Warning Banner */}
+      {user?.verificationStatus === 'SUSPENDED' && (
+        <div className="bg-rose-50 border-2 border-rose-400 p-4 rounded-2xl flex items-start gap-3 text-rose-900 shadow-sm animate-pulse">
+          <AlertCircle className="w-5 h-5 text-rose-600 flex-shrink-0 mt-0.5" />
+          <div>
+            <p className="font-extrabold text-sm text-rose-900">
+              {t('farmer.accountSuspendedTitle', 'Account Suspended by Administration')}
+            </p>
+            <p className="text-xs text-rose-800 mt-0.5 leading-relaxed">
+              {t('farmer.accountSuspendedNotice', 'Your account has been suspended by platform administration. Produce listing creations and direct order fulfillment actions are currently restricted. Contact support or administration for compliance review.')}
+            </p>
+          </div>
+        </div>
+      )}
       {/* Welcome */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
@@ -317,6 +335,12 @@ const FarmerDashboard = () => {
           <div className="flex flex-wrap items-center gap-3 mt-1 text-xs text-[#64748B]">
             <span className="flex items-center gap-1"><MapPin className="w-3 h-3" /> {user?.village || t('farmer.defaultVillage', 'Manchar')}, {user?.district || t('farmer.defaultDistrict', 'Pune')}</span>
             <span className="flex items-center gap-1 text-[#07875B] font-semibold"><ShieldCheck className="w-3 h-3" /> {t('farmer.verifiedBadge', 'SasyaVahini Verified')}</span>
+            {(user?.verificationStatus === 'VERIFIED' || !user?.verificationStatus) && (
+              <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold">
+                <Check className="w-3 h-3 text-emerald-600" />
+                {t('farmer.verifiedByAdmin', 'Verified by Admin')}
+              </span>
+            )}
             {user?.farmerProfile?.landSizeAcres && (
               <span className="flex items-center gap-1"><Layers className="w-3 h-3" /> {user.farmerProfile.landSizeAcres} {t('farmer.acres', 'Acres')}</span>
             )}
@@ -762,10 +786,12 @@ const FarmerDashboard = () => {
           {activeSection === 'OVERVIEW'      && <OverviewSection />}
           {activeSection === 'INTELLIGENCE' && <MarketIntelligenceWidget initialDistrict={user?.district || 'Pune'} />}
           {activeSection === 'LISTINGS'      && <ListingsSection />}
+      {activeSection === 'BUYER_ORDERS' && <FarmerBuyerOrdersSection onOrderUpdated={fetchFarmerData} />}
           {activeSection === 'INVENTORY'  && <InventorySection />}
           {activeSection === 'PROPOSALS'  && <AllocationConsentSection onAllocationStatusChanged={fetchFarmerData} />}
           {activeSection === 'EARNINGS'   && <FarmerEarningsSection />}
           {activeSection === 'SETTLEMENTS' && <FarmerSettlementsSection />}
+          {activeSection === 'CREDIT'      && <FarmerCreditSection />}
           {activeSection === 'CONTRIBUTIONS' && (
             <FarmerContributionsSection
               user={user}

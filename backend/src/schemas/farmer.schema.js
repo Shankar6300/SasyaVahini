@@ -12,6 +12,10 @@ const createProduceSchema = z.object({
   askingPricePerKg: z.coerce.number().positive('Asking price must be greater than 0').max(10000),
   minPricePerKg: z.coerce.number().positive().optional(),
   qualityGrade: z.enum(['GRADE_A', 'GRADE_B', 'GRADE_C', 'ORGANIC_PREMIUM']).optional().default('GRADE_A'),
+  assumedGrade: z.enum(['GRADE_A', 'GRADE_B', 'GRADE_C']).optional().default('GRADE_A'),
+  gradeAPrice: z.coerce.number().positive().optional().nullable(),
+  gradeBPrice: z.coerce.number().positive().optional().nullable(),
+  gradeCPrice: z.coerce.number().positive().optional().nullable(),
   isOrganic: z.coerce.boolean().optional().default(false),
   harvestDate: z.string().optional(),
   village: z.string().optional(),
@@ -40,6 +44,10 @@ const updateProduceSchema = z.object({
   askingPricePerKg: z.coerce.number().positive().max(10000).optional(),
   minPricePerKg: z.coerce.number().positive().optional(),
   qualityGrade: z.enum(['GRADE_A', 'GRADE_B', 'GRADE_C', 'ORGANIC_PREMIUM']).optional(),
+  assumedGrade: z.enum(['GRADE_A', 'GRADE_B', 'GRADE_C']).optional(),
+  gradeAPrice: z.coerce.number().positive().optional().nullable(),
+  gradeBPrice: z.coerce.number().positive().optional().nullable(),
+  gradeCPrice: z.coerce.number().positive().optional().nullable(),
   isOrganic: z.coerce.boolean().optional(),
   harvestDate: z.string().optional(),
   village: z.string().optional(),
@@ -166,6 +174,78 @@ const recordSettlementPaymentSchema = z.object({
   notes: z.string().max(500).optional().nullable()
 });
 
+const createQualityAssaySchema = z.object({
+  assayerRole: z.enum(['SELF_FPO', 'CERTIFIED_INSPECTOR']).optional().default('SELF_FPO'),
+  moisturePercent: z.coerce.number().min(0, 'Moisture percentage cannot be negative').max(100, 'Moisture percentage cannot exceed 100%'),
+  foreignMatterPercent: z.coerce.number().min(0, 'Foreign matter percentage cannot be negative').max(100, 'Foreign matter percentage cannot exceed 100%'),
+  sizeUniformityScore: z.coerce.number().int().min(1, 'Size uniformity score must be between 1 and 100').max(100, 'Size uniformity score must be between 1 and 100'),
+  colorMaturityScore: z.coerce.number().int().min(1, 'Color maturity score must be between 1 and 100').max(100, 'Color maturity score must be between 1 and 100'),
+  defectRatePercent: z.coerce.number().min(0, 'Defect rate percentage cannot be negative').max(100, 'Defect rate percentage cannot exceed 100%'),
+  photoUrls: z.array(z.string()).optional().default([]),
+  inspectorNotes: z.string().max(1000).optional().nullable()
+});
+
+const createCreditApplicationSchema = z.object({
+  requestedAmountInr: z.coerce.number().positive('Requested amount must be greater than zero').max(10000000, 'Requested amount cannot exceed ₹1 Crore'),
+  purpose: z.string().trim().min(2, 'Purpose must be specified').max(100),
+  cropSeason: z.string().trim().min(3, 'Crop season must be at least 3 characters').max(50),
+  notes: z.string().max(500).optional()
+});
+
+const endorseCreditApplicationSchema = z.object({
+  action: z.enum(['ENDORSE', 'REJECT'], {
+    errorMap: () => ({ message: "Action must be either 'ENDORSE' or 'REJECT'" })
+  }),
+  endorsementNotes: z.string().trim().max(1000).optional().default('')
+});
+
+const instantPayoutSchema = z.object({
+  amount: z.coerce.number().positive('Payout amount must be greater than zero'),
+  idempotencyKey: z.string().trim().min(3, 'Idempotency key must be at least 3 characters').max(100),
+  notes: z.string().trim().max(300).optional()
+});
+
+
+const createProduceListingSchema = createProduceSchema;
+const updateProduceListingSchema = updateProduceSchema;
+
+const respondDirectOrderSchema = z.object({
+  action: z.enum(['ACCEPT', 'REJECT'], {
+    errorMap: () => ({ message: "Action must be 'ACCEPT' or 'REJECT'" })
+  }),
+  rejectionReason: z.string().trim().max(500).optional()
+});
+
+const createDiscussionMessageSchema = z.object({
+  message: z.string().trim().min(1, 'Message cannot be empty').max(2000, 'Message cannot exceed 2000 characters')
+});
+
+const confirmDiscussionSchema = z.object({
+  termsSummary: z.string().trim().max(1000).optional()
+});
+
+const directOrderQualityAssaySchema = z.object({
+  moisturePercent: z.coerce.number().min(0, 'Moisture percentage cannot be negative').max(100, 'Moisture percentage cannot exceed 100%'),
+  foreignMatterPercent: z.coerce.number().min(0, 'Foreign matter percentage cannot be negative').max(100, 'Foreign matter percentage cannot exceed 100%'),
+  sizeUniformityScore: z.coerce.number().int().min(1, 'Size uniformity score must be 1-100').max(100, 'Size uniformity score must be 1-100'),
+  colorMaturityScore: z.coerce.number().int().min(1, 'Color maturity score must be 1-100').max(100, 'Color maturity score must be 1-100'),
+  defectRatePercent: z.coerce.number().min(0, 'Defect rate percentage cannot be negative').max(100, 'Defect rate percentage cannot exceed 100%'),
+  assayerRole: z.enum(['SELF_FPO', 'CERTIFIED_INSPECTOR']).optional().default('SELF_FPO'),
+  photoUrls: z.array(z.string()).optional().default([]),
+  inspectorNotes: z.string().trim().max(1000).optional()
+});
+
+const createDisputeSchema = z.object({
+  orderId: z.string().uuid().optional().nullable(),
+  lotId: z.string().uuid().optional().nullable(),
+  againstUserId: z.string().uuid().optional().nullable(),
+  category: z.string().trim().min(2, 'Category must be specified').max(100),
+  description: z.string().trim().min(5, 'Description must be at least 5 characters').max(3000)
+}).refine(data => data.orderId || data.lotId, {
+  message: 'Dispute must reference either an orderId or a lotId',
+  path: ['orderId']
+});
+
 module.exports = {
   createProduceSchema,
   updateProduceSchema,
@@ -183,5 +263,16 @@ module.exports = {
   createDeliverySchema,
   updateStopStatusSchema,
   generateSettlementSchema,
-  recordSettlementPaymentSchema
+  recordSettlementPaymentSchema,
+  createQualityAssaySchema,
+  createCreditApplicationSchema,
+  endorseCreditApplicationSchema,
+  instantPayoutSchema,
+  createProduceListingSchema,
+  updateProduceListingSchema,
+  respondDirectOrderSchema,
+  createDiscussionMessageSchema,
+  confirmDiscussionSchema,
+  directOrderQualityAssaySchema,
+  createDisputeSchema
 };

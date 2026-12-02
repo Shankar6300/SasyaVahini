@@ -13,6 +13,8 @@ const { ValidationError, AuthorizationError, ConflictError, NotFoundError } = re
 const routingService = require('../services/routing.service');
 const logisticsEvents = require('../events/logisticsEvents');
 const notificationService = require('../services/notification.service');
+const qualityAssayService = require('../services/qualityAssay.service');
+const farmerCreditService = require('../services/farmerCredit.service');
 const logger = require('../utils/logger');
 
 /**
@@ -5627,6 +5629,23 @@ const generateOrderSettlements = async (req, res, next) => {
       commissionRate = Number(fpo.commissionRatePercent);
     }
 
+    // Admin Governance: Enforce PlatformConfig.maxFpoCommissionPercent
+    let maxCommissionAllowed = 10.0;
+    try {
+      const config = await prisma.platformConfig.findFirst();
+      if (config && config.maxFpoCommissionPercent !== null && config.maxFpoCommissionPercent !== undefined) {
+        maxCommissionAllowed = Number(config.maxFpoCommissionPercent);
+      }
+    } catch (e) {
+      logger.warn('PlatformConfig fetch error; using default 10%', { error: e.message });
+    }
+
+    if (commissionRate > maxCommissionAllowed) {
+      throw new ValidationError(
+        `FPO commission rate (${commissionRate}%) exceeds the platform maximum allowed commission of ${maxCommissionAllowed}%.`
+      );
+    }
+
     // Generate settlements in an atomic transaction
     const createdSettlements = await prisma.$transaction(async (tx) => {
       const records = [];
@@ -5907,6 +5926,110 @@ const recordSettlementPayment = async (req, res, next) => {
   }
 };
 
+/**
+ * POST /api/fpo/lots/:lotId/assay
+ * Phase 8: Record digital quality assay and scientific inspection certificate
+ */
+const recordLotQualityAssay = async (req, res, next) => {
+  try {
+    const fpo = await getFpoProfileOrThrow(req.user.id);
+    const { lotId } = req.params;
+
+    const result = await qualityAssayService.recordLotQualityAssay({
+      lotId,
+      fpoId: fpo.id,
+      assayedByUserId: req.user.id,
+      assayData: req.body
+    });
+
+    return sendSuccess(
+      res,
+      {
+        ...result,
+        message: 'Quality assay recorded successfully. Lot grade and price adjusted.'
+      },
+      201
+    );
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * GET /api/fpo/lots/:lotId/assay
+ * Phase 8: List all quality assay reports for a produce lot
+ */
+const getLotQualityAssays = async (req, res, next) => {
+  try {
+    const fpo = await getFpoProfileOrThrow(req.user.id);
+    const { lotId } = req.params;
+
+    const assays = await qualityAssayService.getLotQualityAssays(lotId, fpo.id);
+
+    return sendSuccess(res, { assays });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * GET /api/fpo/lots/:lotId/assay/certificate
+ * Phase 8: Generate printable digital inspection certificate with provenance & traceability
+ */
+const getLotInspectionCertificate = async (req, res, next) => {
+  try {
+    const fpo = await getFpoProfileOrThrow(req.user.id);
+    const { lotId } = req.params;
+
+    const certificate = await qualityAssayService.getLotInspectionCertificate(lotId, fpo.id);
+
+    return sendSuccess(res, { certificate });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * GET /api/fpo/credit-applications
+ * Phase 9: FPO Manager retrieves member credit applications
+ */
+const getFpoCreditApplications = async (req, res, next) => {
+  try {
+    const applications = await farmerCreditService.getFpoCreditApplications(req.user.id);
+    return sendSuccess(res, applications);
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * PATCH /api/fpo/credit-applications/:id/endorse
+ * Phase 9: FPO Manager endorses or rejects a member credit application
+ */
+const endorseCreditApplication = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const result = await farmerCreditService.endorseCreditApplication(req.user.id, id, req.body);
+    return sendSuccess(res, result);
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * POST /api/fpo/settlements/:settlementId/instant-payout
+ * Phase 9: Programmatic webhook-driven instant settlement payout trigger
+ */
+const executeInstantSettlementPayout = async (req, res, next) => {
+  try {
+    const { settlementId } = req.params;
+    const result = await farmerCreditService.executeInstantSettlementPayout(req.user.id, settlementId, req.body);
+    return sendSuccess(res, result);
+  } catch (err) {
+    next(err);
+  }
+};
+
 module.exports = {
   getFPODashboard,
   getMembers,
@@ -5958,5 +6081,13 @@ module.exports = {
   getFpoSettlements,
   getFpoSettlementById,
   generateOrderSettlements,
-  recordSettlementPayment
+  recordSettlementPayment,
+  // Phase 8 exports
+  recordLotQualityAssay,
+  getLotQualityAssays,
+  getLotInspectionCertificate,
+  // Phase 9 exports
+  getFpoCreditApplications,
+  endorseCreditApplication,
+  executeInstantSettlementPayout
 };

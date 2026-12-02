@@ -27,7 +27,6 @@ generator client {
 datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
-  directUrl = env("DIRECT_URL")
 }
 
 // =============================================================================
@@ -203,6 +202,14 @@ enum AuditAction {
   DELIVERY_COMPLETED
   DELIVERY_ISSUE_RAISED
   SETTLEMENT_COMPLETED
+  ASSAY_CREATED
+  ASSAY_UPDATED
+  LOT_GRADE_ADJUSTED
+  CREDIT_SCORE_RECALCULATED
+  CREDIT_APPLICATION_SUBMITTED
+  CREDIT_APPLICATION_ENDORSED
+  CREDIT_APPLICATION_REJECTED
+  SETTLEMENT_INSTANT_PAYOUT
 }
 
 enum DirectOrderStatus {
@@ -308,6 +315,13 @@ model User {
   // Activity
   notifications    Notification[]
   auditLogs        AuditLog[]
+  qualityAssays    QualityAssay[]
+  endorsedLoans    CreditApplication[] @relation("FpoEndorsedLoans")
+  verificationStatus String                @default("VERIFIED") // "PENDING" | "VERIFIED" | "REJECTED" | "SUSPENDED"
+  verificationNotes  String?
+  discussionMessages OrderDiscussionMessage[]
+  disputesRaised     DisputeTicket[]       @relation("DisputesRaised")
+  disputesAgainst    DisputeTicket[]       @relation("DisputesAgainst")
 
   @@index([email])
   @@index([phone])
@@ -383,6 +397,8 @@ model FarmerProfile {
   orderItems      OrderItem[]
   supplierOrders  SupplierOrder[]
   directOrders    DirectOrder[]
+  creditProfile   FarmerCreditProfile?
+  creditApplications CreditApplication[]
 
   @@index([fpoId])
   @@index([district])
@@ -417,6 +433,9 @@ model FPOProfile {
   orderItems       OrderItem[]
   supplierOrders   SupplierOrder[]
   directOrders     DirectOrder[]
+  creditApplications CreditApplication[]
+  verificationStatus String   @default("VERIFIED") // "PENDING" | "VERIFIED" | "REJECTED" | "SUSPENDED"
+  verificationNotes  String?
 
   @@index([district])
 }
@@ -686,6 +705,11 @@ model ProduceListing {
   cropName         String
   category         String        // "Vegetables" | "Fruits" | "Grains" | "Pulses" | "Spices"
   qualityGrade     QualityGrade  @default(GRADE_A)
+  assumedGrade     QualityGrade? @default(GRADE_A)
+  gradeAPrice      Float?
+  gradeBPrice      Float?
+  gradeCPrice      Float?
+  unit             String?       @default("kg")
   isOrganic        Boolean       @default(false)
 
   // Quantity tracking — INVARIANT: reservedQty <= totalQuantityKg
@@ -695,13 +719,6 @@ model ProduceListing {
 
   askingPricePerKg Float
   minPricePerKg    Float
-
-  // Version 2: 3-Tier Grade-based Pricing & Unit
-  assumedGrade     QualityGrade? @default(GRADE_A)
-  gradeAPrice      Float?
-  gradeBPrice      Float?
-  gradeCPrice      Float?
-  unit             String?       @default("kg")
 
   harvestDate      DateTime
   expiryDate       DateTime?
@@ -1597,6 +1614,7 @@ model ProduceLot {
   contributions         ProduceLotContribution[]
   quotations            FpoQuotation[]
   qualityAssays         QualityAssay[]
+  disputeTickets        DisputeTicket[]
 
   @@index([fpoId])
   @@index([cropName])
@@ -1620,11 +1638,73 @@ model ProduceLotContribution {
   updatedAt        DateTime       @updatedAt
 
   settlements      FarmerSettlement[]
+  qualityAssays    QualityAssay[]
 
   @@index([lotId])
   @@index([listingId])
   @@index([farmerId])
   @@index([notificationId])
+}
+
+// =============================================================================
+// FPO QUALITY ASSAYS & INSPECTION CERTIFICATES (PHASE 8)
+// =============================================================================
+
+model QualityAssay {
+  id                    String                   @id @default(uuid())
+  produceLotId          String?
+  produceLot            ProduceLot?              @relation(fields: [produceLotId], references: [id], onDelete: Cascade)
+  directOrderId         String?
+  directOrder           DirectOrder?             @relation("DirectOrderAssays", fields: [directOrderId], references: [id], onDelete: Cascade)
+  directOrderReport     DirectOrder?             @relation("DirectOrderQualityReport")
+  assayerRole           String                   @default("SELF_FPO") // "SELF_FPO" | "CERTIFIED_INSPECTOR"
+  contributionId        String?
+  contribution          ProduceLotContribution?  @relation(fields: [contributionId], references: [id], onDelete: SetNull)
+  assayedByUserId       String?
+  assayedByUser         User?                    @relation(fields: [assayedByUserId], references: [id], onDelete: SetNull)
+
+  moisturePercent       Float?
+  foreignMatterPercent  Float?
+  sizeUniformityScore   Int?                     // 1-100 (FPO Phase 8)
+  colorMaturityScore    Int?                     // 1-100 (FPO Phase 8)
+  defectRatePercent     Float?
+  sizeUniformity        String?                  // Buyer v2 Phase 4
+  visualDefects         String?                  // Buyer v2 Phase 4
+
+  assignedGrade         QualityGrade             @default(GRADE_A)
+  previousGrade         QualityGrade?
+  priceAdjustmentFactor Decimal                  @default(1.00) @db.Decimal(5, 2)
+  verifiedUnitPrice     Float?
+
+  certificateCode       String                   @unique
+  photoUrls             String[]                 @default([])
+  evidenceAttachments   Json?
+  readingsJson          Json?
+  inspectorNotes        String?
+
+  inspectorId                 String?
+  inspectorName               String?
+  inspectorRole               String?
+  isInspectorVerified         Boolean            @default(false)
+  inspectorVerificationSource String?
+
+  isSuperseded          Boolean                  @default(false)
+  supersededById        String?
+  inspectedAt           DateTime                 @default(now())
+  assayedAt             DateTime                 @default(now())
+
+  disputeTickets        DisputeTicket[]
+
+  createdAt             DateTime                 @default(now())
+  updatedAt             DateTime                 @updatedAt
+
+  @@index([produceLotId])
+  @@index([directOrderId])
+  @@index([contributionId])
+  @@index([assayedByUserId])
+  @@index([certificateCode])
+  @@index([assignedGrade])
+  @@index([assayedAt])
 }
 
 // =============================================================================
@@ -1684,6 +1764,11 @@ enum SettlementPaymentMode {
   CASH
 }
 
+enum SettlementPayoutMode {
+  MANUAL_UTR
+  INSTANT_WEBHOOK
+}
+
 model FarmerSettlement {
   id                    String                   @id @default(uuid())
   settlementNumber      String                   @unique
@@ -1729,22 +1814,92 @@ model FarmerSettlement {
 }
 
 model SettlementPaymentRecord {
-  id               String                @id @default(uuid())
-  settlementId     String
-  settlement       FarmerSettlement      @relation(fields: [settlementId], references: [id], onDelete: Cascade)
+  id                  String                @id @default(uuid())
+  settlementId        String
+  settlement          FarmerSettlement      @relation(fields: [settlementId], references: [id], onDelete: Cascade)
 
-  amount           Float
-  paymentMode      SettlementPaymentMode @default(BANK_TRANSFER)
-  transactionRef   String                // patriotic / UTR / Bank transaction ref
-  paymentDate      DateTime              @default(now())
-  recordedBy       String                // FPO user ID
-  receiptUrl       String?
-  notes            String?
+  amount              Float
+  paymentMode         SettlementPaymentMode @default(BANK_TRANSFER)
+  transactionRef      String                // patriotic / UTR / Bank transaction ref
+  paymentDate         DateTime              @default(now())
+  recordedBy          String                // FPO user ID
+  receiptUrl          String?
+  notes               String?
 
-  createdAt        DateTime              @default(now())
+  payoutMode          SettlementPayoutMode? @default(MANUAL_UTR)
+  gatewayReferenceId  String?               @unique
+  webhookVerifiedAt   DateTime?
+
+  createdAt           DateTime              @default(now())
 
   @@index([settlementId])
   @@index([transactionRef])
+  @@index([gatewayReferenceId])
+}
+
+// =============================================================================
+// FARMER CREDIT SCORECARD & SEASONAL INPUT LOANS (PHASE 9)
+// =============================================================================
+
+enum RiskTier {
+  PRIME
+  STANDARD
+  DEVELOPING
+}
+
+enum CreditApplicationStatus {
+  DRAFT
+  FPO_ENDORSED
+  BANK_SUBMITTED
+  APPROVED
+  REJECTED
+}
+
+model FarmerCreditProfile {
+  id                        String        @id @default(uuid())
+  farmerId                  String        @unique
+  farmer                    FarmerProfile @relation(fields: [farmerId], references: [id], onDelete: Cascade)
+
+  creditScore               Int           @default(650) // 300 - 900
+  riskTier                  RiskTier      @default(STANDARD)
+  fulfillmentRatePercent    Decimal       @default(100.00) @db.Decimal(5, 2)
+  gradeAConsistencyPercent  Decimal       @default(0.00)   @db.Decimal(5, 2)
+  totalSettledVolumeKg      Decimal       @default(0.00)   @db.Decimal(12, 2)
+  totalSettledValueInr      Decimal       @default(0.00)   @db.Decimal(14, 2)
+  eligibleCreditLimitInr    Decimal       @default(0.00)   @db.Decimal(14, 2)
+  lastCalculatedAt          DateTime      @default(now())
+
+  createdAt                 DateTime      @default(now())
+  updatedAt                 DateTime      @updatedAt
+
+  @@index([farmerId])
+  @@index([creditScore])
+  @@index([riskTier])
+}
+
+model CreditApplication {
+  id                   String                  @id @default(uuid())
+  farmerId             String
+  farmer               FarmerProfile           @relation(fields: [farmerId], references: [id], onDelete: Cascade)
+  fpoId                String
+  fpo                  FPOProfile              @relation(fields: [fpoId], references: [id], onDelete: Cascade)
+
+  requestedAmountInr   Decimal                 @db.Decimal(14, 2)
+  purpose              String                  // Seeds, Fertilizers, Drip Irrigation, Equipment
+  cropSeason           String                  // e.g. "Kharif 2026", "Rabi 2026-27"
+  status               CreditApplicationStatus @default(DRAFT)
+
+  fpoEndorsedByUserId  String?
+  fpoEndorsedByUser    User?                   @relation("FpoEndorsedLoans", fields: [fpoEndorsedByUserId], references: [id], onDelete: SetNull)
+  endorsementNotes     String?
+  endorsedAt           DateTime?
+
+  createdAt            DateTime                @default(now())
+  updatedAt            DateTime                @updatedAt
+
+  @@index([farmerId])
+  @@index([fpoId])
+  @@index([status])
 }
 
 // =============================================================================
@@ -1772,34 +1927,38 @@ model OutboxEvent {
 }
 
 // =============================================================================
-// VERSION 2 PHASE 3 — DIRECT ORDER REQUESTS & NEGOTIATION DISCUSSION ROOM
+// UNIFIED DIRECT ORDER REQUESTS, DISCUSSIONS, QUALITY ASSAYS, DISPUTES & CONFIG
 // =============================================================================
 
 model DirectOrder {
   id                     String            @id @default(uuid())
-  requestNumber          String            @unique
+  requestNumber          String?           @unique
+  directOrderNumber      String?           @unique
   idempotencyKey         String?           @unique
 
   listingId              String
-  listing                ProduceListing    @relation(fields: [listingId], references: [id])
+  listing                ProduceListing    @relation(fields: [listingId], references: [id], onDelete: Cascade)
   buyerId                String
-  buyer                  BuyerProfile      @relation(fields: [buyerId], references: [id])
+  buyer                  BuyerProfile      @relation(fields: [buyerId], references: [id], onDelete: Cascade)
   farmerId               String
-  farmer                 FarmerProfile     @relation(fields: [farmerId], references: [id])
+  farmer                 FarmerProfile     @relation(fields: [farmerId], references: [id], onDelete: Cascade)
   fpoId                  String?
-  fpo                    FPOProfile?       @relation(fields: [fpoId], references: [id])
+  fpo                    FPOProfile?       @relation(fields: [fpoId], references: [id], onDelete: SetNull)
 
-  cropName               String
+  cropName               String?
   unit                   String            @default("kg")
-  requestedQty           Float
-  requestedQtyKg         Float
+  requestedQty           Float?
+  requestedQtyKg         Float?
+  quantityKg             Float?
   preferredGrade         QualityGrade      @default(GRADE_A)
-  proposedUnitPrice      Float
-  estimatedProduceAmount Float
+  proposedUnitPrice      Float?
+  estimatedProduceAmount Float?
+  agreedPriceTotal       Decimal?          @db.Decimal(12, 2)
 
   deliveryAddressId      String?
   deliveryAddressJson    Json?
   deliveryAddressText    String?
+  deliveryAddress        String?
   schedulingPreference   String?
   packagingRequirements  String?
   loadingExpectations    String?
@@ -1808,12 +1967,12 @@ model DirectOrder {
   // 15-Minute Authoritative Server Inventory Lock
   reservedQtyKg          Float             @default(0)
   reservationCreatedAt   DateTime          @default(now())
-  reservationExpiresAt   DateTime
+  reservationExpiresAt   DateTime?
   reservationReleasedAt  DateTime?
   reservationStatus      String            @default("ACTIVE") // "ACTIVE" | "RELEASED" | "EXPIRED" | "CONFIRMED"
 
-  // Request & Negotiation Lifecycle
-  status                 DirectOrderStatus @default(PENDING_FARMER_RESPONSE)
+  // Request & Negotiation Lifecycle (accepts DirectOrderStatus or legacy PENDING)
+  status                 String            @default("PENDING_FARMER_RESPONSE")
   farmerRespondedAt      DateTime?
   farmerResponseNote     String?
   rejectionReason        String?
@@ -1839,8 +1998,9 @@ model DirectOrder {
   lockedTotalAmount      Float?
   agreementConfirmedAt   DateTime?
 
-  // Phase 4: Quality Assay Review, Escrow Funding & Dispute Hooks
-  qualityReportId        String?
+  // Phase 4 & 8: Quality Assay Review, Escrow Funding & Dispute Hooks
+  qualityReportId        String?           @unique
+  qualityReport          QualityAssay?     @relation("DirectOrderQualityReport", fields: [qualityReportId], references: [id], onDelete: SetNull)
   buyerQualityDecision   String?           // "APPROVED" | "REJECTED"
   buyerQualityDecisionAt DateTime?
   escrowStatus           String?           @default("UNFUNDED") // "UNFUNDED" | "PENDING" | "ESCROW_HELD" | "PICKUP_RELEASED" | "COMPLETED" | "DISPUTE_FROZEN"
@@ -1851,50 +2011,54 @@ model DirectOrder {
   deliveryOtp            String?
 
   // Phase 5: Pickup, Transit Tracking, Protected 4-Digit Delivery OTP & Settlement
-  shipment               Shipment?         @relation("DirectOrderShipment")
-  logisticsCharges       Float?
-  assignedVehicleId      String?
-  assignedLogisticsId    String?
-  assignedDriverName     String?
-  assignedVehicleNumber  String?
-  assignedVehicleType    String?
-  driverVerified         Boolean?
+  shipment                   Shipment?     @relation("DirectOrderShipment")
+  deliveryDispatchStatus     String        @default("NOT_REQUESTED")
+  logisticsCharges           Float?
+  assignedVehicleId          String?
+  assignedLogisticsId        String?
+  assignedDriverName         String?
+  assignedVehicleNumber      String?
+  assignedVehicleType        String?
+  driverVerified             Boolean?
   deliveryPartnerRequestedAt DateTime?
-  driverAssignedAt       DateTime?
-  scheduledPickupAt      DateTime?
-  pickedUpAt             DateTime?
-  inTransitAt            DateTime?
-  reachedDeliveryAt      DateTime?
-  estimatedDeliveryAt    DateTime?
-  deliveredAt            DateTime?
-  deliveredQuantityKg    Float?
-  completedAt            DateTime?
-  lastDeliveryUpdateAt   DateTime?
-  deliveryStatusNote     String?
-  deliveryOtpHash        String?
-  deliveryOtpEncrypted   String?
-  deliveryOtpExpiresAt   DateTime?
-  deliveryOtpStatus      String?           @default("INACTIVE") // "INACTIVE" | "ACTIVE" | "VERIFIED" | "EXPIRED"
-  deliveryOtpVerifiedAt  DateTime?
-  deliveryTimelineJson   Json?
-  settlementStatus       String?           @default("PENDING") // "PENDING" | "PICKUP_RELEASED" | "COMPLETED" | "REFUNDED" | "DISPUTED"
-  farmerPayoutStatus     String?           @default("PENDING") // "PENDING" | "RELEASED" | "DISPUTED"
-  driverPayoutStatus     String?           @default("PENDING") // "PENDING" | "RELEASED" | "DISPUTED"
-  settledAt              DateTime?
+  driverAssignedAt           DateTime?
+  scheduledPickupAt          DateTime?
+  pickedUpAt                 DateTime?
+  inTransitAt                DateTime?
+  reachedDeliveryAt          DateTime?
+  estimatedDeliveryAt        DateTime?
+  deliveredAt                DateTime?
+  deliveredQuantityKg        Float?
+  completedAt                DateTime?
+  lastDeliveryUpdateAt       DateTime?
+  deliveryStatusNote         String?
+  deliveryOtpHash            String?
+  deliveryOtpEncrypted       String?
+  deliveryOtpExpiresAt       DateTime?
+  deliveryOtpStatus          String?       @default("INACTIVE") // "INACTIVE" | "ACTIVE" | "VERIFIED" | "EXPIRED"
+  deliveryOtpVerifiedAt      DateTime?
+  deliveryTimelineJson       Json?
+  settlementStatus           String?       @default("PENDING") // "PENDING" | "PICKUP_RELEASED" | "COMPLETED" | "REFUNDED" | "DISPUTED"
+  farmerPayoutStatus         String?       @default("PENDING") // "PENDING" | "RELEASED" | "DISPUTED"
+  driverPayoutStatus         String?       @default("PENDING") // "PENDING" | "RELEASED" | "DISPUTED"
+  settledAt                  DateTime?
 
   lastDiscussionAt       DateTime?
   createdAt              DateTime          @default(now())
   updatedAt              DateTime          @updatedAt
 
   messages               OrderDiscussionMessage[]
-  qualityAssays          QualityAssay[]
-  disputeTickets         DisputeTicket[]
+  qualityAssays          QualityAssay[]           @relation("DirectOrderAssays")
+  disputeTickets         DisputeTicket[]          @relation("BuyerDisputes")
+  farmerDisputes         DisputeTicket[]          @relation("FarmerDisputes")
   paymentTransactions    PaymentTransaction[]
 
   @@index([listingId])
   @@index([buyerId])
   @@index([farmerId])
   @@index([status])
+  @@index([escrowStatus])
+  @@index([directOrderNumber])
   @@index([reservationExpiresAt])
 }
 
@@ -1904,7 +2068,9 @@ model OrderDiscussionMessage {
   order             DirectOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
 
   senderId          String
-  senderName        String
+  senderUserId      String?
+  sender            User?       @relation(fields: [senderUserId], references: [id], onDelete: SetNull)
+  senderName        String?
   senderRole        String      // "BUYER" | "FARMER" | "SYSTEM"
   message           String
   clientMessageId   String?
@@ -1917,87 +2083,57 @@ model OrderDiscussionMessage {
 
   @@unique([orderId, senderId, clientMessageId])
   @@index([orderId, createdAt])
-}
-
-// =============================================================================
-// VERSION 2 PHASE 4 — QUALITY ASSAY, DISPUTE TICKETS & PLATFORM CONFIG
-// =============================================================================
-
-model QualityAssay {
-  id                         String        @id @default(uuid())
-  certificateCode            String        @unique
-
-  produceLotId               String?
-  produceLot                 ProduceLot?   @relation(fields: [produceLotId], references: [id], onDelete: SetNull)
-  directOrderId              String?
-  directOrder                DirectOrder?  @relation(fields: [directOrderId], references: [id], onDelete: Cascade)
-
-  moisturePercent            Float?
-  foreignMatterPercent       Float?
-  sizeUniformity             String?
-  visualDefects              String?
-  assignedGrade              QualityGrade
-  verifiedUnitPrice          Float?
-
-  photoUrls                  String[]      @default([])
-  evidenceAttachments        Json?
-  readingsJson               Json?
-
-  inspectorId                String?
-  inspectorName              String?
-  inspectorRole              String?
-  isInspectorVerified        Boolean       @default(false)
-  inspectorVerificationSource String?
-
-  isSuperseded               Boolean       @default(false)
-  supersededById             String?
-  inspectedAt                DateTime      @default(now())
-
-  createdAt                  DateTime      @default(now())
-  updatedAt                  DateTime      @updatedAt
-
-  disputeTickets             DisputeTicket[]
-
-  @@index([directOrderId])
-  @@index([produceLotId])
-  @@index([certificateCode])
+  @@index([senderId])
 }
 
 model DisputeTicket {
-  id                   String          @id @default(uuid())
-  ticketNumber         String          @unique
+  id                   String        @id @default(uuid())
+  ticketNumber         String?       @unique
 
   directOrderId        String?
-  directOrder          DirectOrder?    @relation(fields: [directOrderId], references: [id], onDelete: Cascade)
+  directOrder          DirectOrder?  @relation("BuyerDisputes", fields: [directOrderId], references: [id], onDelete: Cascade)
+  orderId              String?
+  order                DirectOrder?  @relation("FarmerDisputes", fields: [orderId], references: [id], onDelete: SetNull)
   legacyOrderId        String?
+  lotId                String?
+  lot                  ProduceLot?   @relation(fields: [lotId], references: [id], onDelete: SetNull)
   qualityAssayId       String?
-  qualityAssay         QualityAssay?   @relation(fields: [qualityAssayId], references: [id], onDelete: SetNull)
+  qualityAssay         QualityAssay? @relation(fields: [qualityAssayId], references: [id], onDelete: SetNull)
 
   raisedByUserId       String
-  againstUserId        String
-  category             DisputeCategory
+  raisedByUser         User?         @relation("DisputesRaised", fields: [raisedByUserId], references: [id], onDelete: Restrict)
+  againstUserId        String?
+  againstUser          User?         @relation("DisputesAgainst", fields: [againstUserId], references: [id], onDelete: SetNull)
+
+  category             String        // Buyer DisputeCategory or Farmer/Admin categories
   description          String
-  evidenceUrls         String[]        @default([])
-  status               DisputeStatus   @default(OPEN)
+  evidenceUrls         String[]      @default([])
+  status               String        @default("OPEN")
   resolutionNotes      String?
+  adminResolutionNotes String?
   escrowSnapshotStatus String?
 
-  createdAt            DateTime        @default(now())
-  updatedAt            DateTime        @updatedAt
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
 
   @@index([directOrderId])
+  @@index([orderId])
+  @@index([lotId])
   @@index([qualityAssayId])
   @@index([raisedByUserId])
   @@index([status])
 }
 
 model PlatformConfig {
-  id                  String   @id @default(uuid())
-  key                 String   @unique @default("DEFAULT")
-  platformFeePercent  Float    @default(2.0)
-  platformFeePct      Float    @default(0.02)
-  escrowReleasePolicy String   @default("POST_DELIVERY_OTP")
-  isActive            Boolean  @default(true)
-  createdAt           DateTime @default(now())
-  updatedAt           DateTime @updatedAt
+  id                      String   @id @default(uuid())
+  key                     String   @unique @default("DEFAULT")
+  maxFpoCommissionPercent Decimal  @default(10.00) @db.Decimal(5, 2)
+  platformFeePercent      Float    @default(2.0)
+  platformFeePct          Float    @default(0.02)
+  baseFreightRatePerKm    Decimal  @default(15.00) @db.Decimal(8, 2)
+  spoilageTempThresholdC  Decimal  @default(28.00) @db.Decimal(5, 2)
+  escrowReleasePolicy     String   @default("POST_DELIVERY_OTP")
+  isActive                Boolean  @default(true)
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
 }
