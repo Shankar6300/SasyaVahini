@@ -8,6 +8,7 @@ const app = require('./app');
 const logger = require('./utils/logger');
 const prisma = require('./lib/prisma');
 const proposalExpiryService = require('./services/proposalExpiry.service');
+const { sweepExpiredDirectOrders } = require('./services/directOrder.service');
 
 const PORT = parseInt(process.env.PORT || '5000', 10);
 
@@ -20,10 +21,13 @@ const server = app.listen(PORT, () => {
   });
 });
 
-// ─── Background 30-min Proposal Expiry Sweeper ────────────────────────────────
+// ─── Background Proposal & Direct-Order 15-min Expiry Sweeper ──────────────────
 const sweeperInterval = setInterval(() => {
   proposalExpiryService.sweepExpiredProposals().catch((err) => {
     logger.warn('Background proposal sweep error:', err.message);
+  });
+  sweepExpiredDirectOrders().catch((err) => {
+    logger.warn('Background direct-order 15-min sweep error:', err.message);
   });
 }, 60000);
 

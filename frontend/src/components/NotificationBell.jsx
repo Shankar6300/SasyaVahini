@@ -83,6 +83,18 @@ export default function NotificationBell({ className = '' }) {
       handleMarkAsRead(notif.id);
     }
     setIsOpen(false);
+    const directOrderId = notif.metadata?.directOrderId;
+    if (directOrderId) {
+      const milestone = notif.metadata?.milestone || '';
+      if (
+        ['DELIVERY_PARTNER_REQUESTED', 'DRIVER_ASSIGNED', 'PICKUP_SCHEDULED', 'PICKED_UP', 'IN_TRANSIT', 'REACHED_DELIVERY_LOCATION', 'DELIVERY_OTP_VERIFIED', 'DELIVERED', 'SETTLEMENT_COMPLETED'].includes(milestone)
+      ) {
+        navigate(`/buyer/deliveries/${directOrderId}`);
+      } else {
+        navigate(`/buyer/order-requests/${directOrderId}`);
+      }
+      return;
+    }
     if (notif.proposalId || notif.type === 'PROPOSAL_CREATED' || notif.type === 'ORDER_UPDATE') {
       navigate('/farmer/dashboard');
     }

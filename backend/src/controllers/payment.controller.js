@@ -13,6 +13,7 @@ const crypto = require('crypto');
 const prisma = require('../lib/prisma');
 const paymentGateway = require('../services/paymentGateway.service');
 const invoiceService = require('../services/invoice.service');
+const orderService = require('../services/order.service');
 const { sendSuccess, sendError } = require('../utils/apiResponse');
 const logger = require('../utils/logger');
 
@@ -73,8 +74,8 @@ const initiatePayment = async (req, res, next) => {
     }
 
     // 3. Authoritatively recalculate costs on the server
-    const { estimatedRoadKm } = require('../utils/geo');
     const logisticsConfig = require('../config/logistics.config');
+    const { calculateAgriculturalFreight } = require('../utils/locationResolver');
 
     let totalProductSubtotal = 0;
     let totalQuantityKg = 0;
@@ -129,26 +130,22 @@ const initiatePayment = async (req, res, next) => {
     }
 
     // Calculate freight and fees per supplier cluster
+    const destinationTarget = selectedAddress || {
+      city: buyerProfile.deliveryDistrict,
+      district: buyerProfile.deliveryDistrict,
+      state: buyerProfile.deliveryState,
+      latitude: buyerProfile.latitude,
+      longitude: buyerProfile.longitude,
+    };
+
     supplierGroupsMap.forEach((group) => {
       const rep = group.repListing;
-      const roadKm = estimatedRoadKm(
-        rep.latitude || 18.5204,
-        rep.longitude || 73.8567,
-        18.5204, // Default to Pune hub or address coordinates
-        73.8567
-      );
-
-      let vehicle = logisticsConfig.vehicleTypes.TEMPO;
-      if (group.groupQtyKg > 3000) vehicle = logisticsConfig.vehicleTypes.TRUCK;
-      else if (group.groupQtyKg > 1500) vehicle = logisticsConfig.vehicleTypes.MINI_TRUCK;
-
-      let freight = roadKm <= 10 ? Math.round(vehicle.baseFare * 0.5) : Math.round(vehicle.baseFare + roadKm * vehicle.perKmRate);
-      if (freight < 150) freight = 150;
+      const delivery = calculateAgriculturalFreight(rep, group.groupQtyKg, destinationTarget, logisticsConfig);
 
       const handling = Math.round(group.groupQtyKg * 0.50 * 100) / 100;
       const platform = Math.round(group.groupSubtotal * 0.02 * 100) / 100;
 
-      totalDeliveryCost += freight;
+      totalDeliveryCost += delivery.deliveryCost;
       totalHandlingFee += handling;
       totalPlatformFee += platform;
     });
@@ -268,11 +265,19 @@ const verifyPayment = async (req, res, next) => {
       const existingInvoice = await prisma.invoice.findUnique({
         where: { transactionId: transaction.id },
       });
+      let order = await prisma.order.findUnique({
+        where: { paymentTransactionId: transaction.id },
+        include: { items: true, supplierOrders: true, shipment: true },
+      });
+      if (!order) {
+        order = await orderService.createOrderFromVerifiedPayment(transaction.id, req.user.id);
+      }
       return sendSuccess(res, {
         verified: true,
         message: 'Payment already verified.',
         transaction,
         invoice: existingInvoice,
+        order,
       });
     }
 
@@ -313,6 +318,9 @@ const verifyPayment = async (req, res, next) => {
     // Generate Invoice
     const invoice = await invoiceService.createInvoiceForTransaction(updatedTransaction.id);
 
+    // Phase 7: Create Order from Verified Payment atomically
+    const order = await orderService.createOrderFromVerifiedPayment(updatedTransaction.id, req.user.id);
+
     // Clear cart upon verified purchase
     await prisma.cartItem.deleteMany({
       where: { cart: { buyerId: buyerProfile.id } },
@@ -320,9 +328,10 @@ const verifyPayment = async (req, res, next) => {
 
     return sendSuccess(res, {
       verified: true,
-      message: 'Payment verified successfully. Tax invoice generated.',
+      message: 'Payment verified successfully. Order confirmed and tax invoice generated.',
       transaction: updatedTransaction,
       invoice,
+      order,
     });
   } catch (err) {
     logger.error('Error verifying payment:', err);
@@ -337,7 +346,7 @@ const handleWebhook = async (req, res, next) => {
     const rawBody = req.rawBody || JSON.stringify(req.body);
 
     const isValid = paymentGateway.verifyWebhookSignature(rawBody, signature);
-    if (!isValid && process.env.NODE_ENV === 'production') {
+    if (!isValid) {
       return sendError(res, 'INVALID_WEBHOOK_SIGNATURE', 'Webhook signature invalid', 400);
     }
 
@@ -365,20 +374,79 @@ const handleWebhook = async (req, res, next) => {
     // Process event if payment captured
     if (event.event === 'payment.captured' || event.event === 'order.paid') {
       const orderId = event.payload?.payment?.entity?.order_id || event.payload?.order?.entity?.id;
+      const gatewayPaymentId = event.payload?.payment?.entity?.id || `pay_${Date.now()}`;
       if (orderId) {
         const tx = await prisma.paymentTransaction.findUnique({
           where: { gatewayOrderId: orderId },
         });
         if (tx && tx.status !== 'SUCCESS') {
-          await prisma.paymentTransaction.update({
-            where: { id: tx.id },
-            data: {
-              status: 'SUCCESS',
-              gatewayPaymentId: event.payload?.payment?.entity?.id || `pay_${Date.now()}`,
-              verifiedAt: new Date(),
-            },
-          });
-          await invoiceService.createInvoiceForTransaction(tx.id);
+          if (tx.directOrderId) {
+            const directOrder = await prisma.directOrder.findUnique({ where: { id: tx.directOrderId } });
+            if (directOrder && !['DISPUTED', 'QUALITY_REJECTED'].includes(directOrder.status)) {
+              const now = new Date();
+              const pricingJson = tx.breakdownJson && typeof tx.breakdownJson === 'object' ? tx.breakdownJson : {};
+              await prisma.$transaction(async (db) => {
+                await db.paymentTransaction.update({
+                  where: { id: tx.id },
+                  data: { status: 'SUCCESS', gatewayPaymentId, verifiedAt: now },
+                });
+                await db.directOrder.update({
+                  where: { id: directOrder.id },
+                  data: {
+                    status: 'ESCROW_FUNDED',
+                    escrowStatus: 'ESCROW_HELD',
+                    buyerQualityDecision: 'APPROVED',
+                    buyerQualityDecisionAt: now,
+                    escrowTransactionId: tx.id,
+                    escrowAmount: tx.amount,
+                    escrowFundedAt: now,
+                    negotiatedGrade: pricingJson.verifiedGrade || directOrder.negotiatedGrade,
+                    lockedUnitPrice: pricingJson.verifiedUnitPrice ?? directOrder.lockedUnitPrice,
+                    lockedTotalAmount: pricingJson.finalProduceAmount ?? directOrder.lockedTotalAmount,
+                  },
+                });
+                await db.auditLog.create({
+                  data: {
+                    action: 'ESCROW_HELD',
+                    entityType: 'DirectOrder',
+                    entityId: directOrder.id,
+                    metadata: { source: 'WEBHOOK', transactionId: tx.id, gatewayPaymentId, escrowAmount: tx.amount },
+                  },
+                });
+              });
+            }
+          } else {
+            const updatedTx = await prisma.paymentTransaction.update({
+              where: { id: tx.id },
+              data: {
+                status: 'SUCCESS',
+                gatewayPaymentId,
+                verifiedAt: new Date(),
+              },
+            });
+            await invoiceService.createInvoiceForTransaction(updatedTx.id);
+            await orderService.createOrderFromVerifiedPayment(updatedTx.id, 'WEBHOOK');
+          }
+        }
+      }
+    } else if (event.event === 'payment.failed') {
+      const orderId = event.payload?.payment?.entity?.order_id;
+      if (orderId) {
+        const tx = await prisma.paymentTransaction.findUnique({ where: { gatewayOrderId: orderId } });
+        if (tx && tx.directOrderId && tx.status !== 'SUCCESS') {
+          await prisma.$transaction([
+            prisma.paymentTransaction.update({
+              where: { id: tx.id },
+              data: {
+                status: 'FAILED',
+                failureReason: event.payload?.payment?.entity?.error_description || 'Webhook payment.failed',
+              },
+            }),
+            prisma.directOrder.updateMany({
+              where: { id: tx.directOrderId, status: 'ESCROW_PAYMENT_PENDING' },
+              data: { status: 'QUALITY_UNDER_REVIEW', escrowStatus: 'UNFUNDED' },
+            }),
+          ]);
         }
       }
     }

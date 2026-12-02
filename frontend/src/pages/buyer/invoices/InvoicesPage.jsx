@@ -33,8 +33,9 @@ export default function InvoicesPage() {
       setIsLoading(true);
       setError(null);
       const res = await paymentApi.getInvoices(page, 20);
-      setInvoices(res.invoices || []);
-      setPagination(res.pagination || { page: 1, totalPages: 1, totalCount: 0 });
+      const invList = Array.isArray(res) ? res : (res?.invoices || []);
+      setInvoices(invList);
+      setPagination(res?.pagination || { page: 1, totalPages: 1, totalCount: invList.length });
     } catch (err) {
       console.error('Failed to load invoices:', err);
       setError(err.response?.data?.error?.message || 'Failed to retrieve your invoices.');

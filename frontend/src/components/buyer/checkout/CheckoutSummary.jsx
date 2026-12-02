@@ -189,7 +189,18 @@ export default function CheckoutSummary({
               </div>
 
               <div className="flex justify-between text-[#68736B]">
-                <span>Agricultural Road Freight:</span>
+                <div>
+                  <span>Agricultural Road Freight:</span>
+                  {costBreakdown?.isLocalHaul ? (
+                    <span className="block text-[10px] text-emerald-700 font-semibold">
+                      Local Direct Delivery (~{costBreakdown.totalRoadKm} km)
+                    </span>
+                  ) : costBreakdown?.totalRoadKm > 0 ? (
+                    <span className="block text-[10px] text-[#68736B]">
+                      Transit haul (~{costBreakdown.totalRoadKm} km)
+                    </span>
+                  ) : null}
+                </div>
                 <strong className="text-[#202820] font-bold">
                   ₹{costBreakdown?.deliveryCost?.toLocaleString('en-IN')}
                 </strong>

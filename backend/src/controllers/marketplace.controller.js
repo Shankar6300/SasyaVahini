@@ -12,6 +12,11 @@
 const prisma = require('../lib/prisma');
 const { estimatedRoadKm } = require('../utils/geo');
 const logisticsConfig = require('../config/logistics.config');
+const {
+  AGRICULTURAL_COORDINATES,
+  resolveLocationCoordinates,
+  calculateAgriculturalFreight,
+} = require('../utils/locationResolver');
 const { sendSuccess, sendError } = require('../utils/apiResponse');
 const logger = require('../utils/logger');
 
@@ -53,9 +58,10 @@ function computeMandiMetrics(cropName, askingPricePerKg) {
 /**
  * Format a raw Prisma listing into the public marketplace contract
  */
-function formatListing(l) {
+function formatListing(l, userLocation = null) {
   const availableQtyKg = Math.max(0, l.totalQuantityKg - (l.reservedQty || 0) - (l.soldQty || 0));
-  const { mandiBenchmark, savingsPercent } = computeMandiMetrics(l.cropName, l.askingPricePerKg);
+  const askingPrice = l.askingPricePerKg || 0;
+  const { mandiBenchmark, savingsPercent } = computeMandiMetrics(l.cropName, askingPrice);
 
   // Freshness calculation (days since harvest)
   let daysSinceHarvest = null;
@@ -69,18 +75,55 @@ function formatListing(l) {
   if (availableQtyKg <= 0) stockStatus = 'OUT_OF_STOCK';
   else if (availableQtyKg < 200) stockStatus = 'LOW_STOCK';
 
+  // Version 2: 3-Tier Grade Pricing
+  const assumedGrade = l.assumedGrade || l.qualityGrade || 'GRADE_A';
+  const unit = l.unit || 'kg';
+  const hasTieredPricing = Boolean(l.gradeAPrice != null && l.gradeBPrice != null && l.gradeCPrice != null);
+  const gradeAPrice = l.gradeAPrice != null ? l.gradeAPrice : askingPrice;
+  const gradeBPrice = l.gradeBPrice != null ? l.gradeBPrice : (l.minPricePerKg != null ? l.minPricePerKg : Math.round(askingPrice * 0.9 * 10) / 10);
+  const gradeCPrice = l.gradeCPrice != null ? l.gradeCPrice : Math.round(askingPrice * 0.8 * 10) / 10;
+
+  // Verification status
+  const isFarmerVerified = Boolean(
+    (l.farmer?.aadhaarVerified && l.farmer?.bankAccountVerified) ||
+    l.farmer?.user?.status === 'ACTIVE'
+  );
+  const isFpoVerified = Boolean(
+    l.fpo?.registrationCertVerified ||
+    l.fpo?.user?.status === 'ACTIVE'
+  );
+  const isVerified = Boolean(l.fpo ? isFpoVerified : isFarmerVerified);
+  const verificationStatus = isVerified ? 'VERIFIED' : 'PENDING';
+
+  // Distance calculation
+  let distanceKm = null;
+  let distanceType = null;
+  if (userLocation) {
+    const lCoords = resolveLocationCoordinates(l);
+    if (lCoords && !isNaN(lCoords.lat) && !isNaN(lCoords.lng) && !isNaN(userLocation.lat) && !isNaN(userLocation.lng)) {
+      distanceKm = Math.round(estimatedRoadKm(lCoords.lat, lCoords.lng, userLocation.lat, userLocation.lng));
+      distanceType = 'approximate_geographic';
+    }
+  }
+
   return {
     id: l.id,
     cropName: l.cropName,
     category: l.category,
     qualityGrade: l.qualityGrade,
+    assumedGrade,
     isOrganic: !!l.isOrganic,
     totalQuantityKg: l.totalQuantityKg,
     reservedQty: l.reservedQty || 0,
     soldQty: l.soldQty || 0,
     availableQtyKg,
     stockStatus,
-    askingPricePerKg: l.askingPricePerKg,
+    unit,
+    hasTieredPricing,
+    gradeAPrice,
+    gradeBPrice,
+    gradeCPrice,
+    askingPricePerKg: askingPrice,
     minPricePerKg: l.minPricePerKg,
     mandiBenchmark,
     savingsPercent,
@@ -92,9 +135,13 @@ function formatListing(l) {
     village: l.village || null,
     latitude: l.latitude || null,
     longitude: l.longitude || null,
+    distanceKm,
+    distanceType,
     imageUrl: l.imageUrl || null,
     description: l.description || '',
     status: l.status,
+    isVerified,
+    verificationStatus,
     createdAt: l.createdAt,
     farmer: l.farmer ? {
       id: l.farmer.id,
@@ -103,6 +150,8 @@ function formatListing(l) {
       district: l.farmer.district,
       aadhaarVerified: !!l.farmer.aadhaarVerified,
       bankAccountVerified: !!l.farmer.bankAccountVerified,
+      isVerified: isFarmerVerified,
+      verificationStatus: isFarmerVerified ? 'VERIFIED' : 'PENDING',
     } : null,
     fpo: l.fpo ? {
       id: l.fpo.id,
@@ -112,6 +161,8 @@ function formatListing(l) {
       state: l.fpo.state,
       memberCount: l.fpo.memberCount || 0,
       registrationCertVerified: !!l.fpo.registrationCertVerified,
+      isVerified: isFpoVerified,
+      verificationStatus: isFpoVerified ? 'VERIFIED' : 'PENDING',
     } : null,
   };
 }
@@ -178,7 +229,7 @@ const getCategories = async (req, res, next) => {
 
 /**
  * GET /api/marketplace/products & /api/buyer/marketplace/products (and /produce)
- * Server-side search, filtering, sorting, and pagination.
+ * Server-side location-first search, filtering, sorting, and pagination.
  */
 const getProducts = async (req, res, next) => {
   try {
@@ -189,6 +240,7 @@ const getProducts = async (req, res, next) => {
       category,
       grade,
       qualityGrade,
+      assumedGrade,
       minPrice,
       maxPrice,
       district,
@@ -198,6 +250,10 @@ const getProducts = async (req, res, next) => {
       isOrganic,
       minQuantity,
       availability,
+      radiusKm,
+      distanceRadius,
+      verifiedOnly,
+      isVerified,
       sort,
       sortBy,
       page = 1,
@@ -205,11 +261,14 @@ const getProducts = async (req, res, next) => {
     } = req.query;
 
     const querySearch = (search || q || '').trim();
-    const activeGrade = qualityGrade || grade;
-    const activeSort = sortBy || sort || 'recent';
+    const activeGrade = assumedGrade || qualityGrade || grade;
+    // Default sorting is 'nearest' per Version 2 Phase 1 requirements
+    const activeSort = sortBy || sort || 'nearest';
     const currentPage = Math.max(1, parseInt(page, 10) || 1);
     const pageLimit = Math.min(50, Math.max(1, parseInt(limit, 10) || 12));
     const skip = (currentPage - 1) * pageLimit;
+    const activeRadiusKm = parseFloat(radiusKm || distanceRadius);
+    const requireVerified = verifiedOnly === 'true' || verifiedOnly === true || isVerified === 'true';
 
     const where = {
       status: { in: ['AVAILABLE', 'PARTIALLY_RESERVED'] },
@@ -236,8 +295,15 @@ const getProducts = async (req, res, next) => {
       where.category = { equals: category, mode: 'insensitive' };
     }
 
-    if (activeGrade && activeGrade.toUpperCase() !== 'ALL') {
-      where.qualityGrade = activeGrade;
+    if (assumedGrade && assumedGrade.toUpperCase() !== 'ALL') {
+      where.assumedGrade = assumedGrade;
+    } else if (qualityGrade && qualityGrade.toUpperCase() !== 'ALL') {
+      where.qualityGrade = qualityGrade;
+    } else if (grade && grade.toUpperCase() !== 'ALL') {
+      where.OR = [
+        { assumedGrade: grade },
+        { qualityGrade: grade },
+      ];
     }
 
     if (isOrganic === 'true' || isOrganic === true) {
@@ -268,48 +334,63 @@ const getProducts = async (req, res, next) => {
       if (maxPrice && !isNaN(maxPrice)) where.askingPricePerKg.lte = parseFloat(maxPrice);
     }
 
-    // Minimum quantity filter
+    // Minimum quantity filter (database level)
     if (minQuantity && !isNaN(minQuantity)) {
       where.totalQuantityKg = { gte: parseFloat(minQuantity) };
     }
 
-    // Sorting
-    let orderBy = { createdAt: 'desc' };
-    if (activeSort === 'price_asc') orderBy = { askingPricePerKg: 'asc' };
-    else if (activeSort === 'price_desc') orderBy = { askingPricePerKg: 'desc' };
-    else if (activeSort === 'qty_desc') orderBy = { totalQuantityKg: 'desc' };
-    else if (activeSort === 'harvest_recent') orderBy = { harvestDate: 'desc' };
-    else if (activeSort === 'recent') orderBy = { createdAt: 'desc' };
+    // Resolve buyer location for proximity calculation and location-first sorting
+    let userLocation = null;
+    if (req.query.buyerLat && req.query.buyerLng && !isNaN(Number(req.query.buyerLat)) && !isNaN(Number(req.query.buyerLng))) {
+      userLocation = {
+        lat: Number(req.query.buyerLat),
+        lng: Number(req.query.buyerLng),
+        name: req.query.locationName || 'Selected Delivery Address',
+        isEstimated: false,
+      };
+    } else if (req.query.userDistrict) {
+      userLocation = resolveLocationCoordinates({ district: req.query.userDistrict });
+    } else if (req.user?.id) {
+      const bp = await prisma.buyerProfile.findUnique({
+        where: { userId: req.user.id },
+        include: { addresses: { where: { isDefault: true }, take: 1 } },
+      });
+      if (bp && bp.addresses && bp.addresses.length > 0) {
+        userLocation = resolveLocationCoordinates(bp.addresses[0]);
+      }
+    }
 
-    const [total, listings] = await Promise.all([
-      prisma.produceListing.count({ where }),
-      prisma.produceListing.findMany({
-        where,
-        orderBy,
-        skip,
-        take: pageLimit,
-        include: {
-          farmer: {
-            include: {
-              user: { select: { id: true, name: true } },
-            },
-          },
-          fpo: {
-            select: {
-              id: true,
-              fpoName: true,
-              registrationNo: true,
-              district: true,
-              state: true,
-              memberCount: true,
-              registrationCertVerified: true,
-            },
+    // Retrieve active listings with supplier metadata
+    const rawListings = await prisma.produceListing.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      include: {
+        farmer: {
+          include: {
+            user: { select: { id: true, name: true, status: true } },
           },
         },
-      }),
-    ]);
+        fpo: {
+          include: {
+            user: { select: { id: true, name: true, status: true } },
+          },
+        },
+      },
+    });
 
-    let formatted = listings.map(formatListing);
+    // Format listings with Version 2 3-Tier grade pricing, verification status, and distance
+    let formatted = rawListings.map((l) => formatListing(l, userLocation));
+
+    // Filter by verified suppliers only if requested
+    if (requireVerified) {
+      formatted = formatted.filter((p) => p.isVerified);
+    }
+
+    // Filter by minimum available quantity (authoritative available inventory)
+    if (minQuantity && !isNaN(minQuantity)) {
+      const minQtyNum = parseFloat(minQuantity);
+      formatted = formatted.filter((p) => p.availableQtyKg >= minQtyNum);
+    }
 
     // Filter by availability in memory if specified
     if (availability === 'IN_STOCK') {
@@ -318,7 +399,41 @@ const getProducts = async (req, res, next) => {
       formatted = formatted.filter((p) => p.stockStatus === 'LOW_STOCK');
     }
 
+    // Filter by Distance Radius (km) if specified
+    if (!isNaN(activeRadiusKm) && activeRadiusKm > 0) {
+      formatted = formatted.filter((p) => p.distanceKm != null && p.distanceKm <= activeRadiusKm);
+    }
+
+    // Sort listings: Nearest to Farthest by default when location coordinates are resolved
+    if (activeSort === 'nearest') {
+      formatted.sort((a, b) => {
+        if (a.distanceKm === null && b.distanceKm === null) return 0;
+        if (a.distanceKm === null) return 1;
+        if (b.distanceKm === null) return -1;
+        return a.distanceKm - b.distanceKm;
+      });
+    } else if (activeSort === 'farthest') {
+      formatted.sort((a, b) => {
+        if (a.distanceKm === null && b.distanceKm === null) return 0;
+        if (a.distanceKm === null) return 1;
+        if (b.distanceKm === null) return -1;
+        return b.distanceKm - a.distanceKm;
+      });
+    } else if (activeSort === 'price_asc') {
+      formatted.sort((a, b) => (a.askingPricePerKg || 0) - (b.askingPricePerKg || 0));
+    } else if (activeSort === 'price_desc') {
+      formatted.sort((a, b) => (b.askingPricePerKg || 0) - (a.askingPricePerKg || 0));
+    } else if (activeSort === 'qty_desc') {
+      formatted.sort((a, b) => (b.availableQtyKg || 0) - (a.availableQtyKg || 0));
+    } else if (activeSort === 'harvest_recent') {
+      formatted.sort((a, b) => new Date(b.harvestDate || 0) - new Date(a.harvestDate || 0));
+    } else if (activeSort === 'recent') {
+      formatted.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+    }
+
+    const total = formatted.length;
     const totalPages = Math.ceil(total / pageLimit) || 1;
+    const paginated = formatted.slice(skip, skip + pageLimit);
 
     // Distinct locations for filter sidebar dropdown
     const districts = await prisma.produceListing.findMany({
@@ -329,19 +444,26 @@ const getProducts = async (req, res, next) => {
 
     // Backward compatibility: If accessed via /api/marketplace/produce, return direct array
     if (req.path === '/produce' || req.originalUrl?.includes('/marketplace/produce')) {
-      return sendSuccess(res, formatted, 200);
+      return sendSuccess(res, paginated, 200);
     }
 
     return sendSuccess(res, {
-      products: formatted,
+      products: paginated,
       pagination: {
         page: currentPage,
         limit: pageLimit,
         total,
+        totalCount: total,
         totalPages,
         hasPrevPage: currentPage > 1,
         hasNextPage: currentPage < totalPages,
       },
+      referenceLocation: userLocation ? {
+        lat: userLocation.lat,
+        lng: userLocation.lng,
+        name: userLocation.name || userLocation.district || 'Selected Location',
+        isEstimated: !!userLocation.isEstimated,
+      } : null,
       availableDistricts: districts.map((d) => d.district).filter(Boolean),
     }, 200);
   } catch (err) {
@@ -358,23 +480,38 @@ const getProductById = async (req, res, next) => {
   try {
     const { id } = req.params;
 
+    // Resolve buyer location if passed in query or user default
+    let userLocation = null;
+    if (req.query.buyerLat && req.query.buyerLng && !isNaN(Number(req.query.buyerLat)) && !isNaN(Number(req.query.buyerLng))) {
+      userLocation = {
+        lat: Number(req.query.buyerLat),
+        lng: Number(req.query.buyerLng),
+        name: req.query.locationName || 'Selected Delivery Address',
+        isEstimated: false,
+      };
+    } else if (req.query.userDistrict) {
+      userLocation = resolveLocationCoordinates({ district: req.query.userDistrict });
+    } else if (req.user?.id) {
+      const bp = await prisma.buyerProfile.findUnique({
+        where: { userId: req.user.id },
+        include: { addresses: { where: { isDefault: true }, take: 1 } },
+      });
+      if (bp && bp.addresses && bp.addresses.length > 0) {
+        userLocation = resolveLocationCoordinates(bp.addresses[0]);
+      }
+    }
+
     const listing = await prisma.produceListing.findUnique({
       where: { id },
       include: {
         farmer: {
           include: {
-            user: { select: { id: true, name: true } },
+            user: { select: { id: true, name: true, status: true } },
           },
         },
         fpo: {
-          select: {
-            id: true,
-            fpoName: true,
-            registrationNo: true,
-            district: true,
-            state: true,
-            memberCount: true,
-            registrationCertVerified: true,
+          include: {
+            user: { select: { id: true, name: true, status: true } },
           },
         },
       },
@@ -384,7 +521,7 @@ const getProductById = async (req, res, next) => {
       return sendError(res, 'NOT_FOUND', 'Agricultural produce listing not found', 404);
     }
 
-    const formatted = formatListing(listing);
+    const formatted = formatListing(listing, userLocation);
 
     // Fetch related products (same category or same district, excluding self)
     const related = await prisma.produceListing.findMany({
@@ -401,26 +538,29 @@ const getProductById = async (req, res, next) => {
       include: {
         farmer: {
           include: {
-            user: { select: { id: true, name: true } },
+            user: { select: { id: true, name: true, status: true } },
           },
         },
         fpo: {
-          select: {
-            id: true,
-            fpoName: true,
-            district: true,
-            state: true,
+          include: {
+            user: { select: { id: true, name: true, status: true } },
           },
         },
       },
     });
 
-    const relatedFormatted = related.map(formatListing);
+    const relatedFormatted = related.map((r) => formatListing(r, userLocation));
 
     return sendSuccess(res, {
       ...formatted,
       relatedProducts: relatedFormatted,
       relatedProduce: relatedFormatted,
+      referenceLocation: userLocation ? {
+        lat: userLocation.lat,
+        lng: userLocation.lng,
+        name: userLocation.name || userLocation.district || 'Selected Location',
+        isEstimated: !!userLocation.isEstimated,
+      } : null,
     }, 200);
   } catch (err) {
     logger.error('Error fetching product by ID:', err);
@@ -658,77 +798,25 @@ const getMarketplaceStats = async (req, res, next) => {
 // PHASE 4: SUPPLIER COMPARISON, PRICE TRANSPARENCY & TOTAL LANDED COST
 // =============================================================================
 
-// Standard agricultural district centroids for distance & transit estimation
-const DISTRICT_CENTROIDS = {
-  pune: { lat: 18.5204, lng: 73.8567 },
-  nashik: { lat: 19.9975, lng: 73.7898 },
-  sangli: { lat: 16.8524, lng: 74.5815 },
-  latur: { lat: 18.4088, lng: 76.5604 },
-  sehore: { lat: 23.2033, lng: 77.0844 },
-  nagpur: { lat: 21.1458, lng: 79.0882 },
-  satara: { lat: 17.6805, lng: 74.0183 },
-  solapur: { lat: 17.6599, lng: 75.9064 },
-  ahmednagar: { lat: 19.0948, lng: 74.7480 },
-  kolhapur: { lat: 16.7050, lng: 74.2433 },
-};
+// Standard agricultural district centroids fallback mapping
+const DISTRICT_CENTROIDS = AGRICULTURAL_COORDINATES;
 
 function getListingCoordinates(listing) {
-  if (listing.latitude && listing.longitude) {
-    return { lat: Number(listing.latitude), lng: Number(listing.longitude) };
-  }
-  const districtKey = (listing.district || '').toLowerCase().trim();
-  return DISTRICT_CENTROIDS[districtKey] || DISTRICT_CENTROIDS.pune;
+  const resolved = resolveLocationCoordinates(listing, AGRICULTURAL_COORDINATES.pune);
+  return { lat: resolved.lat, lng: resolved.lng };
 }
 
 /**
  * Calculates estimated road distance and delivery cost based on Two-Tier Logistics Engine
  */
-function calculateEstimatedDelivery(listing, quantityKg = 100, destLat, destLng) {
-  const origin = getListingCoordinates(listing);
-  const destination = {
-    lat: destLat !== undefined && destLat !== null && !isNaN(Number(destLat))
-      ? Number(destLat)
-      : DISTRICT_CENTROIDS.pune.lat,
-    lng: destLng !== undefined && destLng !== null && !isNaN(Number(destLng))
-      ? Number(destLng)
-      : DISTRICT_CENTROIDS.pune.lng,
-  };
-
-  const roadKm = estimatedRoadKm(origin.lat, origin.lng, destination.lat, destination.lng);
-
-  // Select vehicle tier from logistics config matching payload weight
-  let vehicle = logisticsConfig.vehicleTypes.TEMPO;
-  if (quantityKg > 3000) {
-    vehicle = logisticsConfig.vehicleTypes.TRUCK;
-  } else if (quantityKg > 1500) {
-    vehicle = logisticsConfig.vehicleTypes.MINI_TRUCK;
+function calculateEstimatedDelivery(listing, quantityKg = 100, destLatOrTarget, destLng) {
+  let target = destLatOrTarget;
+  if (typeof destLatOrTarget === 'number' && typeof destLng === 'number') {
+    target = { lat: destLatOrTarget, lng: destLng };
+  } else if (destLatOrTarget != null && destLng != null && !isNaN(Number(destLatOrTarget)) && !isNaN(Number(destLng))) {
+    target = { lat: Number(destLatOrTarget), lng: Number(destLng) };
   }
-
-  // Cost calculation: Base fare + perKmRate * roadKm (or local hub flat fee if <= 10 km)
-  let cost = roadKm <= 10
-    ? Math.round(vehicle.baseFare * 0.5)
-    : Math.round(vehicle.baseFare + (roadKm * vehicle.perKmRate));
-
-  const transitHours = Math.max(1, Math.round(roadKm / (vehicle.avgSpeedKmh || 35)));
-  let estimatedTimeWindow = 'Same Day Delivery';
-  if (transitHours > 16) {
-    estimatedTimeWindow = '2-3 Days Road Transit';
-  } else if (transitHours > 5) {
-    estimatedTimeWindow = 'Next Morning Delivery';
-  } else if (transitHours > 1) {
-    estimatedTimeWindow = `Within ${transitHours} Hours`;
-  }
-
-  return {
-    roadKm: Math.round(roadKm * 10) / 10,
-    deliveryCost: cost,
-    transitHours,
-    estimatedTimeWindow,
-    vehicleType: vehicle.type,
-    isReliableData: true,
-    originDistrict: listing.district,
-    destinationDistrict: 'Pune Hub',
-  };
+  return calculateAgriculturalFreight(listing, quantityKg, target, logisticsConfig);
 }
 
 /**

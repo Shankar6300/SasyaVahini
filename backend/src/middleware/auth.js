@@ -96,4 +96,26 @@ const requireOwnerOrAdmin = (getOwnerId) => (req, _res, next) => {
   next();
 };
 
-module.exports = { authenticate, requireRole, requireOwnerOrAdmin };
+/**
+ * Optional authentication: attaches user if valid token present, but does NOT throw if absent.
+ */
+const optionalAuthenticate = (req, _res, next) => {
+  try {
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const token = authHeader.slice(7);
+      const payload = jwt.verify(token, process.env.JWT_ACCESS_SECRET);
+      req.user = {
+        id: payload.sub,
+        email: payload.email,
+        role: payload.role,
+        status: payload.status,
+      };
+    }
+  } catch (_err) {
+    // Silent ignore: request proceeds as unauthenticated
+  }
+  next();
+};
+
+module.exports = { authenticate, optionalAuthenticate, requireRole, requireOwnerOrAdmin };

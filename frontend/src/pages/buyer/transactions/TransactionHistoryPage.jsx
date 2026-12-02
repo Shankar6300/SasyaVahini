@@ -34,8 +34,9 @@ export default function TransactionHistoryPage() {
       setIsLoading(true);
       setError(null);
       const res = await paymentApi.getTransactions(page, 20);
-      setTransactions(res.transactions || []);
-      setPagination(res.pagination || { page: 1, totalPages: 1, totalCount: 0 });
+      const txList = Array.isArray(res) ? res : (res?.transactions || []);
+      setTransactions(txList);
+      setPagination(res?.pagination || { page: 1, totalPages: 1, totalCount: txList.length });
     } catch (err) {
       console.error('Failed to load transactions:', err);
       setError(err.response?.data?.error?.message || 'Failed to retrieve your transaction history.');

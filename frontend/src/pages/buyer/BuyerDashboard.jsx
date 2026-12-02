@@ -21,6 +21,7 @@ import ProductDetailPage from './marketplace/ProductDetailPage';
 import SupplierProfilePage from './marketplace/SupplierProfilePage';
 import ComparisonPage from './comparison/ComparisonPage';
 import ComparisonSelectionBar from '@/components/buyer/comparison/ComparisonSelectionBar';
+import CompareListingsModal from '@/components/buyer/comparison/CompareListingsModal';
 import CartPage from './cart/CartPage';
 import CheckoutPage from './checkout/CheckoutPage';
 import InvoicesPage from './invoices/InvoicesPage';
@@ -28,6 +29,8 @@ import TransactionHistoryPage from './transactions/TransactionHistoryPage';
 import OrdersPage from './orders/OrdersPage';
 import OrderDetailPage from './orders/OrderDetailPage';
 import OrderTrackingPage from './orders/OrderTrackingPage';
+import OrderRequestsPage from './orders/OrderRequestsPage';
+import DirectOrderDeliveryView from '@/components/buyer/orders/DirectOrderDeliveryView';
 import { useCompare } from '@/context/CompareContext';
 import { useCart } from '@/context/CartContext';
 import '@/styles/buyer-auth.css';
@@ -42,7 +45,12 @@ const DEMO_PRODUCE_FALLBACK = [
     cropName: 'Tomato',
     category: 'Vegetables',
     qualityGrade: 'GRADE_A',
+    assumedGrade: 'GRADE_A',
     askingPricePerKg: 24,
+    gradeAPrice: 24,
+    gradeBPrice: 21.6,
+    gradeCPrice: 19.2,
+    distanceKm: 14,
     minPricePerKg: 18,
     totalQuantityKg: 2000,
     availableQtyKg: 2000,
@@ -53,6 +61,8 @@ const DEMO_PRODUCE_FALLBACK = [
     description: 'Fresh Grade A vine-ripened tomatoes directly from farm cluster.',
     farmer: { name: 'Ramesh Kulkarni', district: 'Pune', aadhaarVerified: true },
     fpo: { name: 'Pune Sahakari Krishi FPO', district: 'Pune' },
+    isVerified: true,
+    verificationStatus: 'VERIFIED',
     mandiBenchmark: 28,
     savingsPercent: 14.3,
   },
@@ -61,7 +71,12 @@ const DEMO_PRODUCE_FALLBACK = [
     cropName: 'Onion',
     category: 'Vegetables',
     qualityGrade: 'GRADE_A',
+    assumedGrade: 'GRADE_A',
     askingPricePerKg: 20,
+    gradeAPrice: 20,
+    gradeBPrice: 18,
+    gradeCPrice: 16,
+    distanceKm: 18,
     minPricePerKg: 16,
     totalQuantityKg: 100,
     availableQtyKg: 100,
@@ -72,6 +87,8 @@ const DEMO_PRODUCE_FALLBACK = [
     description: 'Medium-sized dry red onions, optimal for bulk storage.',
     farmer: { name: 'Ramesh Kulkarni', district: 'Pune', aadhaarVerified: true },
     fpo: { name: 'Pune Sahakari Krishi FPO', district: 'Pune' },
+    isVerified: true,
+    verificationStatus: 'VERIFIED',
     mandiBenchmark: 24,
     savingsPercent: 16.7,
   },
@@ -80,7 +97,12 @@ const DEMO_PRODUCE_FALLBACK = [
     cropName: 'Onion (Lot B)',
     category: 'Vegetables',
     qualityGrade: 'GRADE_A',
+    assumedGrade: 'GRADE_A',
     askingPricePerKg: 25,
+    gradeAPrice: 25,
+    gradeBPrice: 22.5,
+    gradeCPrice: 20,
+    distanceKm: 22,
     minPricePerKg: 20,
     totalQuantityKg: 200,
     availableQtyKg: 200,
@@ -91,6 +113,8 @@ const DEMO_PRODUCE_FALLBACK = [
     description: 'Export-grade cured red onions, FPO pooled aggregation lot.',
     farmer: { name: 'Manchar Farmer Collective', district: 'Pune', aadhaarVerified: true },
     fpo: { name: 'Pune Sahakari Krishi FPO', district: 'Pune' },
+    isVerified: true,
+    verificationStatus: 'VERIFIED',
     mandiBenchmark: 29,
     savingsPercent: 13.8,
   },
@@ -99,7 +123,12 @@ const DEMO_PRODUCE_FALLBACK = [
     cropName: 'Sharbati Wheat',
     category: 'Grains',
     qualityGrade: 'ORGANIC_PREMIUM',
+    assumedGrade: 'GRADE_A',
     askingPricePerKg: 34,
+    gradeAPrice: 34,
+    gradeBPrice: 30.6,
+    gradeCPrice: 27.2,
+    distanceKm: 145,
     minPricePerKg: 30,
     totalQuantityKg: 5000,
     availableQtyKg: 5000,
@@ -110,6 +139,8 @@ const DEMO_PRODUCE_FALLBACK = [
     description: 'Certified organic golden grain wheat, 100% pesticide-free.',
     farmer: { name: 'Devendra Patel', district: 'Sehore', aadhaarVerified: true },
     fpo: { name: 'Narmada Valley Farmers Producer Co.', district: 'Sehore' },
+    isVerified: true,
+    verificationStatus: 'VERIFIED',
     mandiBenchmark: 40,
     savingsPercent: 15.0,
   },
@@ -117,7 +148,7 @@ const DEMO_PRODUCE_FALLBACK = [
 
 export default function BuyerDashboard() {
   const { user } = useAuth();
-  const { count: compareCount } = useCompare();
+  const { count: compareCount, isCompareModalOpen, closeCompareModal } = useCompare();
   const { cartCount, addToCart } = useCart();
   const location = useLocation();
   const navigate = useNavigate();
@@ -125,6 +156,8 @@ export default function BuyerDashboard() {
   // Active sub-tab state
   const [activeTab, setActiveTab] = useState('OVERVIEW');
   const [selectedOrderId, setSelectedOrderId] = useState(null);
+  const [selectedRequestId, setSelectedRequestId] = useState(null);
+  const [selectedDeliveryId, setSelectedDeliveryId] = useState(null);
   const [trackingOrderId, setTrackingOrderId] = useState(null);
   const [produceListings, setProduceListings] = useState([]);
   const [loadingProduce, setLoadingProduce] = useState(false);
@@ -180,6 +213,16 @@ export default function BuyerDashboard() {
     else if (p.includes('/cart')) setActiveTab('CART');
     else if (p.includes('/invoices')) setActiveTab('INVOICES');
     else if (p.includes('/transactions')) setActiveTab('TRANSACTIONS');
+    else if (p.includes('/deliveries/')) {
+      const match = p.match(/\/deliveries\/([^/?]+)/);
+      setSelectedDeliveryId(match ? match[1] : null);
+      setActiveTab('DIRECT_DELIVERY');
+    }
+    else if (p.includes('/order-requests')) {
+      const match = p.match(/\/order-requests\/([^/?]+)/);
+      setSelectedRequestId(match ? match[1] : null);
+      setActiveTab('ORDER_REQUESTS');
+    }
     else if (p.includes('/orders')) {
       const match = p.match(/\/orders\/([^/?]+)/);
       if (match) setSelectedOrderId(match[1]);
@@ -316,6 +359,18 @@ export default function BuyerDashboard() {
           <div className="buyer-sidebar-section">
             <p className="buyer-sidebar-section-title">Logistics & Orders</p>
             <button
+              onClick={() => {
+                setSelectedRequestId(null);
+                setActiveTab('ORDER_REQUESTS');
+                navigate('/buyer/order-requests');
+              }}
+              className={`buyer-sidebar-link${activeTab === 'ORDER_REQUESTS' ? ' active' : ''}`}
+            >
+              <Layers size={18} className="buyer-sidebar-link-icon" />
+              <span>Order Requests</span>
+              <span className="buyer-sidebar-badge" style={{ background: '#E8F5E9', color: '#1B5E20' }}>V2 Direct</span>
+            </button>
+            <button
               onClick={() => { setActiveTab('ORDERS'); navigate('/buyer/orders'); }}
               className={`buyer-sidebar-link${activeTab === 'ORDERS' ? ' active' : ''}`}
             >
@@ -435,6 +490,12 @@ export default function BuyerDashboard() {
                   placeholder="Search crops, grades, or FPO hubs (e.g. Pune Grade A Tomatoes)..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && searchQuery.trim()) {
+                      setActiveTab('MARKETPLACE');
+                      navigate(`/buyer/marketplace?search=${encodeURIComponent(searchQuery.trim())}`);
+                    }
+                  }}
                 />
               </div>
             </div>
@@ -536,6 +597,36 @@ export default function BuyerDashboard() {
               <BuyerMarketplaceIntelligence initialDestination="Mumbai" />
             </div>
 
+            {/* ── Version 2 Phase 1: Location-First Delivery Reference Bar on Dashboard ── */}
+            <div className="bg-[#E8F0E8] border border-[#DDE5DC] rounded-xl px-4 py-3 mb-6 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-[#245C43] text-white flex items-center justify-center font-bold">
+                  <MapPin size={16} />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-bold text-[#245C43] uppercase tracking-wider">
+                      Delivery Location Reference
+                    </span>
+                    <span className="text-[9px] bg-white text-[#245C43] font-bold px-1.5 py-0.2 rounded border border-[#DDE5DC]">
+                      Pune Agricultural Corridor
+                    </span>
+                  </div>
+                  <p className="text-xs font-bold text-[#202820]">
+                    Pune Delivery Hub · <span className="text-[#68736B] font-normal">All listings sorted nearest-to-farthest with 3-tier grade pricing (Grade A/B/C)</span>
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => { setActiveTab('MARKETPLACE'); navigate('/buyer/marketplace'); }}
+                className="px-3.5 py-1.5 bg-[#245C43] hover:bg-[#173F30] text-white text-xs font-bold rounded-lg flex items-center gap-1.5 transition-colors shadow-2xs"
+              >
+                <Search size={13} />
+                <span>Explore Full Marketplace →</span>
+              </button>
+            </div>
+
             {/* Quick Actions & Recent Sourcing */}
             <div className="buyer-content-grid">
               {/* Featured Produce Cards */}
@@ -554,46 +645,88 @@ export default function BuyerDashboard() {
                 </div>
                 <div className="buyer-content-card-body">
                   <div className="flex flex-col gap-3">
-                    {produceListings.slice(0, 3).map((lot) => (
-                      <div
-                        key={lot.id}
-                        className="p-3 rounded-lg border border-[#DDE5DC] hover:border-[#245C43] transition-all bg-[#F8F8F3] flex items-center justify-between"
-                      >
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-bold text-[#202820]">{lot.cropName}</span>
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
-                              {lot.qualityGrade}
-                            </span>
+                    {produceListings.slice(0, 3).map((lot) => {
+                      const gradeA = lot.gradeAPrice != null ? lot.gradeAPrice : lot.askingPricePerKg;
+                      const gradeB = lot.gradeBPrice != null ? lot.gradeBPrice : Math.round(lot.askingPricePerKg * 0.9 * 10) / 10;
+                      const gradeC = lot.gradeCPrice != null ? lot.gradeCPrice : Math.round(lot.askingPricePerKg * 0.8 * 10) / 10;
+                      const distanceLabel = lot.distanceKm != null ? `~${Math.round(lot.distanceKm)} km` : (lot.distanceType === 'SAME_DISTRICT' ? 'Local Farm' : `${lot.district}`);
+                      const isVerified = lot.isVerified || lot.farmer?.aadhaarVerified || lot.fpo?.registrationCertVerified;
+
+                      return (
+                        <div
+                          key={lot.id}
+                          className="p-3.5 rounded-xl border border-[#DDE5DC] hover:border-[#245C43] transition-all bg-[#F8F8F3] flex flex-col gap-2.5"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-bold text-[#202820] text-sm">{lot.cropName}</span>
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                                  {lot.qualityGrade?.replace('_', ' ') || 'GRADE A'}
+                                </span>
+                                {isVerified && (
+                                  <span className="text-[10px] font-semibold text-emerald-700 bg-white border border-emerald-300 px-1.5 py-0.5 rounded flex items-center gap-0.5">
+                                    <ShieldCheck size={11} className="text-emerald-600" />
+                                    <span>Verified</span>
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs text-[#68736B] mt-0.5 flex items-center gap-1.5 flex-wrap">
+                                <span>📍 {lot.village ? `${lot.village}, ` : ''}{lot.district} · {lot.farmer?.name || lot.fpo?.name || 'Farmer Batch'}</span>
+                                <span className="text-[10px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-1.5 py-0.2 rounded">
+                                  {distanceLabel}
+                                </span>
+                              </p>
+                            </div>
+                            <div className="text-right">
+                              <span className="text-xs text-[#68736B]">Assumed Grade Rate</span>
+                              <div className="text-base font-black text-[#245C43]">₹{lot.askingPricePerKg}/kg</div>
+                            </div>
                           </div>
-                          <p className="text-xs text-[#68736B] mt-0.5">
-                            📍 {lot.village ? `${lot.village}, ` : ''}{lot.district} · {lot.farmer?.name || 'Farmer Batch'}
-                          </p>
-                          <div className="mt-1 flex items-center gap-2">
-                            <span className="text-sm font-black text-[#245C43]">₹{lot.askingPricePerKg}/kg</span>
-                            <span className="text-[11px] font-bold text-amber-700 bg-amber-50 px-1.5 py-0.2 rounded border border-amber-200">
+
+                          {/* 3-Tier Grade Pricing Table */}
+                          <div className="bg-white border border-[#DDE5DC] rounded-lg p-2 grid grid-cols-3 gap-2 text-center text-xs">
+                            <div className="border-r border-[#DDE5DC] pr-1">
+                              <span className="text-[10px] font-bold text-emerald-800 block">Grade A</span>
+                              <span className="font-extrabold text-[#202820]">₹{gradeA}</span>
+                              <span className="text-[9px] text-[#68736B] block">Export/Prem</span>
+                            </div>
+                            <div className="border-r border-[#DDE5DC] pr-1">
+                              <span className="text-[10px] font-bold text-blue-800 block">Grade B</span>
+                              <span className="font-extrabold text-[#202820]">₹{gradeB}</span>
+                              <span className="text-[9px] text-[#68736B] block">Standard</span>
+                            </div>
+                            <div>
+                              <span className="text-[10px] font-bold text-amber-800 block">Grade C</span>
+                              <span className="font-extrabold text-[#202820]">₹{gradeC}</span>
+                              <span className="text-[9px] text-[#68736B] block">Processing</span>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#DDE5DC]">
+                            <span className="text-[11px] font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
                               ~14% below APMC Mandi Rate
                             </span>
+                            <div className="flex items-center gap-2">
+                              <button
+                                onClick={() => { setActiveTab('PRODUCT_DETAIL'); navigate(`/buyer/marketplace/products/${lot.id}`); }}
+                                className="buyer-btn buyer-btn-outline"
+                                style={{ padding: '5px 10px', fontSize: 11 }}
+                              >
+                                View Details
+                              </button>
+                              <button
+                                onClick={() => handleAddToCart(lot)}
+                                className="buyer-btn buyer-btn-primary"
+                                style={{ padding: '5px 10px', fontSize: 11 }}
+                              >
+                                Add Lot
+                              </button>
+                            </div>
                           </div>
                         </div>
-                        <div className="flex items-center gap-2">
-                          <button
-                            onClick={() => { setActiveTab('PRODUCT_DETAIL'); navigate(`/buyer/marketplace/products/${lot.id}`); }}
-                            className="buyer-btn buyer-btn-outline"
-                            style={{ padding: '6px 12px', fontSize: 12 }}
-                          >
-                            View Lot
-                          </button>
-                          <button
-                            onClick={() => handleAddToCart(lot)}
-                            className="buyer-btn buyer-btn-primary"
-                            style={{ padding: '6px 12px', fontSize: 12 }}
-                          >
-                            Add Lot
-                          </button>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               </div>
@@ -718,6 +851,11 @@ export default function BuyerDashboard() {
                   setTrackingOrderId(id);
                   navigate(`/buyer/tracking/${id}`);
                 }}
+                onOpenDirectDelivery={(id) => {
+                  setSelectedDeliveryId(id);
+                  setActiveTab('DIRECT_DELIVERY');
+                  navigate(`/buyer/deliveries/${id}`);
+                }}
                 onBrowseMarketplace={() => {
                   setActiveTab('MARKETPLACE');
                   navigate('/buyer/marketplace');
@@ -741,6 +879,46 @@ export default function BuyerDashboard() {
             onBackToCart={() => {
               setActiveTab('CART');
               navigate('/buyer/cart');
+            }}
+          />
+        )}
+
+        {/* ══════════════════════════════════════════════════════════════
+            VERSION 2 PHASE 3: DIRECT ORDER REQUESTS & DISCUSSION ROOM
+            ══════════════════════════════════════════════════════════════ */}
+        {activeTab === 'ORDER_REQUESTS' && (
+          <OrderRequestsPage
+            selectedOrderId={selectedRequestId}
+            onSelectOrder={(id) => {
+              setSelectedRequestId(id);
+              navigate(`/buyer/order-requests/${id}`);
+            }}
+            onBackToList={() => {
+              setSelectedRequestId(null);
+              navigate('/buyer/order-requests');
+            }}
+            onOpenDirectDelivery={(id) => {
+              setSelectedDeliveryId(id);
+              setActiveTab('DIRECT_DELIVERY');
+              navigate(`/buyer/deliveries/${id}`);
+            }}
+            onBrowseMarketplace={() => {
+              setActiveTab('MARKETPLACE');
+              navigate('/buyer/marketplace');
+            }}
+          />
+        )}
+
+        {/* ══════════════════════════════════════════════════════════════
+            VERSION 2 PHASE 5: DIRECT DELIVERY TRACKING, OTP & COMPLETION
+            ══════════════════════════════════════════════════════════════ */}
+        {activeTab === 'DIRECT_DELIVERY' && (
+          <DirectOrderDeliveryView
+            orderId={selectedDeliveryId}
+            onBack={() => {
+              setSelectedDeliveryId(null);
+              setActiveTab('ORDERS');
+              navigate('/buyer/orders');
             }}
           />
         )}
@@ -773,6 +951,11 @@ export default function BuyerDashboard() {
                 setActiveTab('TRACKING');
                 navigate(`/buyer/tracking/${id}`);
               }}
+              onOpenDirectDelivery={(id) => {
+                setSelectedDeliveryId(id);
+                setActiveTab('DIRECT_DELIVERY');
+                navigate(`/buyer/deliveries/${id}`);
+              }}
               onBrowseMarketplace={() => {
                 setActiveTab('MARKETPLACE');
                 navigate('/buyer/marketplace');
@@ -799,8 +982,13 @@ export default function BuyerDashboard() {
             ══════════════════════════════════════════════════════════════ */}
         {activeTab === 'SETTINGS' && <BuyerSettingsPage />}
       </main>
-      {/* Phase 4 Floating Comparison Selection Tray */}
-      <ComparisonSelectionBar />
+      {/* Phase 2 Floating Comparison Selection Tray & Modal */}
+      {activeTab !== 'COMPARE' && (
+        <>
+          <ComparisonSelectionBar />
+          <CompareListingsModal isOpen={isCompareModalOpen} onClose={closeCompareModal} />
+        </>
+      )}
     </div>
   );
 }

@@ -11,6 +11,11 @@
 > - Phase 5: Shopping Cart, Stock Invariants & Checkout Preparation — **COMPLETED**  
 > - Phase 6: Secure Payment Gateway Integration & Automated Tax Invoices — **COMPLETED**  
 > - Phase 7: Order Management, Multi-Supplier Fulfilment & Two-Tier Logistics Tracking — **COMPLETED**  
+> - **Buyer Portal Version 2 (Phase 1): Location-First Agricultural Marketplace — COMPLETED**  
+> - **Buyer Portal Version 2 (Phase 2): Two-Listing Logistics-Aware Comparison Engine — COMPLETED**  
+> - **Buyer Portal Version 2 (Phase 3): Direct Order Request, 15-Minute Soft Lock, Discussion Room & Final Agreement — COMPLETED**  
+> - **Buyer Portal Version 2 (Phase 4): Quality Report Review, Buyer Approval, Escrow Funding & Dispute Initiation — COMPLETED**  
+> - **Buyer Portal Version 2 (Phase 5): Pickup, Transit Tracking, Protected Delivery OTP & Order Completion — COMPLETED**  
 
 ---
 
@@ -27,6 +32,11 @@
 10. [Complete Verification & Automated Test Results](#10-complete-verification--automated-test-results)
 11. [Comprehensive Master Files & Components Summary](#11-comprehensive-master-files--components-summary)
 12. [Viva / Presentation Speaking Script & Model Q&A (Phases 4, 5, 6, 7)](#12-viva--presentation-speaking-script--model-qa-phases-4-5-6-7)
+13. [Buyer Portal Version 2 — Phase 1: Location-First Agricultural Marketplace (What Was Done & How to Check)](#13-buyer-portal-version-2--phase-1-location-first-agricultural-marketplace-what-was-done--how-to-check)
+14. [Buyer Portal Version 2 — Phase 2: Two-Listing Logistics-Aware Comparison Engine (What Was Done & How to Check)](#14-buyer-portal-version-2--phase-2-two-listing-logistics-aware-comparison-engine-what-was-done--how-to-check)
+15. [Buyer Portal Version 2 — Phase 3: Direct Order Request, 15-Minute Soft Lock, Discussion Room & Final Agreement (What Was Done & How to Check)](#15-buyer-portal-version-2--phase-3-direct-order-request-15-minute-soft-lock-discussion-room--final-agreement-what-was-done--how-to-check)
+16. [Buyer Portal Version 2 — Phase 4: Farm-Gate Quality Report Review, Escrow Funding & Quality Dispute (What Was Done & How to Check)](#16-buyer-portal-version-2--phase-4-farm-gate-quality-report-review-escrow-funding--quality-dispute-what-was-done--how-to-check)
+17. [Buyer Portal Version 2 — Phase 5: Pickup, Transit Tracking, Delivery OTP & Order Completion (What Was Done & How to Check)](#17-buyer-portal-version-2--phase-5-pickup-transit-tracking-delivery-otp--order-completion-what-was-done--how-to-check)
 
 ---
 
@@ -1005,6 +1015,587 @@ Total Backend Tests:       139 passed, 139 total (100% SUCCESS RATE)
 #### Q7: What happens to inventory if an order is placed and then cancelled? (Phase 7)
 **Answer:**  
 *"Inventory commitment is fully atomic and transactional. When an order is confirmed, PostgreSQL transactions increment `soldQty` and decrement `availableQtyKg`. If an order is cancelled prior to vehicle dispatch, a database transaction automatically rolls back the committed quantity, restoring the produce immediately to the marketplace catalog."*
+
+---
+
+## 13. Buyer Portal Version 2 — Phase 1: Location-First Agricultural Marketplace (What Was Done & How to Check)
+
+> **Summary:** We upgraded the Buyer Portal from a simple online shopping cart (like Amazon or Blinkit) into a **Real Agricultural Commodity Trading Marketplace** tailored for Indian farmers and buyers.
+
+---
+
+### Part A: What Did We Do in This New Version? (In Very Simple English)
+
+1. **Made Delivery Location the Most Important Thing (Location-First):**
+   - In real agriculture, you cannot buy crops without knowing how far the farm is. If a truck has to drive 300 km, the transport cost and spoilage will be too high.
+   - We added a **Delivery Location Reference Bar** at the top of the marketplace.
+   - The system checks your saved delivery addresses (or device GPS) and knows exactly where you want the food delivered.
+
+2. **Nearest Farms Show Up First (Default Proximity Sorting):**
+   - Instead of showing newest listings first, the marketplace now **automatically sorts farms from Nearest to Farthest**.
+   - If a farm is 12 km away, it shows first. A farm 150 km away shows later.
+   - Each card displays an exact distance badge (like `📍 Local Farm` or `📍 ~14 km`).
+
+3. **Added 3-Tier Grade Pricing (Grade A, Grade B, Grade C):**
+   - Crops are not factory products. When harvested, some tomatoes are big and perfect (Grade A), some are normal (Grade B), and some are small or for juice/paste (Grade C).
+   - In Version 1, there was only one price. In Version 2, every card shows a **3-Tier Price Box**:
+     - **Grade A Price:** e.g., ₹30/kg (Export / Premium Retail)
+     - **Grade B Price:** e.g., ₹26/kg (Standard Market)
+     - **Grade C Price:** e.g., ₹21/kg (Bulk Processing)
+   - It also shows the farmer's **Assumed Grade** (the grade the farmer thinks it is, before the official quality check).
+
+4. **Added Distance Radius Filter:**
+   - Buyers can click:
+     - `Within 25 km`
+     - `Within 50 km`
+     - `Within 100 km`
+     - `Within 250 km`
+   - Farms farther than this radius instantly disappear from the list.
+
+5. **Added Admin-Verified Producer Filter & Green Badge:**
+   - Buyers can check the box: **"Verified Suppliers Only"**.
+   - It only shows farmers who verified their Aadhaar & Bank Account, or FPOs with verified Government Registration Certificates.
+   - A green **Verified Badge** appears right next to their name.
+
+6. **Added Minimum Quantity (Lot Size) Filter:**
+   - Big buyers (like restaurants, wholesalers, or supermarkets) can filter for lots with `≥ 500 kg` or `≥ 1,000 kg`.
+
+7. **Made "View Details" the Main Button (No Premature "Add to Cart"):**
+   - In bulk farm trade, you do not randomly click "Buy Now" without inspecting the lot details.
+   - The big green button is now **"View Details"**.
+   - The old "Add to Cart" and "Compare" buttons are still there in small mode so nothing breaks, but they are not the main push.
+
+8. **Upgraded the Commodity Detail Page:**
+   - Clicking any produce takes you to a clean Agricultural Sourcing page.
+   - Shows the farm's location vs. your delivery address with the distance.
+   - Shows the 3-Tier Grade Pricing table.
+   - Shows harvest date, available stock bar, and farmer/FPO verification.
+
+9. **Updated Database & Verified Docker:**
+   - Added `assumedGrade`, `gradeAPrice`, `gradeBPrice`, `gradeCPrice`, and `unit` to the database schema.
+   - Added `latitude` and `longitude` to saved addresses.
+   - All 5 Docker microservices (`postgres`, `backend`, `frontend`, `ml-service`, `routing-service`) are fully built and working.
+
+---
+
+### Part B: How to Check Everything in Your Buyer Portal (Step-by-Step Guide)
+
+You can easily test every single change in your browser in 5 minutes. Here is the exact checklist:
+
+#### Step 1: Start the Project and Open the Buyer Portal
+1. Open your terminal and run:
+   ```bash
+   # Terminal 1 - Backend
+   cd SasyaVahini/backend
+   npm run dev
+
+   # Terminal 2 - Frontend
+   cd SasyaVahini/frontend
+   npm run dev
+   ```
+2. Open your browser and go to: `http://localhost:5173/buyer/login` (or `http://localhost:8080` if using Docker).
+3. Log in with your buyer account (or register as a new buyer).
+
+---
+
+#### Step 2: Check the Delivery Location Bar (At the Very Top)
+1. Go to the **Marketplace** tab in the sidebar.
+2. Look directly below the top green banner.
+3. You will see a brand-new box:
+   - **"Delivery Location Reference"**
+4. It will show your active saved delivery address (e.g., `Pune, Maharashtra`).
+5. **Click "Change Location"**:
+   - A menu opens showing all your saved addresses.
+   - Click another address, and the whole marketplace instantly refreshes!
+   - You can also click **"Detect Device GPS"** to test your browser's live location.
+   - You can click **"Add New Address"** to save a new delivery location.
+
+---
+
+#### Step 3: Check Nearest-to-Farthest Sorting
+1. Look at the crop cards on the screen.
+2. Look at the origin line with the pin icon on each card.
+3. Notice the green distance pill:
+   - Closest farms show: `📍 Local Farm` or `📍 ~14 km`.
+   - Farther farms show: `📍 ~45 km` or `📍 ~120 km`.
+4. The nearest farms are placed at the very top automatically!
+5. In the top-right **"Sort By"** dropdown, notice that **"Nearest to Delivery Location (Default)"** is selected.
+
+---
+
+#### Step 4: Check 3-Tier Grade Pricing on Every Card
+1. Look at any crop card (like Tomato or Onion).
+2. Right in the middle, you will see a clean grey-and-white table:
+   - **Grade A:** e.g., ₹24/kg (Premium / Export)
+   - **Grade B:** e.g., ₹21.6/kg (Standard Market)
+   - **Grade C:** e.g., ₹19.2/kg (Bulk Processing)
+3. Notice the badge at the top: **"Assumed: Grade A"** (or Grade B). This shows what grade the farmer expects.
+
+---
+
+#### Step 5: Test the Distance Radius Filter (In the Left Sidebar)
+1. In the left filter sidebar, find **"Distance Radius"**.
+2. Click **"Within 25 km"**:
+   - The page instantly hides all faraway farms and shows only farms within 25 km of your delivery address.
+3. Click **"Within 50 km"** or **"Any Distance"** to reset it.
+
+---
+
+#### Step 6: Test the "Verified Suppliers Only" Checkbox
+1. In the left filter sidebar, find **"Verified Suppliers Only"** with the green shield icon.
+2. Check the box.
+3. Notice that all remaining cards now have the green **"Verified"** shield badge (meaning their Aadhaar, Bank, or Government registration is checked).
+
+---
+
+#### Step 7: Test Assumed Grade and Quantity Filters
+1. In the left sidebar, click **"Grade A"** under **"Assumed Grade"** to see only Grade A lots.
+2. Under **"Minimum Quantity"**, click **"≥ 500 kg"** to filter out small backyard garden batches and see only bulk agricultural lots.
+
+---
+
+#### Step 8: Check the New Commodity Detail Page
+1. On any card, click the prominent green button: **"View Details"**.
+2. The new Commodity Sourcing page opens:
+   - **At the top:** Big crop photo, freshness badge (e.g. `1d Fresh`), and assumed grade.
+   - **In the middle:** The large **3-Tier Grade Pricing Grid** explaining that the final price locks upon physical inspection.
+   - **In the left column:** A **"Proximity to Delivery Reference"** box showing the farm's location vs. your delivery address and the exact approximate distance.
+   - **At the bottom:** An **"Agricultural Lot Specifications"** table showing crop category, organic status, harvest date, available batch weight, and KYC status.
+
+---
+
+#### Step 9: Verify Automated Tests Pass (Proof of Quality)
+You can run the automated test suite anytime in your terminal to prove that all tests pass with 0 errors:
+```bash
+# Backend location-first & marketplace tests:
+cd SasyaVahini/backend
+npx jest tests/buyerLocationFirstMarketplacePhase1.test.js tests/buyerMarketplacePhase3.test.js
+
+# Frontend marketplace & card component tests:
+cd ../frontend
+npm test -- --run
+```
+
+---
+
+### 13.4 Why the Updates Were Not Showing Initially & How We Fixed It
+
+If you previously ran the app and did not see the new updates, here is exactly why that happened and how it is now completely resolved:
+
+1. **Top Navbar Link Routing (`Navbar.jsx`):**
+   - In the main top navigation bar, clicking the **"Marketplace"** button was previously routing directly to `/buyer` (which stays on the dashboard overview tab) instead of `/buyer/marketplace`.
+   - **Fix:** Updated the buyer navbar so clicking "Marketplace" navigates directly to `/buyer/marketplace`.
+
+2. **Dashboard Overview Tab Inventory Display (`BuyerDashboard.jsx`):**
+   - When a buyer logs in, the app lands on `/buyer` (Dashboard Overview). The overview previously displayed a separate legacy 3-card preview with only a single asking price and no location reference bar.
+   - **Fix:** Enhanced the Overview tab to also display the **Location-First Delivery Reference Bar**, nearest farm distances (`📍 Local Farm` or `📍 ~14 km`), and the full **3-Tier Grade Pricing Grid** (Grade A, Grade B, Grade C) for all live farm inventory items! Now, whether you stay on the Overview tab or go to the full Marketplace, the new Version 2 components are immediately visible.
+
+3. **Database Seed Data & Coordinates Backfilled:**
+   - Seeded all 12 diverse agricultural commodity lots across Vegetables, Fruits, Grains, Pulses, and Spices into PostgreSQL.
+   - Populated standard coordinates (`latitude: 18.5204`, `longitude: 73.8567`) for the buyer's default Pune delivery warehouse address so distance calculations immediately display actual road distances.
+   - Backfilled explicit 3-tier grade prices (`gradeAPrice`, `gradeBPrice`, `gradeCPrice`) and `assumedGrade` on all database listings.
+
+4. **Header Search Integration:**
+   - When you type into the search bar at the top of the Buyer Dashboard and hit **Enter**, it now instantly redirects you to the filtered location marketplace.
+
+5. **Optional Auth Middleware on Marketplace Catalog:**
+   - Added `optionalAuthenticate` to `backend/src/routes/marketplace.routes.js` so logged-in buyers automatically have their delivery reference address resolved server-side without needing manual client query parameters.
+
+---
+
+## 14. Buyer Portal Version 2 — Phase 2: Two-Listing Logistics-Aware Comparison Engine (What Was Done & How to Check)
+
+> **Summary:** In Version 2 Phase 2, we upgraded listing comparison into a strict **Two-Listing Logistics-Aware Procurement Comparison Engine** (`POST /api/buyer/listings/compare`). Instead of guessing transport costs or comparing up to 4 random cards with static numbers, buyers pick **exactly two** farm/FPO listings and see the **real delivered Total Landed Cost** calculated from live highway distance, verified trucks, real grade prices, platform fee, spoilage risk, and ML mandi price forecasts.
+
+---
+
+### Part A: What Did We Build in Phase 2? (In Very Simple English)
+
+1. **Strict "Compare Exactly Two Listings" Rule (`1/2` and `2/2`):**
+   - Every crop card and crop detail page has a **Compare** button (`ProductCompareButton.jsx`).
+   - Selecting 1 crop opens the floating bottom tray (`ComparisonSelectionBar.jsx`) showing **`Compare Listings (1/2)`** with the button **disabled** until a second crop is chosen.
+   - Selecting a 2nd crop updates it to **`Compare Listings (2/2)`** and turns on the green **`Compare Listings`** button.
+   - Trying to click **Compare** on a **3rd listing** is blocked with a clear warning banner & toast: *"You can compare a maximum of 2 listings at a time. Please remove one of your current selections first."*
+   - Choosing the same crop twice does not create duplicate slots.
+
+2. **Side-by-Side Desktop Comparison Modal (`CompareListingsModal.jsx` + `/buyer/compare`):**
+   - Clicking **Compare Listings** opens a clean two-column comparison screen (**Listing A** on the left, **Listing B** on the right).
+   - Also works as a full page at `/buyer/compare?items=idA,idB`.
+   - Fixed modal layering (`z-index: 1200`) and automatically hides the floating bottom tray while the modal is open so nothing blocks the **Comparison Summary** table.
+
+3. **Real Highway Road Distance & Transit Time (Live OSRM Routing):**
+   - Instead of straight-line estimates, the backend calls our routing service (`routing.service.js` / OSRM) between the farm/FPO GPS coordinates and your selected delivery address.
+   - Shows the actual driving road distance (for example, `47.3 km`) and estimated travel duration (`41 mins`).
+   - If farm coordinates are missing or the routing service cannot find a road route, it honestly displays **`Unavailable`** rather than making up a number.
+
+4. **Real Admin-Verified Delivery Vehicle Selection:**
+   - Queries the PostgreSQL `Vehicle` table strictly for trucks/tempos that are **`AVAILABLE`**, **`VERIFIED` by Admin**, have non-expired registration/documents, and have enough weight capacity (`capacityKg >= requestedQuantityKg`).
+   - For example, at `100 kg` or `250 kg`, it picks verified vehicle **`MH-14-GH-1290 (Tempo, 1,500 kg)`**.
+   - If you enter a huge quantity larger than any verified vehicle (for example `10,000 kg`), it honestly shows **`No suitable vehicle currently available`** instead of inventing a fake truck.
+
+5. **Unit Conversion (`kg`, `quintal`, `tonne`) & Live Stock Shortfall Check:**
+   - You can enter any quantity and switch units between **`kg`**, **`quintal (100 kg)`**, and **`tonne (1,000 kg)`** (plus quick buttons `50 kg`, `100 kg`, `250 kg`, `500 kg`).
+   - If Listing A is priced per `kg` and Listing B is priced per `quintal`, the system converts everything to a common `kg` basis so comparisons stay apples-to-apples.
+   - If you request more weight than a farmer has left in stock, a red **Insufficient Inventory** alert shows the exact shortfall in kg.
+
+6. **Interactive 3-Tier Grade Pricing (Grade A / B / C) & Assumed Grade Notice:**
+   - Each listing shows its **Grade A**, **Grade B**, and **Grade C** unit prices side-by-side without inventing missing tiers.
+   - Shows the producer's **`Assumed Grade`** pill along with the reminder: *"Producer-declared assumed grade prior to physical dispatch quality assay. Final grade verified at dispatch assay."*
+   - Clicking **`Use`** next to Grade A, Grade B, or Grade C inside either card immediately recalculates that listing's produce cost, platform fee, and Total Landed Cost.
+
+7. **Live ML Fair-Price Guidance & Crop Spoilage Risk:**
+   - **ML Fair-Price Guidance:** Calls our ML service (`ml-service:8000/recommend-price`) without echoing the farmer's own price, comparing it against independent Agmarknet mandi spot data to show **`Below Mandi Forecast`**, **`Fair / Near Mandi`**, or **`Above Mandi Forecast`** with a reference price band (e.g., `Ref: ₹18/kg (Band: ₹15.48–₹20.52)` for Tomato, `Ref: ₹33.6/kg (Band: ₹28.9–₹38.3)` for Potato).
+   - **Crop Spoilage Risk:** Displays the route-based spoilage risk badge (`LOW RISK`, `MEDIUM`, or `ELEVATED`).
+
+8. **Transparent Total Landed Cost Breakdown & Neutral Summary (No Fake `₹0`):**
+   - Shows exact formula line items:
+     - **Produce Cost** (`Unit Price × Quantity`)
+     - **Estimated Logistics Cost (Freight)** (Admin rate card: base fare + ₹/km × exact road distance)
+     - **Platform Fee (2%)**
+     - **Total Landed Cost** & **Effective ₹/kg Landed**
+   - Bottom **Comparison Summary** highlights which listing has the lower total landed cost and the exact savings difference (e.g., `Listing B has ₹306 lower estimated landed cost` at `100 kg`, or `₹765` at `250 kg`).
+   - If routing, vehicle, price, or stock is missing for either listing, Total Landed Cost is clearly flagged **`Incomplete`** instead of substituting `₹0`.
+   - **Strict Phase 2 Boundary:** There is **no "Order Request", "Place Order", or "Checkout" button** inside the comparison screen — buyers only evaluate here before moving to Phase 3 later.
+
+9. **Docker & Service Connectivity Fixes:**
+   - Fixed `docker-compose.yml` so the backend container always reaches `http://ml-service:8000` (fixing host `.env` `127.0.0.1:8000` override) and added `NODE_OPTIONS: "--no-network-family-autoselection"` so live OSRM road-routing requests succeed reliably inside Docker on Windows.
+   - Verified 3 seeded Pune fleet vehicles via the Admin verification endpoint so live Docker comparisons match real verified transport vehicles.
+
+---
+
+### Part B: How to Verify Every Change Step-by-Step in the Website (Simple Checklist)
+
+You can verify all Phase 2 comparison features live on your website in under 5 minutes:
+
+#### Step 1: Open the Live Website and Log In
+1. Make sure all 5 Docker containers are running (`docker ps` shows `frontend`, `backend`, `ml-service`, `routing-service`, `postgres` as **healthy**).
+2. Open Chrome and go to: **`http://localhost:8080/buyer/login`**
+3. Sign in with demo Buyer credentials:
+   - **Email:** `buyer@demo.sasyavahini.in`
+   - **Password:** `DemoPass1`
+4. Click **Marketplace** in the sidebar (`http://localhost:8080/buyer/marketplace`).
+
+---
+
+#### Step 2: Test the Strict 2-Listing Limit (`1/2`, `2/2`, and 3rd Listing Block)
+1. On the **1st crop card** (e.g., **Tomato**), click **`Compare`**:
+   - A floating tray appears at the bottom saying **`Compare Listings (1/2)`**.
+   - The green **`Compare Listings`** button is **disabled** because you need 2 listings.
+2. On a **2nd crop card** (e.g., **Potato (Kufri Jyoti)**), click **`Compare`**:
+   - The bottom tray updates to **`Compare Listings (2/2)`**.
+   - The green **`Compare Listings`** button becomes **enabled**.
+3. Now try clicking **`Compare`** on a **3rd crop card** (e.g., **Cauliflower**):
+   - A yellow warning box appears immediately: *"You can compare a maximum of 2 listings at a time. Please remove one of your current selections first."*
+   - Your selection safely stays at **2/2**.
+
+---
+
+#### Step 3: Open the Side-by-Side Comparison Modal
+1. Click the green **`Compare Listings →`** button in the bottom tray.
+2. Notice:
+   - The floating bottom tray automatically hides so it never covers the summary table.
+   - **Listing A (Tomato)** and **Listing B (Potato)** sit cleanly **side-by-side** in two columns.
+3. Check these details on both cards (at default **`100 kg`**):
+   - **Supplier & Availability:** Name, `Verified` badge, origin village/district, harvest date, available kg.
+   - **Grade Pricing Table:** Grade A (`₹24/kg` vs `₹21/kg`), Grade B, Grade C + amber **`Assumed: GRADE A`** notice.
+   - **Logistics, Routing & Guidance:**
+     - Exact Road Distance: **`47.3 km`** (`Routing Service (HIGHWAY)`)
+     - Nearest Available Vehicle: **`Tempo (1,500 kg) MH-14-GH-1290 · AVAILABLE · Admin VERIFIED`**
+     - Estimated Transit Time: **`41 mins`**
+     - Crop Spoilage Risk: **`LOW RISK`**
+     - ML Fair-Price Guidance: **`Above Mandi Forecast`** (`Ref: ₹18/kg`) on Tomato vs **`Below Mandi Forecast`** (`Ref: ₹33.6/kg`) on Potato.
+   - **Total Landed Cost Breakdown (`100 kg`):**
+     - Tomato: Produce `₹2,400` + Freight `₹1,351.4 (Est.)` + Platform Fee (2%) `₹48` = **`₹3,799.4`** (`Est. ₹37.99/kg landed`).
+     - Potato: Produce `₹2,100` + Freight `₹1,351.4 (Est.)` + Platform Fee (2%) `₹42` = **`₹3,493.4`** (`Est. ₹34.93/kg landed`).
+   - **Bottom Comparison Summary:** Highlights **`Listing B has ₹306 lower estimated landed cost`**.
+
+---
+
+#### Step 4: Test Quantity Changes & Unit Switching (`kg` / `quintal` / `tonne`)
+1. At the top of the modal, click quick button **`250 kg`** (or type `250` in the Quantity box).
+2. Watch the numbers recalculate automatically:
+   - Tomato becomes `₹6,000` produce + `₹1,351.4` freight + `₹120` fee = **`₹7,471.4`**.
+   - Potato becomes `₹5,250` produce + `₹1,351.4` freight + `₹105` fee = **`₹6,706.4`**.
+   - Summary updates to **`Listing B has ₹765 lower estimated landed cost`**.
+3. Try changing the unit dropdown from **`kg`** to **`quintal (100 kg)`** with quantity `2` (`200 kg` equivalent):
+   - Produce Cost updates to `₹24/kg × 200 kg = ₹4,800` (Tomato, Total `₹6,247.4`) and `₹21/kg × 200 kg = ₹4,200` (Potato, Total `₹5,635.4`).
+   - Switch back to **`kg`** and **`100`**.
+
+---
+
+#### Step 5: Test Switching Grades (Grade A → Grade B or C)
+1. On **Listing A (Tomato)**, click the **`Use`** button next to **Grade B** (`₹21.6/kg`).
+2. Confirm Listing A's **Produce Cost** updates to `₹2,160`, **Platform Fee** to `₹43.2`, **Total Landed Cost** to `₹3,554.6`, and **Comparison Summary** updates to **`Listing B has ₹61.2 lower estimated landed cost`**.
+
+---
+
+#### Step 6: Test Insufficient Inventory, Automatic Vehicle Upgrade & Input Guardrail
+1. Type **`1700`** in the Quantity box (unit `kg`) — this is within Tomato's `1,900 kg` stock, but exceeds Potato's `1,500 kg` stock and exceeds the `1,500 kg` Tempo's capacity:
+   - **Automatic Truck Upgrade:** Notice **Nearest Available Vehicle** upgrades from `Tempo (1,500 kg)` to **`Mini-Truck (2,500 kg) MH-12-QX-4012 · AVAILABLE · Admin VERIFIED`** (with updated Freight `₹1,935.2`).
+   - **Per-Card Stock Shortfall:** **Potato (Listing B)** displays `"Insufficient inventory: Requested 1700 kg exceeds available 1500 kg (Shortfall: 200 kg)."` and its **Total Landed Cost** cleanly marks **`Incomplete Estimate`** (`Incomplete` in summary table — no fake `₹0`).
+2. Now type **`10000`** in the Quantity box (unit `kg`):
+   - An instant client-side validation alert blocks the invalid request: *"Requested 10,000 kg exceeds the maximum available inventory across selected listings (1,900 kg). Reduce the quantity."*
+   - (When larger listings above 5,000 kg are compared beyond verified fleet capacity, the backend also returns **`No suitable vehicle currently available`** and keeps Total Landed Cost as `Incomplete`.)
+3. Change quantity back to **`100`** to restore complete numbers.
+
+---
+
+#### Step 7: Test Delivery Location Switching & Clean Exit
+1. Use the **Active Delivery Location Reference** dropdown at the top of the modal to switch between saved delivery addresses (if you have multiple saved addresses under `/buyer/addresses`), and confirm road distance and freight recalculate.
+2. Scroll to the bottom **Comparison Summary** and confirm there is **no "Place Order", "Order Request", or "Checkout" button** — only **`Remove Listing A`**, **`Remove Listing B`**, and **`Back to Marketplace`**.
+3. Click **`Remove from Comparison`** or **`Back to Marketplace`** to verify clean return to the marketplace.
+
+---
+
+#### Step 8: Run Automated Verification Suites (Optional Terminal Check)
+```bash
+# Backend Phase 2 Comparison & All Buyer Integration Suites:
+cd SasyaVahini/backend
+npx jest tests/buyerLogisticsComparisonPhase2.test.js --runInBand --forceExit
+
+# Frontend Unit & UI Tests:
+cd ../frontend
+npm test -- --run
+```
+
+---
+
+## 15. Buyer Portal Version 2 — Phase 3: Direct Order Request, 15-Minute Soft Lock, Discussion Room & Final Agreement (What Was Done & How to Check)
+
+> **Summary:** In Version 2 Phase 3, buyers can now send a formal **Direct Order Request** directly to a farmer/FPO from a listing card, listing detail page, or the Phase 2 comparison view. Submitting a request places an authoritative **15-minute soft inventory lock** on the requested stock, notifies the farmer, and unlocks an **Order Discussion Room** where both parties negotiate commercial and logistics terms and mutually confirm the final agreement before any quality assay or escrow payment.
+
+---
+
+### Part A: What Did We Build in Phase 3? (In Very Simple English)
+
+1. **"Request Order" Entry Points Everywhere Buyers Decide (`RequestOrderModal.jsx`):**
+   - Added a clear primary **`Request Order`** button on:
+     - **Crop Detail Pages** (`/buyer/marketplace/products/:id`) as the main trading action above the old cart button.
+     - **Marketplace Crop Cards** (`ProductCard.jsx`) next to View Details & Compare.
+     - **Phase 2 Comparison Cards** (`CompareListingsModal.jsx`) pre-filling the compared quantity and selected grade (`Request Order (Listing A)` / `Request Order (Listing B)`).
+   - Opens a structured form showing read-only listing specs (crop, farmer/FPO, listing ID, farm location, assumed grade, Grade A/B/C unit prices, available stock & unit) and lets the buyer enter required quantity, preferred grade, delivery address, pickup/delivery schedule preference, packaging requirements, loading expectations, and notes.
+   - Displays **Estimated Produce Amount** (`Requested Quantity × Selected Grade Price`) clearly as a proposal — **no payment is collected in Phase 3**.
+
+2. **Server-Authoritative 15-Minute Soft Inventory Lock (`directOrder.service.js` + PostgreSQL):**
+   - When a buyer submits a request (`POST /api/buyer/order-requests`), PostgreSQL uses a transaction with a row-level lock (`SELECT ... FOR UPDATE`) on `ProduceListing` so two buyers racing for the same remaining stock cannot double-book or exceed `totalQuantityKg`.
+   - Sets `reservationExpiresAt = serverTime + 15 minutes`, increments `ProduceListing.reservedQty`, and sends a notification to the Farmer user.
+   - Prevents accidental double-submissions using `idempotencyKey`.
+   - Automatically expires stale locks after 15 minutes (via both a 60-second background sweeper in `index.js` and lazy checks on every read/write), atomically releasing `reservedQty` back to `AVAILABLE` and disabling confirmation or chat for expired requests.
+
+3. **Buyer Direct Order Requests Tracker (`/buyer/order-requests` & `OrderRequestsPage.jsx`):**
+   - Added **Order Requests** (`V2 Direct`) in the Buyer Dashboard sidebar.
+   - Filterable across all 9 real backend statuses: `Pending Farmer Response`, `Accepted`, `Discussion in Progress`, `Awaiting Buyer Confirmation`, `Awaiting Farmer Confirmation`, `Agreement Confirmed`, `Rejected`, `Cancelled`, and `Reservation Expired`.
+   - Displays a live **server-synchronized MM:SS reservation countdown**, farmer rejection reasons (when rejected, releasing reserved stock immediately), and a **`Cancel`** button to manually release the lock anytime before mutual confirmation.
+
+4. **Order-Scoped Discussion Room (`OrderDiscussionRoom.jsx`):**
+   - Enabled after farmer acceptance (`GET/POST /api/buyer/order-requests/:id/messages`) with controlled 5-second polling and strict participant authorization (unrelated users receive `403`).
+   - Persists messages (`OrderDiscussionMessage`) chronologically with sender name, role (`BUYER` / `FARMER` / `SYSTEM`), timestamp, anti-duplicate `clientMessageId`, and attached term snapshots.
+   - Plain chat messages never silently overwrite or confirm final prices.
+
+5. **Versioned Final Terms Negotiation & Dual Confirmation (`termsVersion` Contract):**
+   - Buyer and farmer can propose revised terms (`POST /api/buyer/order-requests/:id/terms`: grade, unit price, quantity adjusting reserved stock atomically if needed, packaging, loading arrangements, pickup window, logistics coordination).
+   - Displays **Previous Terms (vN-1) vs Proposed Terms (vN)** clearly whenever revised.
+   - Revising terms automatically **increments `termsVersion` and resets both `isAgreedByBuyer` and `isAgreedByFarmer` to `false`** so neither party can accidentally confirm outdated terms.
+   - Clicking **`Confirm Final Agreement`** (`POST /api/buyer/order-requests/:id/confirm`) requires matching `termsVersion`:
+     - When only the Buyer confirms -> status stays **`Awaiting Farmer Confirmation`**.
+     - Only when **both Buyer and Farmer confirm the exact same `termsVersion`** -> backend transitions to **`Agreement Confirmed`**, locks `negotiatedGrade`, `lockedUnitPrice`, `agreedQuantityKg`, and `lockedTotalAmount`, and preserves the audit log.
+   - **Boundary Preserved:** Quality assay review, escrow payment funding, OTP pickup/delivery, and farmer UI/routes remain untouched for Phase 4 and team owners.
+
+---
+
+### Part B: How to Verify Phase 3 Step-by-Step in the Website
+
+1. **Open Marketplace & Log In:**
+   - Visit **`http://localhost:8080/buyer/login`** and log in with `buyer@demo.sasyavahini.in` / `DemoPass1`.
+   - Go to **Marketplace** (`http://localhost:8080/buyer/marketplace`).
+2. **Verify "Request Order" Entry Points:**
+   - Check every **crop card** shows **`Request Order`**.
+   - Click **`View Details`** on any crop (e.g. `Tomato`) -> confirm **`Request Order`** appears as the top green primary action button.
+   - Compare 2 crops -> inside the comparison modal, confirm each column shows **`Request Order (Listing A)`** and **`Request Order (Listing B)`**.
+3. **Submit a Direct Order Request & Check 15-Min Lock:**
+   - Click **`Request Order`** on Tomato. Check Section **A (Read-Only Listing Information)** displays crop, FPO/farmer, listing ID, location, assumed grade, Grade A/B/C prices, and available stock (`1,900 kg`).
+   - Enter quantity `100`, pick Grade `A` (`₹24/kg`), confirm **Estimated Produce Amount** shows `₹2,400` (with zero payment fields).
+   - Try entering `5000` -> click **`Submit Order Request`** -> confirm red validation alert blocks over-stock submission.
+   - Change back to `100` and click **`Submit Order Request`** -> confirm success screen (`SV-REQ-2026-...`, **15 mins active** soft reservation).
+4. **Track & Manage on Order Requests Page (`/buyer/order-requests`):**
+   - Click **`Track Request & Status`** (or **`Order Requests`** in the sidebar).
+   - Confirm your new request shows status **`Pending Farmer Response`** with a live **`Lock: 14:xx`** countdown badge.
+   - Open its detail view (`View Details`) -> verify Order Summary, initial terms v1 (`Packaging`, `Loading`, `Pickup Window`), discussion history notice ("Waiting for farmer acceptance before chatting"), and the **`Cancel Request`** button.
+   - Click **`Cancel Request`** -> confirm status updates to **`Cancelled`** and reserved stock releases cleanly.
+5. **Run Full Automated Backend & Frontend Verification (Tests Mutual Farmer+Buyer Flow):**
+   ```bash
+   # Backend Phase 3 integration suite (concurrent race, 15-min expiry, farmer accept/reject, terms v1->v2->v3, dual confirm, 403 guards):
+   cd SasyaVahini/backend
+   npx jest tests/buyerDirectOrderPhase3.test.js --runInBand --forceExit
+
+   # Frontend Phase 3 UI + regression suite:
+   cd ../frontend
+   npm test -- --run
+   ```
+
+---
+
+## 16. Buyer Portal Version 2 — Phase 4: Farm-Gate Quality Report Review, Escrow Funding & Quality Dispute (What Was Done & How to Check)
+
+### What Changed in Simple English?
+Once you and a farmer lock the final deal in **Phase 3**, the produce does **not** get paid for blindly. First, a field inspector or farmer checks the actual harvest quality right at the farm gate and submits a real **Quality Assay Report** (with moisture, foreign matter, defect notes, photos, certificate number, and a verified Grade A / Grade B / Grade C).
+
+In **Phase 4**, as a **Buyer**, you now have a full quality-gate & escrow payment workflow before any delivery begins:
+
+1. **"Quality Report Pending Review & Escrow" Section on Your Orders Pages**
+   - Right at the top of both **My Orders** (`/buyer/orders`) and **Order Requests** (`/buyer/order-requests`), any confirmed deal awaiting inspection, ready for your quality check, funded in escrow, or under a quality dispute appears cleanly in one dedicated card panel.
+   - Each card shows clear status badges: **Quality Report Pending**, **Quality Report Available**, **Quality Report Under Review**, **Escrow Payment Pending**, **Escrow Funded**, or **Dispute Raised**.
+   - Every confirmed deal in **Order Requests** and **Order Discussion Room** also gets a **"Review Quality Report"** button as soon as an inspection report arrives.
+
+2. **Full Farm-Gate Quality Inspection Screen (`Review Quality Report`)**
+   - Clicking **Review Quality Report** opens a detailed verification screen showing:
+     - **A. Order Information:** Order number (`REQ-...`), crop, quantity, supplier, delivery location, and timestamps.
+     - **B. Authoritative Quality Assay Readings & 3-Way Grade Clarity:**
+       - Clearly separates **Farmer Assumed Grade** vs **Phase 3 Negotiated Grade** vs **Final Verified Grade**.
+       - If the lab/field inspection downgraded or changed the grade (for example, negotiated Grade A was checked as **Grade B**), a clear amber alert explains the change and recalculates using the real Grade B price tier from the database — never guessing prices.
+       - Shows real measured values: **Moisture %**, **Foreign Matter %**, **Size Uniformity**, **Visual Defects**, **Certificate Code**, and timestamp.
+     - **C. Inspection Photos & Lab Certificates:** Real uploaded inspection photos appear with click-to-zoom lightbox preview; missing optional lab certificate PDFs are clearly marked **"Not uploaded"**.
+     - **D. Inspector Verification:** Shows **"Admin Certified"** when the inspector is officially verified, or an honest warning when verification is unavailable.
+     - **E. Verified Escrow Price Summary:** Shows verified grade rate (`₹/kg`) × quantity + platform fee (from server config) = **Total Escrow Funding Amount**.
+
+3. **Accept Quality & Fund Escrow (With Authoritative HMAC Security)**
+   - Before paying, you must tick the confirmation checkbox stating you reviewed the certificate, verified grade, and final escrow total.
+   - Clicking **"Accept Quality & Fund Escrow"** opens **"Fund SasyaVahini Escrow"** where you pick a channel (`SasyaVahini Escrow Account`, `UPI Institutional Transfer`, `NEFT / NetBanking`, or `Corporate Card`).
+   - In Sandbox mode, you can test:
+     - **"Simulate Bank Failure"** or **"Cancel Payment"** -> keeps your order safely **UNFUNDED** so you can retry or dispute instead.
+     - **"Authorize & Secure ₹... in Escrow"** -> verifies the payment gateway HMAC signature on the backend and moves money into **`ESCROW_HELD`**.
+   - **Important Safety Rule:** Your money is held safely by SasyaVahini (`ESCROW_HELD`) — farmer payouts and delivery release remain locked until later delivery confirmation.
+
+4. **Reject Quality & Raise a Dispute**
+   - If moisture, damage, foreign matter, or grade is unacceptable, click **"Reject Quality & Raise Dispute"** instead of paying.
+   - Choose a dispute category (e.g., *Incorrect Assigned Grade*, *Moisture Level Concern*, *Visible Produce Damage*, etc.), describe what is wrong (minimum 10 characters), optionally attach evidence URLs, and submit.
+   - This creates a real **Dispute Ticket (`DSP-...`)**, keeps Escrow **UNFUNDED**, moves the order to **Disputed**, and alerts Admin & Farmer immediately.
+
+---
+
+### How to Check Phase 4 on Your Buyer Portal Website
+
+> **Important Note About Farmer Inspection Submission:** In this project split, submitting a farm-gate quality report belongs to the Farmer/Inspector module. Once a farmer/inspector submits a Quality Assay report for a confirmed order (or using our live verification script in Docker), you can test all steps below on `http://localhost:8080`.
+
+#### Step 1: Open Order Requests or My Orders
+1. Log in as the Demo Buyer (`buyer@demo.sasyavahini.in` / `DemoPass1`) at `http://localhost:8080`.
+2. In the left sidebar, open **Order Requests** (`/buyer/order-requests`) or **My Orders** (`/buyer/orders`).
+3. Look for the **"Quality Report Pending Review & Escrow"** panel at the top (or find your confirmed order card).
+4. Once an inspection report has been submitted by the farmer/inspector, the badge turns **Quality Report Available** and shows the **"Review Quality Report"** button.
+
+#### Step 2: Inspect Readings, Photos & Verified Grade Price
+1. Click **"Review Quality Report"**.
+2. Check Section **A. Order Information** and Section **B. Authoritative Quality Assay Readings**:
+   - Look at **Farmer Assumed Grade**, **Phase 3 Negotiated**, and **Final Verified Grade**.
+   - Check **Moisture %**, **Foreign Matter %**, **Size Uniformity**, **Visual Defects**, and **Certificate Code**.
+3. Click any uploaded evidence thumbnail under **Inspection Photo & Certificate Evidence** to open the full-screen photo preview lightbox, then click anywhere on the dark backdrop to close it.
+4. Check **Verified Escrow Price Summary** to confirm the verified grade unit price, subtotal, platform fee, and final escrow payable amount.
+
+#### Step 3: Test Escrow Cancellation / Failure Safety
+1. Tick the confirmation checkbox at the bottom, then click **"Accept Quality & Fund Escrow"**.
+2. Inside **"Fund SasyaVahini Escrow"**, click **"Simulate Bank Failure"** or **"Cancel Payment"**.
+3. Notice that the order does **not** falsely say Paid — Escrow stays **UNFUNDED**, and you can safely retry or raise a dispute.
+
+#### Step 4: Secure Funds in Escrow (`ESCROW_HELD`)
+1. Open **Review Quality Report** again, tick the confirmation checkbox, and click **"Accept Quality & Fund Escrow"**.
+2. Pick **SasyaVahini Escrow Account** (or **UPI Institutional Transfer**) and click **"Authorize & Secure ₹... in Escrow"**.
+3. After backend HMAC signature verification, you will see **"Payment Secured in Escrow"** with the transaction reference and the green **`ESCROW_HELD`** badge!
+4. Close the modal and notice your order in **Order Requests** / **My Orders** now displays **Escrow Funded**.
+
+#### Step 5: Test Reject Quality & Raise Dispute (On an Unfunded Inspected Order)
+1. Open **Review Quality Report** on an inspected order whose escrow is not funded yet.
+2. Click **"Reject Quality & Raise Dispute"**.
+3. Try submitting with an empty description to verify validation blocks blank disputes.
+4. Select a category (e.g., *Incorrect Assigned Grade*), write at least 10 characters explaining the defect, and submit.
+5. Verify a `DSP-...` dispute ticket banner appears showing **`Escrow: UNFUNDED`** and status **`DISPUTED`**.
+
+#### Step 6: Run Automated Phase 4 Backend & Frontend Verification Tests
+```powershell
+# Backend Phase 4 API + security + escrow integration suite:
+cd SasyaVahini/backend
+npx jest tests/buyerQualityEscrowPhase4.test.js --runInBand
+
+# Frontend Phase 4 UI + full buyer regression suite:
+cd ../frontend
+npm test -- --run
+```
+
+---
+
+## 17. Buyer Portal Version 2 — Phase 5: Pickup, Transit Tracking, Delivery OTP & Order Completion (What Was Done & How to Check)
+
+### What Changed in Simple English?
+Once your escrow payment is secured (`ESCROW_FUNDED` / `ESCROW_HELD`) in **Phase 4**, **Phase 5** handles everything from farm pickup until safe delivery at your warehouse and final settlement:
+
+1. **"Pickup, Transit Tracking & Delivery Confirmation" Dashboard Section**
+   - On **My Orders** (`/buyer/orders`) and **Order Requests** (`/buyer/order-requests`), all orders that finished Phase 4 automatically appear in a dedicated Phase 5 delivery list.
+   - Each card shows Order ID, crop & verified grade, confirmed quantity & locked rate, escrow status, pickup hub → delivery address, assigned driver & vehicle plate (once assigned), ETA, and an **"Open Delivery & Tracking"** button.
+
+2. **12-Step Delivery Status Timeline (`/buyer/deliveries/:id`)**
+   - Inside the delivery details screen, **Delivery Status Timeline** tracks every milestone from backend data:
+     1. Order confirmed → 2. Quality report approved → 3. Escrow funded → 4. Delivery partner requested → 5. Driver assigned → 6. Pickup scheduled → 7. Pickup completed → 8. Order in transit → 9. Reached delivery location → 10. Delivery OTP verified → 11. Order delivered → 12. Settlement completed.
+   - Clearly highlights whether each step is **Completed**, **In Progress**, **Pending**, **Delayed**, **Failed**, **Cancelled**, or **Disputed**, with timestamps and update notes.
+   - Buyers can never click a fake button to force `PICKED_UP` or `DELIVERED` — updates come strictly from Logistics/backend events.
+
+3. **Delivery Partner, Vehicle Details & Honest Tracking Fallback**
+   - Shows assigned driver name, **Verified** badge, vehicle type, and registration number cleanly — while protecting farmer phone numbers, restricted farm coordinates, and driver KYC documents.
+   - Shows confirmed buyer delivery address, ETA, and real GPS telemetry if available; when GPS telemetry is not present, it honestly shows **"Live GPS tracking is unavailable"** instead of fake moving markers.
+
+4. **Protected 4-Digit Delivery Confirmation OTP**
+   - Displayed inside the **"Delivery Confirmation OTP"** card ONLY for the logged-in buyer who owns that order, ONLY after a verified driver is assigned, and ONLY while the OTP is active and unexpired.
+   - Includes a Copy button and clear safety warning: **"Do not share this OTP before the produce has physically arrived and you have checked the delivery."**
+   - **Pickup OTP** is never exposed to the Buyer Portal. Once the driver verifies the Delivery OTP in Logistics/backend, the OTP automatically switches to **`CONSUMED`** and can never be reused.
+
+5. **Delivery Completion, Escrow Settlement & Delivery Issue Reporting**
+   - After authoritative OTP delivery verification, the top banner updates to **"Your Order Has Been Delivered Successfully"** with delivered quantity, verified grade, timestamp, and an official receipt download button (only when an actual backend invoice exists).
+   - **Escrow & Settlement Status** clearly displays `ESCROW_HELD`, `PICKUP_RELEASED`, `COMPLETED`, `DISPUTE_FROZEN`, or `REFUNDED` alongside Farmer and Driver payout states (never controlled from frontend).
+   - Clicking **"Report Delivery Issue"** lets you report *Delivery Delayed*, *Wrong Quantity Delivered*, *Damaged Produce*, *Missing Produce*, *Delivery Not Received*, or *Other Delivery-Related Issue* via shared `DisputeTicket` workflow, protecting escrow under dispute safeguards.
+
+---
+
+### How to Check Phase 5 on Your Buyer Portal Website
+
+> **Important Note About Farmer & Logistics Steps:** Requesting a delivery partner (Farmer Portal) and assigning a truck / updating transit milestones / entering your Delivery OTP (Logistics Portal) belong to partner modules. Once those backend events happen (or via our live Docker verification script), check every step on `http://localhost:8080`:
+
+#### Step 1: Open the Delivery Dashboard
+1. Log in as Demo Buyer (`buyer@demo.sasyavahini.in` / `DemoPass1`) at `http://localhost:8080`.
+2. Open **My Orders** (`/buyer/orders`) or **Order Requests** (`/buyer/order-requests`).
+3. Look for the **"Pickup, Transit Tracking & Delivery Confirmation"** section.
+4. Click **"Open Delivery & Tracking"** on an active/delivered order.
+
+#### Step 2: Check Timeline, Partner Details & Honest GPS Status
+1. Inspect the **Delivery Status Timeline** (steps 1–12) showing Completed vs In Progress vs Pending steps with timestamps.
+2. Check **Delivery Partner & Vehicle Details** for driver name, Verified badge, vehicle type & plate, and scheduled pickup time.
+3. Under **Delivery Location & Tracking**, verify your confirmed delivery address and confirm it either displays real GPS pings or honestly says **"Live GPS tracking is unavailable"**.
+
+#### Step 3: Check Protected 4-Digit Delivery OTP
+1. Look at the **"Delivery Confirmation OTP"** card.
+2. Before driver assignment, confirm OTP is hidden (`NOT_ELIGIBLE_YET`).
+3. Once a driver is assigned / order is in transit, confirm the active **4-digit PIN**, click **Copy**, and read the physical-inspection warning banner.
+
+#### Step 4: Check Completion Screen & Consumed OTP
+1. After Logistics/backend verifies your 4-digit Delivery OTP:
+   - Refresh or wait for auto-refresh.
+   - Verify the green **"Your Order Has Been Delivered Successfully"** banner appears with delivery timestamp & quantity.
+   - Verify the OTP card now shows the OTP is **verified and consumed** (`CONSUMED`, PIN hidden).
+2. Check **Escrow & Settlement Status** showing `COMPLETED` after authoritative backend settlement.
+
+#### Step 5: Test Reporting a Delivery Issue (On an Active Order)
+1. Click **"Report Delivery Issue"**.
+2. Try clicking **"Submit Delivery Issue"** with an empty or <10-character message to confirm validation blocks it.
+3. Choose e.g. **Wrong Quantity Delivered**, write >=10 characters explaining the issue, and submit.
+4. Confirm the **"Order Under Dispute Safeguard"** banner (`SV-DSP-...`) and `DISPUTE_FROZEN` escrow protection appear.
+
+#### Step 6: Run Automated Phase 5 Tests
+```powershell
+# Backend Phase 5 delivery, OTP security, settlement & events suite:
+cd SasyaVahini/backend
+npx jest tests/buyerDeliveryPhase5.test.js --runInBand
+
+# Frontend Phase 5 UI + full buyer regression suite:
+cd ../frontend
+npm test -- --run
+```
 
 ---
 *Maintained by Member 3 (Buyer & Marketplace Module) — SasyaVahini Team.*

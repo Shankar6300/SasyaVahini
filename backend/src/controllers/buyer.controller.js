@@ -10,6 +10,11 @@
 const bcrypt = require('bcryptjs');
 const prisma = require('../lib/prisma');
 const logger = require('../utils/logger');
+const { resolveLocationCoordinates } = require('../utils/locationResolver');
+const { compareTwoListings } = require('../services/buyerComparison.service');
+const directOrderService = require('../services/directOrder.service');
+const qualityEscrowService = require('../services/qualityEscrow.service');
+const directDeliveryService = require('../services/directDelivery.service');
 const { sendSuccess, sendError } = require('../utils/apiResponse');
 const {
   AuthenticationError,
@@ -309,6 +314,15 @@ const createAddress = async (req, res, next) => {
         });
       }
 
+      const coords = (req.body.latitude != null && req.body.longitude != null)
+        ? { lat: Number(req.body.latitude), lng: Number(req.body.longitude) }
+        : resolveLocationCoordinates({
+            city: req.body.city,
+            district: req.body.city,
+            state: req.body.state,
+            postalCode: req.body.postalCode,
+          });
+
       const created = await tx.buyerAddress.create({
         data: {
           buyerId: buyerProfile.id,
@@ -323,6 +337,8 @@ const createAddress = async (req, res, next) => {
           postalCode: req.body.postalCode,
           country: req.body.country || 'India',
           deliveryInstructions: req.body.deliveryInstructions || null,
+          latitude: coords?.lat ?? null,
+          longitude: coords?.lng ?? null,
           isDefault: shouldBeDefault,
         },
       });
@@ -658,6 +674,320 @@ const changePassword = async (req, res, next) => {
   }
 };
 
+/**
+ * POST /api/buyer/listings/compare
+ * Version 2 Phase 2: Logistics-Aware Two-Listing Comparison Engine
+ */
+const compareListingsV2 = async (req, res, next) => {
+  try {
+    const result = await compareTwoListings(req.user.id, req.body);
+    return sendSuccess(res, result, 200);
+  } catch (err) {
+    next(err);
+  }
+};
+
+// ── Version 2 Phase 3: Direct Order Request & Discussion Room Handlers ──────
+
+const createOrderRequestV2 = async (req, res, next) => {
+  try {
+    const { order, duplicateSuppressed } = await directOrderService.createDirectOrderRequest(
+      req.user.id,
+      req.body,
+    );
+    return sendSuccess(
+      res,
+      { order, duplicateSuppressed },
+      duplicateSuppressed ? 200 : 201,
+    );
+  } catch (err) {
+    next(err);
+  }
+};
+
+const listOrderRequestsV2 = async (req, res, next) => {
+  try {
+    const result = await directOrderService.listBuyerDirectOrders(req.user.id, req.query);
+    return sendSuccess(res, result, 200);
+  } catch (err) {
+    next(err);
+  }
+};
+
+const getOrderRequestDetailsV2 = async (req, res, next) => {
+  try {
+    const order = await directOrderService.getBuyerDirectOrderById(req.user.id, req.params.id);
+    return sendSuccess(res, order, 200);
+  } catch (err) {
+    next(err);
+  }
+};
+
+const cancelOrderRequestV2 = async (req, res, next) => {
+  try {
+    const order = await directOrderService.cancelDirectOrderAsBuyer(
+      req.user.id,
+      req.params.id,
+      req.body?.reason,
+    );
+    return sendSuccess(res, order, 200);
+  } catch (err) {
+    next(err);
+  }
+};
+
+const getOrderDiscussionMessagesV2 = async (req, res, next) => {
+  try {
+    const result = await directOrderService.getOrderMessages(req.user, req.params.id);
+    return sendSuccess(res, result, 200);
+  } catch (err) {
+    next(err);
+  }
+};
+
+const sendOrderDiscussionMessageV2 = async (req, res, next) => {
+  try {
+    const result = await directOrderService.sendDiscussionMessage(
+      req.user,
+      req.params.id,
+      req.body,
+    );
+    return sendSuccess(res, result, result.duplicateSuppressed ? 200 : 201);
+  } catch (err) {
+    next(err);
+  }
+};
+
+const getOrderNegotiatedTermsV2 = async (req, res, next) => {
+  try {
+    const order = await directOrderService.getBuyerDirectOrderById(req.user.id, req.params.id);
+    return sendSuccess(
+      res,
+      {
+        orderId: order.id,
+        status: order.status,
+        reservation: order.reservation,
+        negotiation: order.negotiation,
+      },
+      200,
+    );
+  } catch (err) {
+    next(err);
+  }
+};
+
+const proposeOrderTermsV2 = async (req, res, next) => {
+  try {
+    const order = await directOrderService.proposeNegotiatedTerms(
+      req.user,
+      req.params.id,
+      req.body,
+    );
+    return sendSuccess(res, order, 200);
+  } catch (err) {
+    next(err);
+  }
+};
+
+const confirmOrderAgreementV2 = async (req, res, next) => {
+  try {
+    const order = await directOrderService.confirmFinalAgreement(
+      req.user,
+      req.params.id,
+      req.body,
+    );
+    return sendSuccess(res, order, 200);
+  } catch (err) {
+    next(err);
+  }
+};
+
+// ── Version 2 Phase 4: Quality Review, Escrow Funding & Dispute Handlers ────
+
+const listQualityReviewOrdersV2 = async (req, res, next) => {
+  try {
+    const orders = await qualityEscrowService.listBuyerQualityReviewOrders(req.user.id);
+    return sendSuccess(res, { total: orders.length, orders }, 200);
+  } catch (err) {
+    next(err);
+  }
+};
+
+const getOrderQualityReportV2 = async (req, res, next) => {
+  try {
+    const report = await qualityEscrowService.getOrderQualityReportForBuyer(
+      req.user.id,
+      req.params.id,
+      { reportId: req.query.reportId || null },
+    );
+    return sendSuccess(res, report, 200);
+  } catch (err) {
+    next(err);
+  }
+};
+
+const approveQualityAndInitEscrowV2 = async (req, res, next) => {
+  try {
+    const result = await qualityEscrowService.approveQualityAndInitiateEscrow(
+      req.user.id,
+      req.params.id,
+      req.body,
+    );
+    return sendSuccess(res, result, result.idempotentReplay ? 200 : 201);
+  } catch (err) {
+    next(err);
+  }
+};
+
+const verifyEscrowPaymentV2 = async (req, res, next) => {
+  try {
+    const result = await qualityEscrowService.verifyDirectOrderEscrowPayment(
+      req.user.id,
+      req.params.id,
+      req.body,
+    );
+    return sendSuccess(res, result, 200);
+  } catch (err) {
+    next(err);
+  }
+};
+
+const sandboxAuthorizeEscrowV2 = async (req, res, next) => {
+  try {
+    const result = await qualityEscrowService.sandboxAuthorizeEscrowPayment(
+      req.user.id,
+      req.params.id,
+      req.body,
+    );
+    return sendSuccess(res, result, 200);
+  } catch (err) {
+    next(err);
+  }
+};
+
+const getEscrowStatusV2 = async (req, res, next) => {
+  try {
+    const result = await qualityEscrowService.getDirectOrderEscrowStatus(
+      req.user.id,
+      req.params.id,
+    );
+    return sendSuccess(res, result, 200);
+  } catch (err) {
+    next(err);
+  }
+};
+
+const raiseQualityDisputeV2 = async (req, res, next) => {
+  try {
+    const ticket = await qualityEscrowService.raiseDirectOrderDispute(
+      req.user.id,
+      req.params.id,
+      req.body,
+    );
+    return sendSuccess(res, ticket, 201);
+  } catch (err) {
+    next(err);
+  }
+};
+
+const getDisputeStatusV2 = async (req, res, next) => {
+  try {
+    const disputes = await qualityEscrowService.getBuyerDisputeStatus(
+      req.user.id,
+      req.params.id,
+    );
+    return sendSuccess(res, { total: disputes.length, disputes }, 200);
+  } catch (err) {
+    next(err);
+  }
+};
+
+// ── Version 2 Phase 5: Pickup, Transit Tracking, Protected Delivery OTP & Settlement ──
+
+const listBuyerDeliveriesV2 = async (req, res, next) => {
+  try {
+    const result = await directDeliveryService.listBuyerDeliveries(req.user.id);
+    return sendSuccess(res, result, 200);
+  } catch (err) {
+    next(err);
+  }
+};
+
+const getOrderDeliveryV2 = async (req, res, next) => {
+  try {
+    const result = await directDeliveryService.getBuyerOrderDeliveryDetails(
+      req.user.id,
+      req.params.id,
+    );
+    return sendSuccess(res, result, 200);
+  } catch (err) {
+    next(err);
+  }
+};
+
+const getOrderTrackingV2 = async (req, res, next) => {
+  try {
+    const result = await directDeliveryService.getBuyerOrderTracking(
+      req.user.id,
+      req.params.id,
+    );
+    return sendSuccess(res, result, 200);
+  } catch (err) {
+    next(err);
+  }
+};
+
+const getDeliveryOtpV2 = async (req, res, next) => {
+  try {
+    const result = await directDeliveryService.getBuyerDeliveryOtp(
+      req.user.id,
+      req.params.id,
+    );
+    // Explicitly enforce non-cacheable sensitive OTP response
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    return sendSuccess(res, result, 200);
+  } catch (err) {
+    next(err);
+  }
+};
+
+const getOrderSettlementV2 = async (req, res, next) => {
+  try {
+    const result = await directDeliveryService.getBuyerOrderSettlement(
+      req.user.id,
+      req.params.id,
+    );
+    return sendSuccess(res, result, 200);
+  } catch (err) {
+    next(err);
+  }
+};
+
+const raiseDeliveryIssueV2 = async (req, res, next) => {
+  try {
+    const issue = await directDeliveryService.raiseDeliveryIssue(
+      req.user.id,
+      req.params.id,
+      req.body,
+    );
+    return sendSuccess(res, issue, 201);
+  } catch (err) {
+    next(err);
+  }
+};
+
+const listOrderDeliveryIssuesV2 = async (req, res, next) => {
+  try {
+    const result = await directDeliveryService.listOrderDeliveryIssues(
+      req.user.id,
+      req.params.id,
+    );
+    return sendSuccess(res, result, 200);
+  } catch (err) {
+    next(err);
+  }
+};
+
 module.exports = {
   getProfile,
   updateProfile,
@@ -669,4 +999,29 @@ module.exports = {
   getSettings,
   updateSettings,
   changePassword,
+  compareListingsV2,
+  createOrderRequestV2,
+  listOrderRequestsV2,
+  getOrderRequestDetailsV2,
+  cancelOrderRequestV2,
+  getOrderDiscussionMessagesV2,
+  sendOrderDiscussionMessageV2,
+  getOrderNegotiatedTermsV2,
+  proposeOrderTermsV2,
+  confirmOrderAgreementV2,
+  listQualityReviewOrdersV2,
+  getOrderQualityReportV2,
+  approveQualityAndInitEscrowV2,
+  verifyEscrowPaymentV2,
+  sandboxAuthorizeEscrowV2,
+  getEscrowStatusV2,
+  raiseQualityDisputeV2,
+  getDisputeStatusV2,
+  listBuyerDeliveriesV2,
+  getOrderDeliveryV2,
+  getOrderTrackingV2,
+  getDeliveryOtpV2,
+  getOrderSettlementV2,
+  raiseDeliveryIssueV2,
+  listOrderDeliveryIssuesV2,
 };

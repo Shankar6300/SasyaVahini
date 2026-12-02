@@ -11,4 +11,4 @@ RUN chown -R node:node /app
 USER node
 ENV NODE_ENV=production PORT=5000
 EXPOSE 5000
-CMD ["sh", "-c", "npx prisma migrate deploy --schema=backend/prisma/schema.prisma && (node backend/prisma/seed.js || true) && npm run start --workspace=backend"]
+CMD ["sh", "-c", "npx prisma db push --schema=backend/prisma/schema.prisma --accept-data-loss && (node backend/prisma/seed.js || true) && npm run start --workspace=backend"]

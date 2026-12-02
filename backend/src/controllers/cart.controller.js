@@ -11,22 +11,16 @@
 const prisma = require('../lib/prisma');
 const { estimatedRoadKm } = require('../utils/geo');
 const logisticsConfig = require('../config/logistics.config');
+const {
+  AGRICULTURAL_COORDINATES,
+  resolveLocationCoordinates,
+  calculateAgriculturalFreight,
+} = require('../utils/locationResolver');
 const { sendSuccess, sendError } = require('../utils/apiResponse');
 const logger = require('../utils/logger');
 
-// District centroid coordinates for accurate logistics calculation
-const DISTRICT_CENTROIDS = {
-  pune: { lat: 18.5204, lng: 73.8567 },
-  solapur: { lat: 17.6599, lng: 75.9064 },
-  ratnagiri: { lat: 16.9902, lng: 73.312 },
-  latur: { lat: 18.4088, lng: 76.5604 },
-  sangli: { lat: 16.8524, lng: 74.5815 },
-  nashik: { lat: 19.9975, lng: 73.7898 },
-  mumbai: { lat: 19.076, lng: 72.8777 },
-  nagpur: { lat: 21.1458, lng: 79.0882 },
-  satara: { lat: 17.6805, lng: 74.0183 },
-  ahmednagar: { lat: 19.0952, lng: 74.7496 },
-};
+// Standard agricultural district centroids fallback mapping
+const DISTRICT_CENTROIDS = AGRICULTURAL_COORDINATES;
 
 function getMoqKg(listing, buyerType = 'INDIVIDUAL') {
   if (buyerType === 'BUSINESS') {
@@ -38,58 +32,18 @@ function getMoqKg(listing, buyerType = 'INDIVIDUAL') {
 }
 
 function getListingCoordinates(listing) {
-  if (listing.latitude && listing.longitude) {
-    return { lat: listing.latitude, lng: listing.longitude };
-  }
-  const dist = (listing.district || '').toLowerCase().trim();
-  if (DISTRICT_CENTROIDS[dist]) {
-    return DISTRICT_CENTROIDS[dist];
-  }
-  return DISTRICT_CENTROIDS.pune;
+  const resolved = resolveLocationCoordinates(listing, AGRICULTURAL_COORDINATES.pune);
+  return { lat: resolved.lat, lng: resolved.lng };
 }
 
-function calculateEstimatedDelivery(listing, quantityKg = 100, destLat, destLng) {
-  const origin = getListingCoordinates(listing);
-  const destination = {
-    lat: destLat !== undefined && destLat !== null && !isNaN(Number(destLat))
-      ? Number(destLat)
-      : DISTRICT_CENTROIDS.pune.lat,
-    lng: destLng !== undefined && destLng !== null && !isNaN(Number(destLng))
-      ? Number(destLng)
-      : DISTRICT_CENTROIDS.pune.lng,
-  };
-
-  const roadKm = estimatedRoadKm(origin.lat, origin.lng, destination.lat, destination.lng);
-
-  let vehicle = logisticsConfig.vehicleTypes.TEMPO;
-  if (quantityKg > 3000) {
-    vehicle = logisticsConfig.vehicleTypes.TRUCK;
-  } else if (quantityKg > 1500) {
-    vehicle = logisticsConfig.vehicleTypes.MINI_TRUCK;
+function calculateEstimatedDelivery(listing, quantityKg = 100, destLatOrTarget, destLng) {
+  let target = destLatOrTarget;
+  if (typeof destLatOrTarget === 'number' && typeof destLng === 'number') {
+    target = { lat: destLatOrTarget, lng: destLng };
+  } else if (destLatOrTarget != null && destLng != null && !isNaN(Number(destLatOrTarget)) && !isNaN(Number(destLng))) {
+    target = { lat: Number(destLatOrTarget), lng: Number(destLng) };
   }
-
-  let cost = roadKm <= 10
-    ? Math.round(vehicle.baseFare * 0.5)
-    : Math.round(vehicle.baseFare + roadKm * vehicle.perKmRate);
-
-  if (cost < 150) cost = 150;
-
-  const transitHours = Math.max(1, Math.round(roadKm / 40));
-  let estimatedTimeWindow = 'Same Day Delivery';
-  if (roadKm > 200) {
-    estimatedTimeWindow = 'Within 48 Hours';
-  } else if (roadKm > 60) {
-    estimatedTimeWindow = 'Next Day Morning';
-  }
-
-  return {
-    roadKm: Math.round(roadKm),
-    deliveryCost: cost,
-    transitHours,
-    estimatedTimeWindow,
-    vehicleType: vehicle.label || 'Standard Ag-Tempo',
-    isReliableData: true,
-  };
+  return calculateAgriculturalFreight(listing, quantityKg, target, logisticsConfig);
 }
 
 /**
@@ -582,8 +536,13 @@ const getCheckoutSummary = async (req, res, next) => {
     let totalDeliveryCost = 0;
     let totalHandlingFee = 0;
     let totalPlatformFee = 0;
-    const destLat = selectedAddress ? DISTRICT_CENTROIDS[(selectedAddress.city || selectedAddress.state || '').toLowerCase()]?.lat : null;
-    const destLng = selectedAddress ? DISTRICT_CENTROIDS[(selectedAddress.city || selectedAddress.state || '').toLowerCase()]?.lng : null;
+    const destinationTarget = selectedAddress || {
+      city: buyerProfile.deliveryDistrict,
+      district: buyerProfile.deliveryDistrict,
+      state: buyerProfile.deliveryState,
+      latitude: buyerProfile.latitude,
+      longitude: buyerProfile.longitude,
+    };
 
     const supplierCheckouts = [];
 
@@ -592,7 +551,7 @@ const getCheckoutSummary = async (req, res, next) => {
       const firstItem = cart.items.find((i) => i.listing.fpoId === group.supplierId || i.listing.farmerId === group.supplierId);
       const repListing = firstItem ? firstItem.listing : cart.items[0].listing;
 
-      const delivery = calculateEstimatedDelivery(repListing, group.supplierQuantityKg, destLat, destLng);
+      const delivery = calculateEstimatedDelivery(repListing, group.supplierQuantityKg, destinationTarget);
       const handlingFee = Math.round(group.supplierQuantityKg * (logisticsConfig.costing?.handlingFeePerKg || 0.50) * 100) / 100;
       const platformFee = Math.round(group.supplierSubtotal * (logisticsConfig.costing?.platformFeePct || 0.02) * 100) / 100;
 
@@ -605,7 +564,9 @@ const getCheckoutSummary = async (req, res, next) => {
         delivery: {
           ...delivery,
           originLocation: `${repListing.village ? repListing.village + ', ' : ''}${repListing.district}`,
-          destinationDistrict: selectedAddress ? `${selectedAddress.city}, ${selectedAddress.state}` : 'Pune Hub (Standard)',
+          destinationDistrict: selectedAddress
+            ? `${selectedAddress.city}, ${selectedAddress.state}`
+            : (delivery.destinationDistrict || 'Standard Logistics Terminal'),
         },
         handlingFee,
         platformFee,
@@ -656,6 +617,8 @@ const getCheckoutSummary = async (req, res, next) => {
       costBreakdown: {
         productSubtotal: formattedCart.productSubtotal,
         deliveryCost: Math.round(totalDeliveryCost * 100) / 100,
+        totalRoadKm: Math.round(supplierCheckouts.reduce((acc, s) => acc + (s.delivery?.roadKm || 0), 0) * 10) / 10,
+        isLocalHaul: supplierCheckouts.length > 0 && supplierCheckouts.every((s) => s.delivery?.isLocalHaul),
         handlingFee: Math.round(totalHandlingFee * 100) / 100,
         platformFee: Math.round(totalPlatformFee * 100) / 100,
         taxes,
