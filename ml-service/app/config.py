@@ -41,4 +41,4 @@ SERVICE_PORT = int(os.getenv("ML_PORT", "8000"))
 CORS_ORIGINS = os.getenv("ML_CORS_ORIGINS", "http://localhost:5000,http://localhost:5173").split(",")
 
 # ── Model defaults ──────────────────────────────────────────────────────────
-MODEL_VERSION = "0.6.0-walkforward-cqr-multihorizon"
+MODEL_VERSION = "0.7.0-multi-principle-cqr"

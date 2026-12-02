@@ -1,22 +1,25 @@
 {
-  "version": "0.6.0-walkforward-cqr-multihorizon",
+  "version": "0.7.0-multi-principle-cqr",
   "status": "CHAMPION",
-  "promoted_at": "2026-11-25T13:21:34.097304",
-  "trained_records": 435456,
-  "feature_count": 105,
+  "promoted_at": "2026-12-02T15:37:12.532456",
+  "trained_records": 2181850,
+  "feature_count": 144,
   "macro_features_enabled": true,
   "metrics": {
-    "price_r2": 0.9938,
-    "price_mae": 2.46,
-    "price_mape": 4.0,
-    "price_wape": 0.0373,
-    "demand_wape": 0.0802,
-    "seasonal_naive_wape": 0.1396,
-    "mean_wql": 0.0512,
-    "cv_avg_wape": 0.092,
-    "coverage_80": 79.85,
-    "raw_coverage_80": 77.9,
-    "quantile_crossing_rate_pct": 0.2874
+    "price_r2": 0.9631,
+    "price_mae": 3.55,
+    "price_mape": 9.15,
+    "price_wape": 0.0794,
+    "persistence_price_mape": 9.84,
+    "seasonal_price_mape": 10.04,
+    "demand_wape": 0.3572,
+    "persistence_demand_wape": 0.5485,
+    "seasonal_naive_wape": 0.4222,
+    "mean_wql": 0.2475,
+    "cv_avg_wape": 0.4662,
+    "coverage_80": 79.4,
+    "raw_coverage_80": 78.18,
+    "quantile_crossing_rate_pct": 0.5122
   },
   "history": [
     {
@@ -41,14 +44,32 @@
         "coverage_80": 79.75,
         "quantile_crossing_rate_pct": 1.2388
       }
+    },
+    {
+      "version": "0.6.0-walkforward-cqr-multihorizon",
+      "retired_at": "2026-12-02T15:37:12.532438",
+      "metrics": {
+        "price_r2": 0.9938,
+        "price_mae": 2.46,
+        "price_mape": 4.0,
+        "price_wape": 0.0373,
+        "demand_wape": 0.0802,
+        "seasonal_naive_wape": 0.1396,
+        "mean_wql": 0.0512,
+        "cv_avg_wape": 0.092,
+        "coverage_80": 79.85,
+        "raw_coverage_80": 77.9,
+        "quantile_crossing_rate_pct": 0.2874
+      }
     }
   ],
-  "model_version": "0.6.0-walkforward-cqr-multihorizon",
-  "algorithm": "HistGradientBoosting Quantile Regression (P10, P50, P90) + CQR",
-  "trained_at": "2026-11-25T13:21:34.097338",
-  "training_paradigm": "walk-forward chronological split with target-date embargo",
-  "target_transform": "log1p(demand)",
-  "price_target_transform": "log1p(price)",
+  "model_version": "0.7.0-multi-principle-cqr",
+  "algorithm": "HistGradientBoosting Multi-Principle Quantile (log-rel Demand + log-ret Price) + Per-Horizon CQR",
+  "trained_at": "2026-12-02T15:37:12.532500",
+  "training_paradigm": "chronological walk-forward CV + target-date embargo Train/Cal/Test",
+  "target_transform": "log_relative_arrival",
+  "price_target_transform": "log_return_spot",
+  "data_source": "DATA_LAKE_PARQUET",
   "horizons": [
     1,
     2,
@@ -58,141 +79,206 @@
     6,
     7
   ],
-  "num_total_samples": 435456,
-  "num_train_samples": 301728,
-  "num_calibration_samples": 49728,
-  "num_test_samples": 78624,
-  "num_features": 105,
-  "demand_wape": 0.0802,
-  "demand_mae": 758.4,
-  "seasonal_naive_wape": 0.1396,
+  "num_total_samples": 2181850,
+  "num_train_samples": 2038842,
+  "num_demand_train_samples": 1356258,
+  "num_calibration_samples": 33738,
+  "num_test_samples": 34099,
+  "num_demand_test_samples": 35925,
+  "num_features": 144,
+  "demand_wape": 0.3572,
+  "demand_mae": 182124.1,
+  "persistence_demand_wape": 0.5485,
+  "seasonal_naive_wape": 0.4222,
   "model_beats_naive": true,
-  "mean_wql": 0.0512,
-  "raw_coverage_80pct": 77.9,
-  "cqr_coverage_80pct": 79.85,
-  "test_coverage_80pct": 79.85,
-  "raw_quantile_crossing_rate_pct": 0.2874,
-  "avg_interval_width_kg": 2488.0,
-  "test_pinball_loss_p10": 0.0179,
-  "test_pinball_loss_p50": 0.0389,
-  "test_pinball_loss_p90": 0.0175,
-  "test_price_r2": 0.9938,
-  "test_price_mae": 2.46,
-  "test_price_rmse": 3.97,
-  "test_price_mape": 4.0,
-  "test_price_wape": 0.0373,
-  "seasonal_naive_price_wape": 0.0566,
-  "per_horizon_metrics": {
-    "h1": {
-      "wape": 0.0621,
-      "naive_wape": 0.1399,
-      "cqr_coverage_pct": 81.57,
-      "avg_width_kg": 2019.6
+  "price_beats_naive": true,
+  "mean_wql": 0.2475,
+  "raw_coverage_80pct": 78.18,
+  "cqr_coverage_80pct": 79.4,
+  "test_coverage_80pct": 79.4,
+  "raw_quantile_crossing_rate_pct": 0.5122,
+  "avg_interval_width_kg": 638568.7,
+  "test_pinball_loss_p10": 38331.1106,
+  "test_pinball_loss_p50": 91062.0505,
+  "test_pinball_loss_p90": 59869.3829,
+  "test_price_r2": 0.9631,
+  "test_price_mae": 3.55,
+  "test_price_mape": 9.15,
+  "test_price_wape": 0.0794,
+  "persistence_price_mape": 9.84,
+  "seasonal_price_mape": 10.04,
+  "horizon_breakdown": {
+    "1": {
+      "demand_wape": 0.2851,
+      "price_mae": 4.14,
+      "price_mape": 11.91,
+      "cqr_coverage": 77.6
     },
-    "h2": {
-      "wape": 0.0727,
-      "naive_wape": 0.1401,
-      "cqr_coverage_pct": 80.75,
-      "avg_width_kg": 2313.3
+    "2": {
+      "demand_wape": 0.2795,
+      "price_mae": 4.44,
+      "price_mape": 12.71,
+      "cqr_coverage": 79.0
     },
-    "h3": {
-      "wape": 0.0806,
-      "naive_wape": 0.1391,
-      "cqr_coverage_pct": 79.63,
-      "avg_width_kg": 2480.5
+    "3": {
+      "demand_wape": 0.2807,
+      "price_mae": 4.3,
+      "price_mape": 12.39,
+      "cqr_coverage": 79.8
     },
-    "h4": {
-      "wape": 0.0842,
-      "naive_wape": 0.1405,
-      "cqr_coverage_pct": 79.6,
-      "avg_width_kg": 2580.5
+    "4": {
+      "demand_wape": 0.2825,
+      "price_mae": 4.56,
+      "price_mape": 13.02,
+      "cqr_coverage": 80.7
     },
-    "h5": {
-      "wape": 0.0854,
-      "naive_wape": 0.1393,
-      "cqr_coverage_pct": 79.07,
-      "avg_width_kg": 2608.6
+    "5": {
+      "demand_wape": 0.2668,
+      "price_mae": 4.59,
+      "price_mape": 13.73,
+      "cqr_coverage": 80.5
     },
-    "h6": {
-      "wape": 0.0881,
-      "naive_wape": 0.1379,
-      "cqr_coverage_pct": 79.58,
-      "avg_width_kg": 2694.0
+    "6": {
+      "demand_wape": 0.4869,
+      "price_mae": 3.42,
+      "price_mape": 8.64,
+      "cqr_coverage": 79.4
     },
-    "h7": {
-      "wape": 0.0887,
-      "naive_wape": 0.1406,
-      "cqr_coverage_pct": 78.76,
-      "avg_width_kg": 2719.2
+    "7": {
+      "demand_wape": 0.2652,
+      "price_mae": 4.95,
+      "price_mape": 14.78,
+      "cqr_coverage": 80.4
     }
   },
-  "walk_forward_cv": [
-    {
-      "fold": 1,
-      "train_size": 88032,
-      "test_size": 42336,
-      "test_start": "2025-05-30",
-      "test_end": "2025-07-31",
-      "model_wape": 0.0916,
-      "naive_wape": 0.1169,
-      "model_mae": 883.5,
-      "beats_naive": true
+  "crop_benchmarks": {
+    "Tomato": {
+      "demand_wape": 0.395,
+      "price_mae": 3.11,
+      "price_mape": 14.54,
+      "persistence_price_mape": 15.66,
+      "cqr_coverage": 81.8
     },
-    {
-      "fold": 2,
-      "train_size": 130368,
-      "test_size": 42336,
-      "test_start": "2025-08-01",
-      "test_end": "2025-10-02",
-      "model_wape": 0.1117,
-      "naive_wape": 0.1734,
-      "model_mae": 1089.5,
-      "beats_naive": true
+    "Onion": {
+      "demand_wape": 0.2845,
+      "price_mae": 3.59,
+      "price_mape": 11.29,
+      "persistence_price_mape": 11.21,
+      "cqr_coverage": 79.7
     },
-    {
-      "fold": 3,
-      "train_size": 172704,
-      "test_size": 42336,
-      "test_start": "2025-10-03",
-      "test_end": "2025-12-04",
-      "model_wape": 0.0919,
-      "naive_wape": 0.1313,
-      "model_mae": 843.1,
-      "beats_naive": true
+    "Potato": {
+      "demand_wape": 0.4183,
+      "price_mae": 1.23,
+      "price_mape": 8.54,
+      "persistence_price_mape": 9.41,
+      "cqr_coverage": 82.4
     },
-    {
-      "fold": 4,
-      "train_size": 215040,
-      "test_size": 42336,
-      "test_start": "2025-12-05",
-      "test_end": "2026-02-05",
-      "model_wape": 0.0819,
-      "naive_wape": 0.1261,
-      "model_mae": 740.7,
-      "beats_naive": true
+    "Wheat": {
+      "demand_wape": 0.4757,
+      "price_mae": 0.65,
+      "price_mape": 2.55,
+      "persistence_price_mape": 2.78,
+      "cqr_coverage": 82.0
     },
-    {
-      "fold": 5,
-      "train_size": 257376,
-      "test_size": 41376,
-      "test_start": "2026-02-06",
-      "test_end": "2026-04-09",
-      "model_wape": 0.0831,
-      "naive_wape": 0.1564,
-      "model_mae": 822.5,
-      "beats_naive": true
+    "Rice": {
+      "demand_wape": 0.6613,
+      "price_mae": 2.48,
+      "price_mape": 7.76,
+      "persistence_price_mape": 9.28,
+      "cqr_coverage": 76.0
+    },
+    "Maize": {
+      "demand_wape": 0.5825,
+      "price_mae": 1.51,
+      "price_mape": 6.41,
+      "persistence_price_mape": 7.16,
+      "cqr_coverage": 75.2
+    },
+    "Soybean": {
+      "demand_wape": 0.6734,
+      "price_mae": 3.82,
+      "price_mape": 5.97,
+      "persistence_price_mape": 6.13,
+      "cqr_coverage": 69.5
+    },
+    "Garlic": {
+      "demand_wape": 0.5721,
+      "price_mae": 11.49,
+      "price_mape": 9.89,
+      "persistence_price_mape": 10.5,
+      "cqr_coverage": 80.4
+    },
+    "Bengal Gram": {
+      "demand_wape": 0.5768,
+      "price_mae": 3.07,
+      "price_mape": 5.1,
+      "persistence_price_mape": 5.68,
+      "cqr_coverage": 80.1
+    },
+    "Mustard": {
+      "demand_wape": 0.6144,
+      "price_mae": 2.71,
+      "price_mape": 4.01,
+      "persistence_price_mape": 4.29,
+      "cqr_coverage": 78.6
     }
-  ],
-  "cv_folds_beating_naive": 5,
-  "cv_avg_model_wape": 0.092,
-  "cv_avg_naive_wape": 0.1408,
-  "cqr_offsets": {
-    "CRITICAL": 0.01253,
-    "DRY_GRAIN": 0.00336,
-    "HIGH": 0.00724,
-    "LOW": 0.00747,
-    "MEDIUM": 0.00343,
-    "NON_PERISHABLE": -0.00039
   },
-  "data_source": "Official Agmarknet + Maharashtra Onion Arrivals + Open-Meteo (v0.6.0 leakage-free)"
+  "walk_forward_cv": {
+    "cv_folds": [
+      {
+        "fold": 1,
+        "val_window": "2025-12-01..2026-01-15",
+        "demand_wape": 0.6233,
+        "demand_pers_wape": 0.8394,
+        "demand_seas_wape": 0.7529,
+        "price_mape": 12.66,
+        "price_pers_mape": 12.32,
+        "price_seas_mape": 14.45
+      },
+      {
+        "fold": 2,
+        "val_window": "2026-01-23..2026-03-01",
+        "demand_wape": 0.4242,
+        "demand_pers_wape": 0.6126,
+        "demand_seas_wape": 0.5144,
+        "price_mape": 15.82,
+        "price_pers_mape": 16.6,
+        "price_seas_mape": 19.62
+      },
+      {
+        "fold": 3,
+        "val_window": "2026-03-09..2026-04-20",
+        "demand_wape": 0.5177,
+        "demand_pers_wape": 0.7038,
+        "demand_seas_wape": 0.6611,
+        "price_mape": 13.04,
+        "price_pers_mape": 14.54,
+        "price_seas_mape": 15.5
+      },
+      {
+        "fold": 4,
+        "val_window": "2026-04-28..2026-06-25",
+        "demand_wape": 0.3968,
+        "demand_pers_wape": 0.5312,
+        "demand_seas_wape": 0.4469,
+        "price_mape": 11.17,
+        "price_pers_mape": 11.8,
+        "price_seas_mape": 12.45
+      },
+      {
+        "fold": 5,
+        "val_window": "2026-07-03..2026-10-16",
+        "demand_wape": 0.3689,
+        "demand_pers_wape": 0.5522,
+        "demand_seas_wape": 0.4252,
+        "price_mape": 9.1,
+        "price_pers_mape": 9.76,
+        "price_seas_mape": 9.96
+      }
+    ],
+    "avg_model_wape": 0.4662,
+    "avg_naive_wape": 0.5601,
+    "avg_price_mape": 12.36,
+    "avg_pers_price_mape": 13.0
+  }
 }

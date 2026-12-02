@@ -1,19 +1,19 @@
 """
-SasyaVahini ML — Advanced Multi-Horizon Quantile & Market Intelligence Engine
+SasyaVahini ML — Multi-Horizon Quantile & Market Intelligence Engine v0.7.0
 
-v0.6.0 Serving Upgrade:
-  - Loads Conformalized Quantile Regression (CQR) offsets for calibrated 80% intervals
-  - Supports log1p(demand) target inversion with legacy v0.5.0 rollback compatibility
-  - Replaces hardcoded day_weights heuristic in _generate_7day_trajectory with real
-    vectorized model inference across horizons h = 1..7 (known-future calendar + horizon_h)
-  - Removes festival double-counting bug (models already learn festival multiplier & ramps)
-
-SIH 2026 — Ministry of Consumer Affairs, Food & Public Distribution (DoCA).
+Serving Upgrades:
+  - Decodes v0.7.0 log-relative arrival quantiles: Q_q = anchor * exp(y_q) - 100
+  - Decodes v0.7.0 log-return spot price: P = (spot + 1) * exp(y_ret) - 1
+  - Backward compatible with v0.6.0 (`log1p`) and v0.5.0 linear artifacts
+  - Uses true 14-day rolling buffers from market_state_store + live Open-Meteo 7d weather
+  - Per-(tier, horizon_h) Conformalized Quantile Regression (CQR) bounds with monotonicity
 """
+
+from __future__ import annotations
 
 from datetime import datetime, timedelta
 import json
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 import joblib
 import numpy as np
 import pandas as pd
@@ -24,8 +24,8 @@ from app.config import (
     DEMAND_P50_MODEL_PATH,
     DEMAND_P90_MODEL_PATH,
     FEATURE_COLUMNS_PATH,
-    MODEL_METADATA_PATH,
     MODEL_METADATA_JSON_PATH,
+    MODEL_METADATA_PATH,
     MODEL_VERSION,
     PRICE_MODEL_PATH,
 )
@@ -34,13 +34,15 @@ from app.training.features import (
     build_advanced_feature_row,
     compute_mandi_arbitrage,
     detect_season,
-    get_district_price_factor,
+    get_commodity_profile,
+    normalize_district_name,
 )
 from app.training.agronomic_matrix import (
     calculate_festival_multiplier,
     calculate_perishability_depreciation,
 )
 from app.data.market_state_store import get_live_spot_data
+from app.data.weather_service import get_7day_weather_forecast
 from app.models.market_guardrails import apply_market_physics_guardrails
 
 # ─── Module Level State ──────────────────────────────────────────────────────
@@ -49,17 +51,17 @@ _model_p50 = None
 _model_p90 = None
 _price_model = None
 _feature_columns: List[str] = []
-_cqr_offsets: Dict[str, float] = {}
+_cqr_offsets: Dict[Any, Any] = {}
 _metadata: dict = {}
-_uses_log_demand: bool = True
-_uses_log_price: bool = True
+_demand_transform: str = "log_relative_arrival"
+_price_transform: str = "log_return_spot"
 _models_loaded = False
 
 
 def load_models() -> bool:
     """Load all quantile, price, feature schema, and CQR calibration artifacts."""
     global _model_p10, _model_p50, _model_p90, _price_model, _feature_columns
-    global _cqr_offsets, _metadata, _uses_log_demand, _uses_log_price, _models_loaded
+    global _cqr_offsets, _metadata, _demand_transform, _price_transform, _models_loaded
 
     try:
         if not (DEMAND_P50_MODEL_PATH.exists() and PRICE_MODEL_PATH.exists()):
@@ -87,15 +89,16 @@ def load_models() -> bool:
         elif MODEL_METADATA_PATH.exists():
             _metadata = joblib.load(MODEL_METADATA_PATH)
 
-        # Auto-detect log1p vs legacy linear artifacts (safe if rolled back to v0.5.0)
-        _uses_log_demand = "log1p" in str(_metadata.get("target_transform", ""))
-        _uses_log_price = "log1p" in str(_metadata.get("price_target_transform", ""))
+        d_tf = str(_metadata.get("target_transform", "log_relative_arrival"))
+        p_tf = str(_metadata.get("price_target_transform", "log_return_spot"))
+        _demand_transform = "log_relative_arrival" if "log_relative" in d_tf else ("log1p" if "log1p" in d_tf else "linear")
+        _price_transform = "log_return_spot" if "log_return" in p_tf else ("log1p" if "log1p" in p_tf else "linear")
 
         _models_loaded = True
         active_ver = _metadata.get("version") or _metadata.get("model_version", MODEL_VERSION)
         print(
             f"[ML] Models Loaded — Version: {active_ver} | "
-            f"Log-Transform(D/P): {_uses_log_demand}/{_uses_log_price} | CQR Tiers: {len(_cqr_offsets)}"
+            f"Transforms(D/P): {_demand_transform}/{_price_transform} | CQR keys: {len(_cqr_offsets)}"
         )
         return True
 
@@ -117,30 +120,58 @@ def get_model_metadata() -> dict:
     return dict(_metadata)
 
 
-def _postprocess_quantiles(raw_p10: float, raw_p50: float, raw_p90: float, crop: str, fest_mult: float) -> tuple:
-    """
-    Converts raw quantile outputs to calibrated physical demand (kg) with
-    Conformalized Quantile Regression (CQR) bounds and non-crossing monotonicity.
-    """
-    profile = COMMODITY_PROFILES.get(crop, COMMODITY_PROFILES["Tomato"])
-    tier = profile.get("perishability_tier", "MEDIUM")
+def _lookup_cqr_shift(tier: str, horizon_h: int) -> Tuple[float, float]:
+    """Resolve symmetric or asymmetric CQR shift across (tier, horizon_h) -> tier -> global."""
+    raw = (
+        _cqr_offsets.get((str(tier), int(horizon_h)))
+        or _cqr_offsets.get(str(tier))
+        or _cqr_offsets.get("__global__")
+        or 0.0
+    )
+    if isinstance(raw, (tuple, list)) and len(raw) == 2:
+        return float(raw[0]), float(raw[1])
+    val = float(raw)
+    return val, val
 
-    if _uses_log_demand:
-        offset = float(_cqr_offsets.get(tier, 0.0))
-        lo_log = min(raw_p10, raw_p90) - offset
-        hi_log = max(raw_p10, raw_p90) + offset
+
+def _postprocess_quantiles(
+    raw_p10: float,
+    raw_p50: float,
+    raw_p90: float,
+    crop: str,
+    fest_mult: float,
+    horizon_h: int = 1,
+    arrival_anchor_kg: float = 15000.0,
+) -> tuple:
+    """
+    Convert raw model outputs to physical demand (kg) with Per-Horizon CQR bounds
+    and strict non-crossing monotonicity (p10 <= p50 <= p90).
+    """
+    profile = get_commodity_profile(crop)
+    tier = profile.get("perishability_tier", "MEDIUM")
+    q_lo, q_hi = _lookup_cqr_shift(tier, horizon_h)
+
+    if _demand_transform == "log_relative_arrival":
+        anchor = max(100.0, float(arrival_anchor_kg))
+        lo_rel = min(raw_p10, raw_p90) - q_lo
+        hi_rel = max(raw_p10, raw_p90) + q_hi
+        lo_rel = min(lo_rel, raw_p50)
+        hi_rel = max(hi_rel, raw_p50)
+
+        p10 = anchor * float(np.exp(np.clip(lo_rel, -3.5, 3.5))) - 100.0
+        p50 = anchor * float(np.exp(np.clip(raw_p50, -3.5, 3.5))) - 100.0
+        p90 = anchor * float(np.exp(np.clip(hi_rel, -3.5, 3.5))) - 100.0
+    elif _demand_transform == "log1p":
+        lo_log = min(raw_p10, raw_p90) - q_lo
+        hi_log = max(raw_p10, raw_p90) + q_hi
         lo_log = min(lo_log, raw_p50)
         hi_log = max(hi_log, raw_p50)
-
         p10 = float(np.expm1(np.clip(lo_log, 0.0, 14.0)))
         p50 = float(np.expm1(np.clip(raw_p50, 0.0, 14.0)))
         p90 = float(np.expm1(np.clip(hi_log, 0.0, 14.0)))
     else:
-        # Legacy v0.5.0 linear rollback support
         mult = fest_mult if fest_mult > 1.0 else 1.0
-        p10 = raw_p10 * mult
-        p50 = raw_p50 * mult
-        p90 = raw_p90 * mult
+        p10, p50, p90 = raw_p10 * mult, raw_p50 * mult, raw_p90 * mult
 
     p10 = max(100.0, round(p10))
     p50 = max(p10, round(p50))
@@ -148,45 +179,151 @@ def _postprocess_quantiles(raw_p10: float, raw_p50: float, raw_p90: float, crop:
     return p10, p50, p90
 
 
+def _decode_price_predictions(raw_outs: np.ndarray, spot_price: float) -> np.ndarray:
+    """Invert price prediction according to trained model target transform."""
+    if _price_transform == "log_return_spot":
+        return np.clip((spot_price + 1.0) * np.exp(np.clip(raw_outs, -1.5, 1.5)) - 1.0, 1.0, 900.0)
+    if _price_transform == "log1p":
+        return np.maximum(0.5, np.expm1(np.clip(raw_outs, 0.0, 10.0)))
+    return np.maximum(0.5, raw_outs)
+
+
+def _derive_rolling_stats(
+    recent_prices: List[float],
+    recent_arrivals: List[float],
+    spot_price: float,
+    supply_kg: float,
+    prev_demand_kg: float,
+) -> Dict[str, float]:
+    """Compute robust causal rolling lags, EMAs, and volatilities anchored safely to spot & supply."""
+    p_arr = np.asarray(recent_prices if recent_prices else [spot_price], dtype=np.float64)
+    med_p = float(np.median(p_arr)) if len(p_arr) else spot_price
+    if med_p > 0:
+        # Scale reference price curve proportionally around current hub spot rate without multi-mandi jump distortion
+        p_arr = np.clip(p_arr * (spot_price / med_p), max(1.0, spot_price * 0.5), min(900.0, spot_price * 1.8))
+    p_arr[-1] = spot_price
+
+    p1 = float(p_arr[-1])
+    p3 = float(p_arr[-min(3, len(p_arr))])
+    p7 = float(p_arr[-min(7, len(p_arr))])
+    p14 = float(p_arr[0])
+
+    w7_p = p_arr[-min(7, len(p_arr)):]
+    w14_p = p_arr[-min(14, len(p_arr)):]
+    m7_p = float(np.median(w7_p))
+    m14_p = float(np.median(w14_p))
+    m28_p = float(np.median(p_arr))
+    s7_p = float(np.std(w7_p)) if len(w7_p) > 1 else abs(p1 - p7) * 0.5
+    s14_p = float(np.std(w14_p)) if len(w14_p) > 1 else s7_p
+
+    a_arr = np.asarray(recent_arrivals if recent_arrivals else [supply_kg], dtype=np.float64)
+    med_a = float(np.median(a_arr)) if len(a_arr) else supply_kg
+    anchor_scale = max(500.0, float(supply_kg))
+    if med_a > 0:
+        a_arr = np.clip(a_arr * (anchor_scale / med_a), anchor_scale * 0.35, anchor_scale * 2.5)
+    a1 = max(100.0, float(prev_demand_kg))
+    a7 = max(100.0, float(a_arr[-min(7, len(a_arr))]))
+    w7_a = a_arr[-min(7, len(a_arr)):]
+    am7 = float(np.median(w7_a))
+    am28 = float(np.median(a_arr))
+    am14 = float(np.median(a_arr[-min(14, len(a_arr)):]))
+    as14 = float(np.std(a_arr[-min(14, len(a_arr)):])) if len(a_arr) > 1 else abs(a1 - am14) * 0.4
+
+    return {
+        "p1": p1, "p3": p3, "p7": p7, "p14": p14,
+        "p_ema7": m7_p, "p_ema14": m14_p, "p_ema28": m28_p,
+        "p_vol7": s7_p / max(0.5, m7_p),
+        "p_vol14": s14_p / max(0.5, m14_p),
+        "p_std14": max(0.2, s14_p),
+        "a7": a7, "a_ema7": am7, "a_ema28": am28,
+        "a_vol14": as14 / max(100.0, am14),
+    }
+
+
 def _build_horizon_df(
     crop: str,
     district: str,
-    target_dts: List[datetime],
+    base_dt: datetime,
     horizons: List[int],
     festival_period: bool,
     prev_demand: float,
     supply: float,
-    temp: float,
+    temp_fallback: float,
     spot_price: float,
-) -> pd.DataFrame:
-    """Builds aligned feature batch for target dates [t+h] and origin state [t]."""
+    spot_info: Dict[str, Any],
+    weather_7d: List[dict],
+) -> Tuple[pd.DataFrame, float]:
+    """Build multi-horizon feature batch with 100% parity to v0.7.0 causal training schema."""
+    stats = _derive_rolling_stats(
+        recent_prices=spot_info.get("recent_prices", []),
+        recent_arrivals=spot_info.get("recent_arrivals_kg", []),
+        spot_price=spot_price,
+        supply_kg=supply,
+        prev_demand_kg=prev_demand,
+    )
+    macro = spot_info.get("macro", {})
+    spread_pct = (
+        max(0.0, float(spot_info.get("max_price", spot_price)) - float(spot_info.get("min_price", spot_price)))
+        / max(1.0, spot_price)
+    )
+    state_modal = float(spot_info.get("state_modal_price", spot_price))
+    wpi_ratio = float(macro.get("wpi_food_ratio", 1.0))
+    brent_norm = float(macro.get("brent_crude_norm", 1.0))
+    usdinr_norm = float(macro.get("usdinr_norm", 1.0))
+
     rows = []
-    lag7_approx = round(spot_price * 0.98, 2)
-    for dt, h in zip(target_dts, horizons):
+    for h in horizons:
+        w = weather_7d[min(h - 1, len(weather_7d) - 1)] if weather_7d else {}
+        t_c = float(w.get("temp_c", temp_fallback))
+        h_pct = float(w.get("humidity_pct", 58.0))
+        r_mm = float(w.get("rainfall_mm", 1.0))
+        r_7d = float(w.get("rainfall_7d_sum", r_mm * 3.0))
+        et0 = float(w.get("et0_evapotranspiration_mm", 4.0))
+        soil = float(w.get("soil_moisture_0_7cm", 0.22))
+
         row = build_advanced_feature_row(
             crop=crop,
             district=district,
-            year=dt.year,
-            month=dt.month,
-            day=dt.day,
-            season=detect_season(dt.month),
+            origin_dt=base_dt,
+            horizon_h=h,
             festival_period=festival_period,
             previous_demand_kg=prev_demand,
             current_supply_kg=supply,
-            supply_lag7_kg=supply * 0.98,
-            temperature_celsius=temp,
-            modal_price_lag1=spot_price,
-            modal_price_lag7=lag7_approx,
-            horizon_h=h,
+            supply_lag7_kg=stats["a7"],
+            arrival_ema_7d=stats["a_ema7"],
+            arrival_ema_28d=stats["a_ema28"],
+            arrival_volatility_14d=stats["a_vol14"],
+            days_since_last_trade=1.0,
+            modal_price_lag1=stats["p1"],
+            modal_price_lag3=stats["p3"],
+            modal_price_lag7=stats["p7"],
+            modal_price_lag14=stats["p14"],
+            price_ema_7d=stats["p_ema7"],
+            price_ema_14d=stats["p_ema14"],
+            price_ema_28d=stats["p_ema28"],
+            price_volatility_7d=stats["p_vol7"],
+            price_volatility_14d=stats["p_vol14"],
+            price_std_14d=stats["p_std14"],
+            price_spread_pct=spread_pct,
+            state_modal_price_lag1=state_modal,
+            state_arrival_lag1=stats["a_ema28"],
+            temperature_celsius=t_c,
+            humidity_pct=h_pct,
+            rainfall_mm=r_mm,
+            rainfall_7d_sum=r_7d,
+            et0_evapotranspiration_mm=et0,
+            soil_moisture_0_7cm=soil,
+            wpi_food_ratio=wpi_ratio,
+            brent_crude_norm=brent_norm,
+            usdinr_norm=usdinr_norm,
         )
         rows.append(row)
 
     df = pd.DataFrame(rows)
-    # Fill any legacy columns safely if needed (e.g. during rollback)
     for col in _feature_columns:
         if col not in df.columns:
             df[col] = 0.0
-    return df[_feature_columns]
+    return df[_feature_columns], stats["a_ema28"]
 
 
 def _generate_7day_trajectory_ml(
@@ -198,39 +335,36 @@ def _generate_7day_trajectory_ml(
     supply: float,
     temp: float,
     spot_price: float,
+    spot_info: Dict[str, Any],
     msp_floor: float,
     daily_volatility: float,
     arrivals_tonnes: float,
     elasticity: float,
 ) -> List[dict]:
-    """
-    v0.6.0 FIX 4: Generates 7-day forecast trajectory using real batched
-    multi-horizon ML inference across h = 1..7 with CQR calibration.
-    """
-    target_dts = [base_dt + timedelta(days=h) for h in range(1, 8)]
+    """Generate 7-day forecast trajectory via vectorized batch inference & per-horizon CQR."""
     horizons = list(range(1, 8))
+    target_dts = [base_dt + timedelta(days=h) for h in horizons]
+    weather_7d = get_7day_weather_forecast(district, base_dt, fallback_temp=temp)
 
-    df_batch = _build_horizon_df(
+    df_batch, arrival_anchor = _build_horizon_df(
         crop=crop,
         district=district,
-        target_dts=target_dts,
+        base_dt=base_dt,
         horizons=horizons,
         festival_period=festival,
         prev_demand=prev_demand,
         supply=supply,
-        temp=temp,
+        temp_fallback=temp,
         spot_price=spot_price,
+        spot_info=spot_info,
+        weather_7d=weather_7d,
     )
 
-    raw_p10s = _model_p10.predict(df_batch)
-    raw_p50s = _model_p50.predict(df_batch)
-    raw_p90s = _model_p90.predict(df_batch)
-    raw_price_outs = _price_model.predict(df_batch)
-    raw_prices = (
-        np.maximum(0.5, np.expm1(np.clip(raw_price_outs, 0.0, 10.0)))
-        if _uses_log_price
-        else raw_price_outs
-    )
+    X_batch = df_batch.to_numpy(dtype=np.float32)
+    raw_p10s = _model_p10.predict(X_batch)
+    raw_p50s = _model_p50.predict(X_batch)
+    raw_p90s = _model_p90.predict(X_batch)
+    raw_prices = _decode_price_predictions(_price_model.predict(X_batch), spot_price=spot_price)
 
     trajectory = []
     for idx, day_idx in enumerate(horizons):
@@ -242,6 +376,8 @@ def _generate_7day_trajectory_ml(
             float(raw_p90s[idx]),
             crop=crop,
             fest_mult=fest_mult,
+            horizon_h=day_idx,
+            arrival_anchor_kg=arrival_anchor,
         )
 
         guard_res = apply_market_physics_guardrails(
@@ -334,43 +470,34 @@ def predict_demand(
     temperature_celsius: Optional[float] = None,
     current_price_per_kg: Optional[float] = None,
 ) -> dict:
-    """
-    Predicts multi-horizon probabilistic crop demand (P10, P50, P90),
-    evaluates inter-mandi spatial arbitrage, and computes pricing dynamics
-    strictly anchored to live market spot rates and institutional guardrails.
-    """
+    """Predict 7-day crop demand quantiles and expected local price trajectory."""
     now = datetime.now()
-    if month is not None and month != now.month:
-        base_dt = datetime(now.year, month, min(now.day, 28))
-    else:
-        base_dt = now
-        month = now.month
-
+    base_dt = datetime(now.year, month, min(now.day, 28)) if (month is not None and month != now.month) else now
+    month = base_dt.month
     if season is None:
         season = detect_season(month)
 
-    profile = COMMODITY_PROFILES.get(crop, COMMODITY_PROFILES["Tomato"])
-    base_demand = profile["baseline_demand_kg"]
-    elasticity = profile["price_elasticity"]
+    norm_district = normalize_district_name(district)
+    profile = get_commodity_profile(crop)
+    elasticity = float(profile["price_elasticity"])
 
-    # ── Spot Price Resolution ────────────────────────────────────────────────
-    spot_info = get_live_spot_data(crop, district)
+    spot_info = get_live_spot_data(crop, norm_district)
     if current_price_per_kg is not None and current_price_per_kg > 0:
         spot_price = float(current_price_per_kg)
         spot_source = "user_specified"
     else:
         spot_price = float(spot_info["modal_price"])
-        spot_source = spot_info.get("data_source", "live_agmarknet_apmc")
+        spot_source = spot_info.get("data_source", "live_apmc_district")
 
+    base_demand = float(spot_info.get("baseline_arrival_kg") or profile["baseline_demand_kg"])
     msp_floor = float(spot_info.get("msp_floor", profile.get("msp_floor", 0.0)))
     daily_vol = float(spot_info.get("daily_volatility_pct", 0.06))
-    arrivals_tonnes = float(spot_info.get("arrivals_tonnes", 120.0))
+    arrivals_tonnes = float(spot_info.get("arrivals_tonnes", base_demand / 1000.0))
 
-    supply = current_supply_kg if current_supply_kg is not None else float(base_demand * 0.95)
+    supply = current_supply_kg if current_supply_kg is not None else float(base_demand)
     prev_demand = previous_demand_kg if previous_demand_kg is not None else float(base_demand)
     temp = temperature_celsius if temperature_celsius is not None else 26.0
 
-    # Auto-detect festival proximity from calendar for tomorrow (Day 1 target)
     day1_dt = base_dt + timedelta(days=1)
     fest_mult, active_fest = calculate_festival_multiplier(day1_dt, crop)
     effective_festival = bool(festival_period) or (fest_mult > 1.05)
@@ -378,32 +505,27 @@ def predict_demand(
     guardrails_applied = []
 
     if _models_loaded and _model_p50 is not None and _model_p10 is not None and _model_p90 is not None:
-        # ── Multi-Horizon Batched ML Inference (Days 1..7 + CQR) ────────────
         raw_trajectory = _generate_7day_trajectory_ml(
             crop=crop,
-            district=district,
+            district=norm_district,
             base_dt=base_dt,
             festival=effective_festival,
             prev_demand=prev_demand,
             supply=supply,
             temp=temp,
             spot_price=spot_price,
+            spot_info=spot_info,
             msp_floor=msp_floor,
             daily_volatility=daily_vol,
             arrivals_tonnes=arrivals_tonnes,
             elasticity=elasticity,
         )
 
-        # Day-1 forecast serves top-level summary fields consistently with daily_trajectory[0]
         day1 = raw_trajectory[0]
-        p10 = day1["p10_kg"]
-        p50 = day1["p50_kg"]
-        p90 = day1["p90_kg"]
+        p10, p50, p90 = day1["p10_kg"], day1["p50_kg"], day1["p90_kg"]
         predicted_demand = p50
         recommended_price = day1["expected_price_per_kg"]
         guardrails_applied = list(day1.get("_guardrail_flags", []))
-
-        # Clean internal guardrail field from public response items
         daily_trajectory = [
             {k: v for k, v in item.items() if k != "_guardrail_flags"}
             for item in raw_trajectory
@@ -412,14 +534,11 @@ def predict_demand(
         cov = (
             _metadata.get("cqr_coverage_80pct")
             or _metadata.get("metrics", {}).get("coverage_80")
-            or _metadata.get("test_coverage_80pct")
             or 80.0
         )
         confidence_score = float(cov) / 100.0
         is_fallback = False
-
     else:
-        # ── Microeconomic Heuristic Fallback ─────────────────────────────────
         heuristic_mult = fest_mult if fest_mult > 1.0 else (1.25 if festival_period else 1.0)
         p50 = round(base_demand * 0.5 + prev_demand * 0.4 * heuristic_mult)
         p10 = round(p50 * 0.78)
@@ -430,7 +549,7 @@ def predict_demand(
         raw_price = spot_price + (gap_fb / max(1000.0, supply)) * 2.0
         guard_res = apply_market_physics_guardrails(
             crop=crop,
-            district=district,
+            district=norm_district,
             raw_predicted_price=raw_price,
             spot_price=spot_price,
             msp_floor=msp_floor,
@@ -445,7 +564,7 @@ def predict_demand(
         confidence_score = 0.75
         is_fallback = True
 
-        fb_level = "HIGH" if gap_fb > 1500 else ("LOW" if gap_fb < -1500 else "MEDIUM")
+        fb_level = "HIGH" if gap_fb > base_demand * 0.08 else ("LOW" if gap_fb < -base_demand * 0.08 else "MEDIUM")
         daily_trajectory = _generate_7day_trajectory_fallback(
             p10_base=p10,
             p50_base=p50,
@@ -453,7 +572,7 @@ def predict_demand(
             base_price=recommended_price,
             spot_price=spot_price,
             crop=crop,
-            district=district,
+            district=norm_district,
             msp_floor=msp_floor,
             daily_volatility=daily_vol,
             demand_level=fb_level,
@@ -462,47 +581,31 @@ def predict_demand(
         )
 
     gap = predicted_demand - supply
-    if gap > 1500:
+    gap_threshold = max(1200.0, base_demand * 0.08)
+    if gap > gap_threshold:
         demand_level = "HIGH"
-    elif gap < -1500:
+    elif gap < -gap_threshold:
         demand_level = "LOW"
     else:
         demand_level = "MEDIUM"
 
-    arbitrage_advisory = compute_mandi_arbitrage(crop, district, recommended_price, supply)
+    arbitrage_advisory = compute_mandi_arbitrage(crop, norm_district, recommended_price, supply)
 
     explanations = [
-        f"Agmarknet Spot Reference: Rs. {spot_price:.2f}/kg ({spot_source.replace('_', ' ').title()})",
+        f"Local market reference: Rs. {spot_price:.2f}/kg",
     ]
     if msp_floor > 0:
-        explanations.append(f"Statutory GoI MSP Floor: Rs. {msp_floor:.2f}/kg legally protected")
-    if guardrails_applied:
-        explanations.append(f"Market Guardrails Applied: {', '.join(guardrails_applied)}")
+        explanations.append(f"Government minimum support floor protected at Rs. {msp_floor:.2f}/kg")
     if active_fest:
-        explanations.append(
-            f"Indian Festival Calendar: Proximity to {active_fest} generates a {fest_mult:.2f}x demand surge multiplier"
-        )
-    elif festival_period:
-        explanations.append(f"Festival period creates a projected demand surge for {crop} (DoCA calendar lift)")
+        explanations.append(f"Upcoming holiday/festival period ({active_fest}) increases fresh market buying")
     if gap > 0:
-        gap_pct = round((gap / max(1.0, supply)) * 100.0, 1)
-        explanations.append(f"Supply deficit of {gap:,.0f} kg (+{gap_pct}%) provides favorable farmer pricing leverage")
+        explanations.append("Buyer demand is slightly stronger than current local supply")
     else:
-        surplus_pct = round((abs(gap) / max(1.0, supply)) * 100.0, 1)
-        explanations.append(f"Supply surplus of {abs(gap):,.0f} kg ({surplus_pct}%) suggests targeting bulk institutional buyers")
-
-    if temp > 28.0 and profile["perishability_tier"] in ("HIGH", "CRITICAL"):
-        explanations.append(f"Ambient heat ({temp} C) accelerates {crop} shelf-life decay - rapid mandi dispatch advised")
-
-    if arbitrage_advisory["signal"] != "SELL_LOCAL":
-        explanations.append(
-            f"Cross-mandi arbitrage opportunity: +Rs. {arbitrage_advisory['net_arbitrage_gain_per_kg']}/kg net gain at "
-            f"{arbitrage_advisory['recommended_mandi']} after transport"
-        )
+        explanations.append("Steady mandi arrivals are keeping local supply comfortable")
 
     return {
         "crop": crop,
-        "district": district,
+        "district": norm_district,
         "state": state,
         "predicted_demand_kg": predicted_demand,
         "demand_p10_kg": p10,
@@ -536,16 +639,12 @@ def predict_price(
     current_price_per_kg: Optional[float] = None,
     transit_days: Optional[float] = 1.5,
 ) -> dict:
-    """
-    Recommends a fair listing price grounded in microeconomic price elasticity (eps = %dQ / %dP),
-    perishable transit decay discounting, and institutional APMC guardrails.
-    """
-    profile = COMMODITY_PROFILES.get(crop, COMMODITY_PROFILES["Tomato"])
-    base_demand = profile["baseline_demand_kg"]
-    elasticity = profile["price_elasticity"]
+    """Recommend fair farm-gate listing price anchored to live local market conditions."""
+    norm_district = normalize_district_name(district)
+    profile = get_commodity_profile(crop)
+    elasticity = float(profile["price_elasticity"])
 
-    # ── Spot Price Resolution ────────────────────────────────────────────────
-    spot_info = get_live_spot_data(crop, district)
+    spot_info = get_live_spot_data(crop, norm_district)
     if current_price_per_kg is not None and current_price_per_kg > 0:
         spot_price = float(current_price_per_kg)
         spot_source = "user_specified"
@@ -554,11 +653,12 @@ def predict_price(
         spot_source = "historical_override"
     else:
         spot_price = float(spot_info["modal_price"])
-        spot_source = spot_info.get("data_source", "live_agmarknet_apmc")
+        spot_source = spot_info.get("data_source", "live_apmc_district")
 
+    base_demand = float(spot_info.get("baseline_arrival_kg") or profile["baseline_demand_kg"])
     msp_floor = float(spot_info.get("msp_floor", profile.get("msp_floor", 0.0)))
     daily_vol = float(spot_info.get("daily_volatility_pct", 0.06))
-    arrivals_tonnes = float(spot_info.get("arrivals_tonnes", 120.0))
+    arrivals_tonnes = float(spot_info.get("arrivals_tonnes", base_demand / 1000.0))
 
     supply = current_supply_kg if current_supply_kg is not None else float(base_demand)
     demand = predicted_demand_kg if predicted_demand_kg is not None else float(base_demand)
@@ -567,28 +667,27 @@ def predict_price(
     guardrails_applied = []
 
     if _models_loaded and _price_model is not None:
-        target_dt = datetime.now() + timedelta(days=1)
-        df_input = _build_horizon_df(
+        base_dt = datetime.now()
+        weather_7d = get_7day_weather_forecast(norm_district, base_dt, fallback_temp=26.0)
+        df_input, _ = _build_horizon_df(
             crop=crop,
-            district=district,
-            target_dts=[target_dt],
+            district=norm_district,
+            base_dt=base_dt,
             horizons=[1],
             festival_period=False,
             prev_demand=demand,
             supply=supply,
-            temp=26.0,
+            temp_fallback=26.0,
             spot_price=spot_price,
+            spot_info=spot_info,
+            weather_7d=weather_7d,
         )
-        raw_price_out = float(_price_model.predict(df_input)[0])
-        raw_price = (
-            float(max(0.5, np.expm1(np.clip(raw_price_out, 0.0, 10.0))))
-            if _uses_log_price
-            else raw_price_out
-        )
+        raw_price_out = np.asarray([float(_price_model.predict(df_input.to_numpy(dtype=np.float32))[0])])
+        raw_price = float(_decode_price_predictions(raw_price_out, spot_price=spot_price)[0])
 
         guard_res = apply_market_physics_guardrails(
             crop=crop,
-            district=district,
+            district=norm_district,
             raw_predicted_price=raw_price,
             spot_price=spot_price,
             msp_floor=msp_floor,
@@ -603,11 +702,11 @@ def predict_price(
         is_fallback = False
     else:
         volume_disbalance = (demand - supply) / max(1000.0, supply)
-        price_adj = spot_price * (volume_disbalance * (0.5 / abs(elasticity)))
+        price_adj = spot_price * (volume_disbalance * (0.5 / max(0.2, abs(elasticity))))
         raw_price = spot_price + price_adj
         guard_res = apply_market_physics_guardrails(
             crop=crop,
-            district=district,
+            district=norm_district,
             raw_predicted_price=raw_price,
             spot_price=spot_price,
             msp_floor=msp_floor,
@@ -641,22 +740,15 @@ def predict_price(
     )
 
     explanations = [
-        f"Agmarknet Spot Baseline: Rs. {spot_price:.2f}/kg ({spot_source.replace('_', ' ').title()})",
+        f"Local market reference: Rs. {spot_price:.2f}/kg",
+        f"Safe selling range estimated at Rs. {price_min:.2f} – Rs. {price_max:.2f}/kg",
     ]
     if msp_floor > 0:
-        explanations.append(f"Statutory GoI MSP Floor: Rs. {msp_floor:.2f}/kg legally protected")
-    if guardrails_applied:
-        explanations.append(f"Market Guardrails Applied: {', '.join(guardrails_applied)}")
-    explanations.extend([
-        f"Price elasticity (ε = {elasticity:.2f}) informs farmer price sensitivity and clearance capacity",
-        f"At Rs. {rec_price}/kg, estimated market absorption is {clearing_vol:,.0f} kg ({round((clearing_vol/quantity_kg)*100)}% of lot)",
-        f"Agronomic Decay Discount: {depreciation_info['respiration_tier']} (gamma*C_perish discount: -Rs. {depreciation_info['discount_per_kg']}/kg, status: {depreciation_info['urgency_status']})",
-        "Direct platform sale retains intermediary margin (avg +18-24% higher than field agent quotes)",
-    ])
+        explanations.append(f"Minimum Support Price floor protected at Rs. {msp_floor:.2f}/kg")
 
     return {
         "crop": crop,
-        "district": district,
+        "district": norm_district,
         "recommended_price_per_kg": rec_price,
         "price_range_min": price_min,
         "price_range_max": price_max,

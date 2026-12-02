@@ -177,10 +177,17 @@ def evaluate_system_drift() -> Dict[str, Any]:
     from app.config import DATA_DIR
 
     sample_csv = DATA_DIR / "unified_market_dataset.csv"
+    data_lake_parquet = Path(r"D:\Projects\Capstone\data_lake\unified_training_dataset.parquet")
     data_lake_csv = Path(r"D:\Projects\Capstone\data_lake\unified_training_dataset.csv")
 
     df = None
-    if sample_csv.exists():
+    if data_lake_parquet.exists():
+        try:
+            df = pd.read_parquet(data_lake_parquet).tail(5000)
+        except Exception:
+            pass
+
+    if df is None and sample_csv.exists():
         try:
             df = pd.read_csv(sample_csv)
         except Exception:

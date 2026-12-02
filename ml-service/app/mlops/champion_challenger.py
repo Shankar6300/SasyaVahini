@@ -1,28 +1,48 @@
 """
-SasyaVahini MLOps — Champion vs. Challenger Continuous Evaluation Pipeline (v0.6.0)
-Orchestrates automated chronological walk-forward retraining on Data Lake observations,
-evaluates WAPE vs. Seasonal Naive + CQR coverage, enforces quantile monotonicity,
-and manages zero-downtime promotion.
+SasyaVahini MLOps — Walk-Forward Champion vs. Challenger Lifecycle Manager (v0.7.0)
+
+Uses shared v0.7.0 training logic (`log_relative_arrival` + `log_return_spot` +
+Per-Horizon CQR + Dual Naive benchmark gates) with full Parquet/CSV Data Lake support
+and zero duplicated model math.
 """
 
-import time
+from __future__ import annotations
+
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Any, Tuple, Optional
+import time
+from typing import Any, Dict, Optional, Tuple
+
 import joblib
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import HistGradientBoostingRegressor
-from sklearn.metrics import mean_absolute_error, mean_absolute_percentage_error, r2_score
+from sklearn.metrics import mean_absolute_error, r2_score
 
-from app.config import DATA_DIR, ARTIFACTS_DIR, CQR_OFFSETS_PATH
+from app.config import (
+    ARTIFACTS_DIR,
+    CQR_OFFSETS_PATH,
+    DATA_DIR,
+    DEMAND_MODEL_PATH,
+    DEMAND_P10_MODEL_PATH,
+    DEMAND_P50_MODEL_PATH,
+    DEMAND_P90_MODEL_PATH,
+    FEATURE_COLUMNS_PATH,
+    PRICE_MODEL_PATH,
+)
 from app.training.features import get_feature_column_names
 from app.training.train import (
+    VOLATILITY_TIERS,
+    _compute_recency_weights,
+    _decode_demand_log_rel,
+    _decode_price_log_ret,
+    _select_balanced_train_indices,
     apply_cqr_bounds,
     compute_cqr_offsets,
     get_seasonal_naive_demand,
-    wape,
+    safe_mape,
     walk_forward_cv,
+    wape,
     weighted_quantile_loss,
 )
 from app.mlops.model_registry import (
@@ -30,43 +50,37 @@ from app.mlops.model_registry import (
     register_new_champion,
 )
 
-DATA_LAKE_PATH = Path(r"D:\Projects\Capstone\data_lake\unified_training_dataset.csv")
+DATA_LAKE_PARQUET = Path(r"D:\Projects\Capstone\data_lake\unified_training_dataset.parquet")
+DATA_LAKE_CSV = Path(r"D:\Projects\Capstone\data_lake\unified_training_dataset.csv")
 REPO_SAMPLE_PATH = DATA_DIR / "unified_market_dataset.csv"
 
 
 def load_best_dataset() -> Tuple[pd.DataFrame, str]:
-    """Prefers the Data Lake master dataset; falls back gracefully to repo sample."""
-    if DATA_LAKE_PATH.exists():
-        print(f"[MLOps] Ingesting dataset from Data Lake: {DATA_LAKE_PATH} ({DATA_LAKE_PATH.stat().st_size / (1024*1024):.1f} MB)")
-        df = pd.read_csv(DATA_LAKE_PATH)
-        return df, "DATA_LAKE"
-    elif REPO_SAMPLE_PATH.exists():
-        print(f"[MLOps] Data Lake not found; using repository sample: {REPO_SAMPLE_PATH}")
-        df = pd.read_csv(REPO_SAMPLE_PATH)
-        return df, "REPO_SAMPLE"
-    else:
-        raise FileNotFoundError("Neither Data Lake nor in-repo dataset exists. Run build_training_dataset.py first.")
+    """Prefer the master Parquet Data Lake; fall back gracefully to CSV or repo sample."""
+    if DATA_LAKE_PARQUET.exists():
+        print(f"[MLOps] Ingesting Parquet Data Lake: {DATA_LAKE_PARQUET.name}")
+        return pd.read_parquet(DATA_LAKE_PARQUET), "DATA_LAKE_PARQUET"
+    if DATA_LAKE_CSV.exists():
+        print(f"[MLOps] Ingesting CSV Data Lake: {DATA_LAKE_CSV.name}")
+        return pd.read_csv(DATA_LAKE_CSV), "DATA_LAKE_CSV"
+    if REPO_SAMPLE_PATH.exists():
+        print(f"[MLOps] Using repository sample: {REPO_SAMPLE_PATH.name}")
+        return pd.read_csv(REPO_SAMPLE_PATH), "REPO_SAMPLE"
+    raise FileNotFoundError("Neither Data Lake nor in-repo dataset exists. Run build_training_dataset.py first.")
 
 
 def run_champion_challenger_cycle(
     version_tag: Optional[str] = None,
-    max_iter: int = 240,
-    learning_rate: float = 0.07,
+    max_iter: int = 200,
+    learning_rate: float = 0.05,
 ) -> Dict[str, Any]:
-    """
-    Executes automated v0.6.0 walk-forward Champion vs. Challenger retraining cycle:
-      1. Chronological 3-way split (Train / Calibration / OOT Test) with target embargo
-      2. Quantile training (P10, P50, P90) on log1p(demand) + Price regression
-      3. CQR calibration offsets per perishability tier
-      4. Walk-forward CV & WAPE comparison against Seasonal Naive baseline
-      5. Honest promotion gates & artifact persistence
-    """
+    """Run automated v0.7.0 Challenger training, CQR calibration, CV, and honest promotion gates."""
     start_time = time.time()
     if version_tag is None:
-        version_tag = f"0.6.0-walkforward-cqr-{datetime.now().strftime('%Y%m%d-%H%M')}"
+        version_tag = f"0.7.0-multi-principle-{datetime.now().strftime('%Y%m%d-%H%M')}"
 
     print("\n" + "=" * 75)
-    print(f"  [MLOps] STARTING v0.6.0 CHAMPION vs. CHALLENGER CYCLE: {version_tag}")
+    print(f"  [MLOps] STARTING v0.7.0 CHAMPION vs. CHALLENGER CYCLE: {version_tag}")
     print("=" * 75)
 
     df, source_type = load_best_dataset()
@@ -77,82 +91,116 @@ def run_champion_challenger_cycle(
     feature_cols = get_feature_column_names()
     missing_cols = [c for c in feature_cols if c not in df.columns]
     if missing_cols:
-        raise ValueError(f"Dataset missing required feature columns: {missing_cols[:5]}...")
+        raise ValueError(f"Dataset missing required v0.7.0 feature columns: {missing_cols[:5]}")
 
-    dates = pd.to_datetime(df["_date"])
-    target_dates = pd.to_datetime(df["_target_date"]) if "_target_date" in df.columns else dates
-    unique_dates = sorted(dates.unique())
-    train_cutoff = unique_dates[int(len(unique_dates) * 0.70)]
-    cal_cutoff = unique_dates[int(len(unique_dates) * 0.82)]
+    df = df.sort_values(["_date", "_target_date", "_crop", "_district", "_horizon_h"]).reset_index(drop=True)
 
-    train_mask = target_dates < train_cutoff
-    cal_mask = (dates >= train_cutoff) & (target_dates < cal_cutoff)
-    test_mask = dates >= cal_cutoff
+    # Walk-Forward CV using shared train.py evaluator
+    cv_summary = walk_forward_cv(df, feature_cols, n_splits=3, embargo_days=7)
 
-    X_train, X_test = df.loc[train_mask, feature_cols], df.loc[test_mask, feature_cols]
-    y_demand_train_log = np.log1p(df.loc[train_mask, "_target_demand"].values)
-    y_demand_test_raw = df.loc[test_mask, "_target_demand"].values
-    y_price_train = df.loc[train_mask, "_target_price"].values
-    y_price_test = df.loc[test_mask, "_target_price"].values
+    # Chronological Train / Cal / Test split
+    if (df["_date"] >= "2026-07-01").sum() > 25000 and (df["_date"] <= "2026-03-25").sum() > 100000:
+        tr_end, cal_start, cal_end, test_start = "2026-03-31", "2026-04-08", "2026-06-23", "2026-07-01"
+        train_mask = (df["_target_date"] <= tr_end) & (df["_date"] <= tr_end)
+        cal_mask = (df["_date"] >= cal_start) & (df["_target_date"] <= cal_end)
+        test_mask = df["_date"] >= test_start
+    else:
+        n = len(df)
+        tr_cut = str(df.iloc[int(n * 0.72)]["_date"])
+        cal_end = str(df.iloc[int(n * 0.86)]["_date"])
+        train_mask = df["_target_date"] < tr_cut
+        cal_mask = (df["_date"] >= tr_cut) & (df["_target_date"] < cal_end)
+        test_mask = df["_date"] >= cal_end
+
+    # Demand Quantiles (log-relative arrivals)
+    dem_valid = (df["_target_demand"] > 0) & (df["_persistence_demand"] > 0)
+    d_tr_idx = _select_balanced_train_indices(df, train_mask & dem_valid, max_pre2020=200_000, seed=42)
+    d_cal = cal_mask & dem_valid
+    d_te = test_mask & dem_valid
+
+    X_d_tr = df.iloc[d_tr_idx][feature_cols].to_numpy(dtype=np.float32)
+    anch_d_tr = np.maximum(100.0, df.iloc[d_tr_idx]["arrival_ema_28d"].to_numpy(dtype=np.float64))
+    y_d_tr = np.log((df.iloc[d_tr_idx]["_target_demand"].to_numpy(dtype=np.float64) + 100.0) / anch_d_tr)
+    w_d_tr = _compute_recency_weights(df.iloc[d_tr_idx]["_date"])
 
     q_models = {}
-    for q, name in [(0.10, "P10 Floor"), (0.50, "P50 Median"), (0.90, "P90 Ceiling")]:
-        model = HistGradientBoostingRegressor(
-            loss="quantile",
-            quantile=q,
-            max_iter=max_iter,
-            learning_rate=learning_rate,
-            max_depth=12,
-            min_samples_leaf=20,
-            l2_regularization=0.15,
-            random_state=42,
+    for q, name in [(0.10, "P10"), (0.50, "P50"), (0.90, "P90")]:
+        m = HistGradientBoostingRegressor(
+            loss="quantile", quantile=q,
+            max_iter=max_iter, max_leaf_nodes=63, min_samples_leaf=70,
+            learning_rate=learning_rate, early_stopping=False, random_state=42,
         )
-        model.fit(X_train, y_demand_train_log)
-        q_models[q] = model
-        print(f"      -> {name} fitted.")
+        m.fit(X_d_tr, y_d_tr, sample_weight=w_d_tr)
+        q_models[q] = m
+        print(f"      -> Challenger {name} fitted.")
+
+    # CQR calibration on unseen Calibration split
+    X_d_cal = df.loc[d_cal, feature_cols].to_numpy(dtype=np.float32)
+    anch_d_cal = np.maximum(100.0, df.loc[d_cal, "arrival_ema_28d"].to_numpy(dtype=np.float64))
+    y_d_cal = np.log((df.loc[d_cal, "_target_demand"].to_numpy(dtype=np.float64) + 100.0) / anch_d_cal)
+    tiers_cal = df.loc[d_cal, "_crop"].map(lambda c: VOLATILITY_TIERS.get(c, "MEDIUM")).to_numpy()
+    hor_cal = df.loc[d_cal, "_horizon_h"].to_numpy(dtype=int)
+
+    cqr_offsets = compute_cqr_offsets(
+        y_d_cal, q_models[0.10].predict(X_d_cal), q_models[0.90].predict(X_d_cal),
+        tiers_cal, horizons_cal=hor_cal, alpha=0.20,
+    )
+
+    # Demand OOT Evaluation
+    X_d_te = df.loc[d_te, feature_cols].to_numpy(dtype=np.float32)
+    anch_d_te = np.maximum(100.0, df.loc[d_te, "arrival_ema_28d"].to_numpy(dtype=np.float64))
+    y_d_te_raw = df.loc[d_te, "_target_demand"].to_numpy(dtype=np.float64)
+    tiers_te = df.loc[d_te, "_crop"].map(lambda c: VOLATILITY_TIERS.get(c, "MEDIUM")).to_numpy()
+    hor_te = df.loc[d_te, "_horizon_h"].to_numpy(dtype=int)
+
+    raw_p10, raw_p50, raw_p90 = q_models[0.10].predict(X_d_te), q_models[0.50].predict(X_d_te), q_models[0.90].predict(X_d_te)
+    crossing_rate_pct = float(np.mean((raw_p10 > raw_p50) | (raw_p50 > raw_p90)) * 100.0)
+    cqr_p10, cqr_p50, cqr_p90 = apply_cqr_bounds(raw_p10, raw_p50, raw_p90, tiers_te, cqr_offsets, horizons=hor_te)
+
+    p10_real = _decode_demand_log_rel(cqr_p10, anch_d_te)
+    p50_real = _decode_demand_log_rel(cqr_p50, anch_d_te)
+    p90_real = _decode_demand_log_rel(cqr_p90, anch_d_te)
+    coverage_80 = float(np.mean((y_d_te_raw >= p10_real) & (y_d_te_raw <= p90_real)) * 100.0)
+    demand_wape = wape(y_d_te_raw, p50_real)
+    naive_wape_test = wape(y_d_te_raw, get_seasonal_naive_demand(df.loc[d_te]))
+    mean_wql = weighted_quantile_loss(y_d_te_raw, {"p10": p10_real, "p50": p50_real, "p90": p90_real})
+
+    # Price Return Forecaster
+    p_valid = df["_target_price"].notna() & (df["_target_price"] >= 1.0) & (df["_persistence_price"] >= 1.0)
+    p_tr_idx = _select_balanced_train_indices(df, train_mask & p_valid, max_pre2020=220_000, seed=99)
+    p_te = test_mask & p_valid
+
+    X_p_tr = df.iloc[p_tr_idx][feature_cols].to_numpy(dtype=np.float32)
+    spot_p_tr = np.maximum(1.0, df.iloc[p_tr_idx]["modal_price_lag1"].to_numpy(dtype=np.float64))
+    y_p_tr = np.log((df.iloc[p_tr_idx]["_target_price"].to_numpy(dtype=np.float64) + 1.0) / (spot_p_tr + 1.0))
+    w_p_tr = _compute_recency_weights(df.iloc[p_tr_idx]["_date"])
 
     price_model = HistGradientBoostingRegressor(
-        loss="squared_error",
-        max_iter=max_iter,
-        learning_rate=learning_rate,
-        max_depth=12,
-        min_samples_leaf=20,
-        l2_regularization=0.15,
-        random_state=42,
+        loss="absolute_error",
+        max_iter=max_iter, max_leaf_nodes=63, min_samples_leaf=70,
+        learning_rate=learning_rate, early_stopping=False, random_state=42,
     )
-    price_model.fit(X_train, np.log1p(y_price_train))
+    price_model.fit(X_p_tr, y_p_tr, sample_weight=w_p_tr)
 
-    cqr_offsets = compute_cqr_offsets(df.loc[cal_mask], feature_cols, q_models[0.10], q_models[0.90], alpha=0.20)
+    X_p_te = df.loc[p_te, feature_cols].to_numpy(dtype=np.float32)
+    spot_p_te = np.maximum(1.0, df.loc[p_te, "modal_price_lag1"].to_numpy(dtype=np.float64))
+    y_p_te_raw = df.loc[p_te, "_target_price"].to_numpy(dtype=np.float64)
+    price_pred = _decode_price_log_ret(price_model.predict(X_p_te), spot_p_te)
 
-    p10_log = q_models[0.10].predict(X_test)
-    p50_log = q_models[0.50].predict(X_test)
-    p90_log = q_models[0.90].predict(X_test)
-    crossing_rate_pct = float(np.mean((p10_log > p50_log) | (p50_log > p90_log)) * 100.0)
-
-    p10_real, p50_real, p90_real = apply_cqr_bounds(
-        p10_log, p50_log, p90_log, df.loc[test_mask, "_crop"].values, cqr_offsets
-    )
-    coverage_80 = float(np.mean((y_demand_test_raw >= p10_real) & (y_demand_test_raw <= p90_real)) * 100.0)
-    demand_wape = wape(y_demand_test_raw, p50_real)
-    naive_wape_test = wape(y_demand_test_raw, get_seasonal_naive_demand(df.loc[test_mask]))
-    mean_wql = weighted_quantile_loss(y_demand_test_raw, {0.10: p10_real, 0.50: p50_real, 0.90: p90_real})
-
-    price_pred = np.maximum(0.5, np.expm1(np.clip(price_model.predict(X_test), 0.0, 10.0)))
-    test_r2 = float(r2_score(y_price_test, price_pred))
-    test_mae = float(mean_absolute_error(y_price_test, price_pred))
-    test_mape = float(mean_absolute_percentage_error(y_price_test, price_pred) * 100.0)
-
-    cv_folds = walk_forward_cv(df.loc[train_mask], feature_cols, n_folds=4)
-    cv_avg_wape = float(np.mean([f["model_wape"] for f in cv_folds])) if cv_folds else demand_wape
+    test_r2 = float(r2_score(y_p_te_raw, price_pred))
+    test_mae = float(mean_absolute_error(y_p_te_raw, price_pred))
+    test_mape = safe_mape(y_p_te_raw, price_pred)
+    pers_mape = safe_mape(y_p_te_raw, spot_p_te)
 
     metrics = {
         "price_r2": round(test_r2, 4),
         "price_mae": round(test_mae, 2),
         "price_mape": round(test_mape, 2),
+        "persistence_price_mape": round(pers_mape, 2),
         "demand_wape": round(demand_wape, 4),
         "seasonal_naive_wape": round(naive_wape_test, 4),
         "mean_wql": round(mean_wql, 4),
-        "cv_avg_wape": round(cv_avg_wape, 4),
+        "cv_avg_wape": round(float(cv_summary.get("avg_model_wape", demand_wape)), 4),
         "coverage_80": round(coverage_80, 2),
         "quantile_crossing_rate_pct": round(crossing_rate_pct, 4),
     }
@@ -160,17 +208,19 @@ def run_champion_challenger_cycle(
     champion_meta = get_active_model_metadata()
     is_promotable = (
         demand_wape < naive_wape_test
+        and test_mape <= pers_mape + 0.1
         and 72.0 <= coverage_80 <= 90.0
-        and test_r2 >= 0.70
+        and test_r2 >= 0.85
     )
 
     if is_promotable:
         ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
-        joblib.dump(q_models[0.10], ARTIFACTS_DIR / "demand_p10.joblib")
-        joblib.dump(q_models[0.50], ARTIFACTS_DIR / "demand_p50.joblib")
-        joblib.dump(q_models[0.90], ARTIFACTS_DIR / "demand_p90.joblib")
-        joblib.dump(price_model, ARTIFACTS_DIR / "price_model.joblib")
-        joblib.dump(feature_cols, ARTIFACTS_DIR / "feature_columns.joblib")
+        joblib.dump(q_models[0.10], DEMAND_P10_MODEL_PATH)
+        joblib.dump(q_models[0.50], DEMAND_P50_MODEL_PATH)
+        joblib.dump(q_models[0.90], DEMAND_P90_MODEL_PATH)
+        joblib.dump(q_models[0.50], DEMAND_MODEL_PATH)
+        joblib.dump(price_model, PRICE_MODEL_PATH)
+        joblib.dump(feature_cols, FEATURE_COLUMNS_PATH)
         joblib.dump(cqr_offsets, CQR_OFFSETS_PATH)
 
         new_meta = register_new_champion(

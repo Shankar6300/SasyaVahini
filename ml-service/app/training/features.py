@@ -1,13 +1,13 @@
 """
-SasyaVahini ML — Advanced Agricultural Feature Engineering & Market Mechanics v4.0
+SasyaVahini ML — Causal Multi-Principle Agricultural Feature Engineering v0.7.0
 
-Centralizes feature engineering, 24-commodity econometric profiles, multi-state APMC mandi
-distance matrices, price elasticity models, Fourier seasonal harmonics, and weather stress indices.
-SIH 2026 / Capstone — Ministry of Consumer Affairs, Food & Public Distribution (DoCA).
+Centralizes causal feature engineering, 24-commodity econometric profiles, state-level spatial
+price/supply spreads, Fourier seasonal harmonics, weather/soil stress indices, UPAG production,
+MoSPI WPI food inflation, global futures pressure, and censored-mandi trade gap signals.
 """
 
 import math
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
@@ -331,7 +331,114 @@ DISTRICT_PRICE_FACTORS: Dict[str, float] = {
 
 def get_district_price_factor(district: str) -> float:
     """Return regional price multiplier for a district/mandi hub relative to national benchmark."""
-    return DISTRICT_PRICE_FACTORS.get(district, 1.00)
+    return DISTRICT_PRICE_FACTORS.get(normalize_district_name(district), 1.00)
+
+
+DISTRICT_STATE_MAP: Dict[str, str] = {
+    "Pune": "Maharashtra", "Nashik": "Maharashtra", "Ahmednagar": "Maharashtra",
+    "Solapur": "Maharashtra", "Nagpur": "Maharashtra", "Satara": "Maharashtra",
+    "Kolhapur": "Maharashtra", "Sangli": "Maharashtra", "Jalgaon": "Maharashtra",
+    "Aurangabad": "Maharashtra", "Mumbai": "Maharashtra",
+    "Kadapa": "Andhra Pradesh", "Kurnool": "Andhra Pradesh",
+    "Guntur": "Andhra Pradesh", "Chittoor": "Andhra Pradesh",
+    "Anantapur": "Andhra Pradesh", "Madanapalle": "Andhra Pradesh",
+    "Hyderabad": "Telangana", "Warangal": "Telangana", "Khammam": "Telangana",
+    "Bengaluru": "Karnataka", "Belagavi": "Karnataka", "Hubballi": "Karnataka",
+    "Indore": "Madhya Pradesh", "Bhopal": "Madhya Pradesh",
+    "Jaipur": "Rajasthan",
+    "Lucknow": "Uttar Pradesh", "Varanasi": "Uttar Pradesh",
+    "Delhi": "Delhi",
+    "Ahmedabad": "Gujarat", "Surat": "Gujarat", "Rajkot": "Gujarat",
+    "Chandigarh": "Chandigarh", "Ludhiana": "Punjab",
+    "Kolkata": "West Bengal", "Patna": "Bihar", "Bhubaneswar": "Odisha",
+    "Raipur": "Chhattisgarh",
+}
+
+DISTRICT_ALIASES: Dict[str, str] = {
+    "ahilyanagar": "Ahmednagar",
+    "ahmadnagar": "Ahmednagar",
+    "chattrapati sambhajinagar": "Aurangabad",
+    "chhatrapati sambhajinagar": "Aurangabad",
+    "sambhajinagar": "Aurangabad",
+    "bangalore": "Bengaluru",
+    "bangalore urban": "Bengaluru",
+    "bangalore rural": "Bengaluru",
+    "bengaluru urban": "Bengaluru",
+    "bengaluru rural": "Bengaluru",
+    "belgaum": "Belagavi",
+    "hubli": "Hubballi",
+    "bombay": "Mumbai",
+    "mumbai suburban": "Mumbai",
+    "calcutta": "Kolkata",
+    "new delhi": "Delhi",
+    "cuddapah": "Kadapa",
+    "ysr kadapa": "Kadapa",
+    "nellore": "Nellore",
+    "madanapalle": "Chittoor",
+}
+
+COMMODITY_CATEGORIES: List[str] = [
+    "Vegetable", "Fruit", "Grain", "Cash Crop", "Spice", "PulseOilseed",
+]
+
+CATEGORY_DEFAULTS: Dict[str, dict] = {
+    "Vegetable": {"baseline_demand_kg": 12000.0, "base_modal_price": 32.0, "msp_floor": 0.0, "price_elasticity": -0.45, "perishability_days": 10, "perishability_tier": "HIGH", "category": "Vegetable"},
+    "Fruit": {"baseline_demand_kg": 8000.0, "base_modal_price": 55.0, "msp_floor": 0.0, "price_elasticity": -0.75, "perishability_days": 12, "perishability_tier": "HIGH", "category": "Fruit"},
+    "Grain": {"baseline_demand_kg": 45000.0, "base_modal_price": 26.0, "msp_floor": 23.0, "price_elasticity": -0.22, "perishability_days": 365, "perishability_tier": "NON_PERISHABLE", "category": "Grain"},
+    "Cash Crop": {"baseline_demand_kg": 25000.0, "base_modal_price": 55.0, "msp_floor": 48.0, "price_elasticity": -0.25, "perishability_days": 365, "perishability_tier": "NON_PERISHABLE", "category": "Cash Crop"},
+    "Spice": {"baseline_demand_kg": 4500.0, "base_modal_price": 110.0, "msp_floor": 0.0, "price_elasticity": -0.32, "perishability_days": 90, "perishability_tier": "LOW", "category": "Spice"},
+    "PulseOilseed": {"baseline_demand_kg": 18000.0, "base_modal_price": 68.0, "msp_floor": 58.0, "price_elasticity": -0.28, "perishability_days": 365, "perishability_tier": "NON_PERISHABLE", "category": "PulseOilseed"},
+}
+
+COMMODITY_ALIAS_MAP: Dict[str, Tuple[str, str]] = {
+    "arhar (tur)": ("Arhar", "PulseOilseed"),
+    "red gram": ("Arhar", "PulseOilseed"),
+    "bengal gram": ("Gram", "PulseOilseed"),
+    "black gram": ("Urad", "PulseOilseed"),
+    "black gram (urd beans)(whole)": ("Urad", "PulseOilseed"),
+    "green gram": ("Moong", "PulseOilseed"),
+    "green gram (moong)(whole)": ("Moong", "PulseOilseed"),
+    "lentil (masur)(whole)": ("Masur", "PulseOilseed"),
+    "mustard": ("Mustard", "PulseOilseed"),
+    "groundnut": ("Groundnut", "PulseOilseed"),
+    "paddy(dhan)(common)": ("Rice", "Grain"),
+    "paddy(dhan)": ("Rice", "Grain"),
+    "paddy(common)": ("Rice", "Grain"),
+    "bajra(pearl millet/cumbu)": ("Bajra", "Grain"),
+    "jowar(sorghum)": ("Jowar", "Grain"),
+    "bhindi(ladies finger)": ("Okra", "Vegetable"),
+    "green chilli": ("Chilli", "Spice"),
+    "chilli red": ("Chilli", "Spice"),
+    "turmeric(raw)": ("Turmeric", "Spice"),
+    "apple": ("Apple", "Fruit"),
+    "arecanut(betelnut/supari)": ("Arecanut", "Spice"),
+}
+
+
+def normalize_district_name(district: str) -> str:
+    """Normalize historical / variant Indian district spellings to canonical hub names."""
+    if not district:
+        return "Pune"
+    clean = str(district).strip()
+    return DISTRICT_ALIASES.get(clean.lower(), clean)
+
+
+def get_district_state(district: str) -> str:
+    """Return actual Indian state for any canonical district hub."""
+    norm = normalize_district_name(district)
+    return DISTRICT_STATE_MAP.get(norm, "Maharashtra")
+
+
+def get_commodity_profile(crop: str, category_override: Optional[str] = None) -> dict:
+    """Return commodity econometric profile without silently masquerading unknown crops as Tomato."""
+    if crop in COMMODITY_PROFILES:
+        return COMMODITY_PROFILES[crop]
+    alias = COMMODITY_ALIAS_MAP.get(str(crop).strip().lower())
+    if alias and alias[0] in COMMODITY_PROFILES:
+        return COMMODITY_PROFILES[alias[0]]
+    cat = category_override or (alias[1] if alias else "PulseOilseed")
+    return CATEGORY_DEFAULTS.get(cat, CATEGORY_DEFAULTS["PulseOilseed"])
+
 
 KNOWN_SEASONS = ["Kharif", "Rabi", "Zaid"]
 
@@ -493,6 +600,14 @@ def month_cyclical_features(month: int) -> dict:
     }
 
 
+def _clip(val: float, lo: float, hi: float) -> float:
+    return float(min(hi, max(lo, float(val))))
+
+
+def _safe_ratio(num: float, den: float, floor: float = 0.1, lo: float = -0.95, hi: float = 5.0) -> float:
+    return _clip(float(num) / max(floor, float(den)), lo, hi)
+
+
 def build_advanced_feature_row(
     crop: str,
     district: str,
@@ -509,144 +624,288 @@ def build_advanced_feature_row(
     rainfall_mm: Optional[float] = None,
     modal_price_lag1: Optional[float] = None,
     modal_price_lag7: Optional[float] = None,
-    export_ban_active: Optional[float] = None,
+    export_ban_active: Optional[float] = None,  # kept for backward caller compatibility (unused in causal feature vector)
     diesel_friction_index: Optional[float] = None,
-    climate_anomaly_risk: Optional[float] = None,
+    climate_anomaly_risk: Optional[float] = None,  # kept for backward caller compatibility
     macro_buffer_release: Optional[float] = None,
     horizon_h: Optional[int] = None,
+    # ── v0.7.0 Causal Multi-Principle Inputs ─────────────────────────────────
+    origin_dt: Optional[datetime] = None,
+    modal_price_lag3: Optional[float] = None,
+    modal_price_lag14: Optional[float] = None,
+    price_ema_7d: Optional[float] = None,
+    price_ema_14d: Optional[float] = None,
+    price_ema_28d: Optional[float] = None,
+    price_volatility_7d: Optional[float] = None,
+    price_volatility_14d: Optional[float] = None,
+    price_std_14d: Optional[float] = None,
+    price_spread_pct: Optional[float] = None,
+    state_modal_price_lag1: Optional[float] = None,
+    state_arrival_lag1: Optional[float] = None,
+    arrival_ema_7d: Optional[float] = None,
+    arrival_ema_28d: Optional[float] = None,
+    arrival_volatility_14d: Optional[float] = None,
+    days_since_last_trade: Optional[float] = None,
+    rainfall_7d_sum: Optional[float] = None,
+    et0_evapotranspiration_mm: Optional[float] = None,
+    soil_moisture_0_7cm: Optional[float] = None,
+    wpi_food_ratio: Optional[float] = None,
+    brent_crude_norm: Optional[float] = None,
+    usdinr_norm: Optional[float] = None,
+    global_agri_index: Optional[float] = None,
+    upag_log_production: Optional[float] = None,
+    upag_yield_norm: Optional[float] = None,
+    category_override: Optional[str] = None,
+    days_until_festival_override: Optional[float] = None,
+    days_since_festival_override: Optional[float] = None,
 ) -> dict:
     """
-    Constructs a multi-dimensional agricultural feature vector aligned with
-    Agmarknet / e-NAM and microeconomic price elasticity principles.
-    Incorporates 77 features: Fourier harmonics, festival multiplier, weather stress,
-    price volatility, and spatial APMC embeddings.
+    Construct a strictly causal, multi-principle agricultural feature vector (v0.7.0).
+    Combines multi-scale lagged market prices & arrivals, spatial state spreads,
+    censored-mandi trade gap telemetry, Open-Meteo weather/soil stress, UPAG production,
+    lagged MoSPI WPI inflation, and global commodity pressure without hardcoded year heuristics.
     """
+    _ = (export_ban_active, climate_anomaly_risk)
     now = datetime.now()
-    if year is None:
-        year = now.year
-    if month is None:
-        month = now.month
-    if day is None:
-        day = min(now.day, 28)
+    if origin_dt is not None:
+        sample_dt = origin_dt
+        year, month, day = sample_dt.year, sample_dt.month, sample_dt.day
+    else:
+        if year is None:
+            year = now.year
+        if month is None:
+            month = now.month
+        if day is None:
+            day = min(now.day, 28)
+        try:
+            sample_dt = datetime(year, month, day)
+        except ValueError:
+            sample_dt = datetime(year, month, 15)
+
+    h_days = int(max(1, min(30, round(float(horizon_h or 1.0)))))
+    target_dt = sample_dt + timedelta(days=h_days)
+
+    norm_district = normalize_district_name(district)
     if season is None:
-        season = detect_season(month)
+        season = detect_season(target_dt.month)
 
-    try:
-        sample_dt = datetime(year, month, day)
-    except ValueError:
-        sample_dt = datetime(year, month, 15)
+    profile = get_commodity_profile(crop, category_override=category_override)
+    category = profile.get("category", "Vegetable")
+    base_demand = float(profile["baseline_demand_kg"])
+    dist_factor = get_district_price_factor(norm_district)
+    base_price = round(float(profile["base_modal_price"]) * dist_factor, 2)
+    msp_floor = float(profile.get("msp_floor", 0.0))
 
-    profile = COMMODITY_PROFILES.get(crop, COMMODITY_PROFILES["Tomato"])
-    base_demand = profile["baseline_demand_kg"]
-    dist_factor = get_district_price_factor(district)
-    base_price = round(profile["base_modal_price"] * dist_factor, 2)
-    msp_floor = profile.get("msp_floor", 0.0)
-
+    # Causal arrival baselines & smooth defaults when offline
     if previous_demand_kg is None:
         previous_demand_kg = float(base_demand)
     if current_supply_kg is None:
-        current_supply_kg = float(base_demand * 0.95)
+        current_supply_kg = float(previous_demand_kg)
     if supply_lag7_kg is None:
-        supply_lag7_kg = float(current_supply_kg * 0.98)
-    if temperature_celsius is None:
-        temperature_celsius = 26.0 + 8.0 * math.sin((month - 4) * math.pi / 6)
-    if humidity_pct is None:
-        humidity_pct = 65.0 if season == "Kharif" else 45.0
-    if rainfall_mm is None:
-        rainfall_mm = 5.0 if season == "Kharif" else 0.2
+        supply_lag7_kg = float(current_supply_kg)
+    if arrival_ema_7d is None:
+        arrival_ema_7d = 0.55 * float(previous_demand_kg) + 0.45 * float(supply_lag7_kg)
+    if arrival_ema_28d is None:
+        arrival_ema_28d = 0.40 * float(arrival_ema_7d) + 0.60 * float(supply_lag7_kg)
+    if arrival_volatility_14d is None:
+        arrival_volatility_14d = abs(float(previous_demand_kg) - float(arrival_ema_28d)) / max(100.0, float(arrival_ema_28d))
+    if state_arrival_lag1 is None:
+        state_arrival_lag1 = float(arrival_ema_28d)
+    if days_since_last_trade is None:
+        days_since_last_trade = 1.0
+
+    # Causal price baselines & smooth defaults when offline
     if modal_price_lag1 is None:
         modal_price_lag1 = base_price
     if modal_price_lag7 is None:
-        modal_price_lag7 = round(base_price * 0.98, 2)
+        modal_price_lag7 = float(modal_price_lag1)
+    if modal_price_lag3 is None:
+        modal_price_lag3 = 0.65 * float(modal_price_lag1) + 0.35 * float(modal_price_lag7)
+    if modal_price_lag14 is None:
+        modal_price_lag14 = float(modal_price_lag7)
+    if price_ema_7d is None:
+        price_ema_7d = 0.5 * float(modal_price_lag1) + 0.3 * float(modal_price_lag3) + 0.2 * float(modal_price_lag7)
+    if price_ema_14d is None:
+        price_ema_14d = 0.4 * float(price_ema_7d) + 0.3 * float(modal_price_lag7) + 0.3 * float(modal_price_lag14)
+    if price_ema_28d is None:
+        price_ema_28d = 0.55 * float(price_ema_14d) + 0.45 * float(modal_price_lag14)
+    if price_volatility_7d is None:
+        price_volatility_7d = abs(float(modal_price_lag1) - float(modal_price_lag7)) / max(0.5, float(price_ema_7d))
+    if price_volatility_14d is None:
+        price_volatility_14d = abs(float(modal_price_lag1) - float(modal_price_lag14)) / max(0.5, float(price_ema_14d))
+    if price_std_14d is None:
+        price_std_14d = float(price_volatility_14d) * max(0.5, float(price_ema_14d))
+    if price_spread_pct is None:
+        price_spread_pct = 0.12
+    if state_modal_price_lag1 is None:
+        state_modal_price_lag1 = float(modal_price_lag1)
 
-    # 1. Festival Proximity Multiplier, Lead/Lag Ramps & Harmonics
-    fest_mult, fest_name, days_until_fest, days_since_fest = calculate_festival_proximity(sample_dt, crop)
-    effective_fest_flag = 1.0 if (festival_period or fest_mult > 1.08) else 0.0
+    # Weather / soil defaults
+    if temperature_celsius is None:
+        temperature_celsius = 26.0 + 7.5 * math.sin((target_dt.month - 4) * math.pi / 6)
+    if humidity_pct is None:
+        humidity_pct = 68.0 if season == "Kharif" else 48.0
+    if rainfall_mm is None:
+        rainfall_mm = 4.5 if season == "Kharif" else 0.2
+    if rainfall_7d_sum is None:
+        rainfall_7d_sum = float(rainfall_mm) * (4.0 if season == "Kharif" else 2.0)
+    if et0_evapotranspiration_mm is None:
+        et0_evapotranspiration_mm = max(1.5, 0.16 * float(temperature_celsius) - 0.015 * float(humidity_pct))
+    if soil_moisture_0_7cm is None:
+        soil_moisture_0_7cm = 0.30 if season == "Kharif" else 0.18
 
-    # 2. Fourier harmonics (annual & semi-annual cycles)
-    harmonics = calculate_fourier_harmonics(sample_dt)
+    # Macro defaults (neutral ratios = 1.0 when unavailable pre-2021)
+    wpi_val = float(wpi_food_ratio) if wpi_food_ratio is not None else 1.0
+    brent_val = (
+        float(brent_crude_norm)
+        if brent_crude_norm is not None
+        else (float(diesel_friction_index) if diesel_friction_index is not None else 1.0)
+    )
+    usdinr_val = float(usdinr_norm) if usdinr_norm is not None else 1.0
+    global_agri_val = float(global_agri_index) if global_agri_index is not None else 1.0
+    upag_prod_val = float(upag_log_production) if upag_log_production is not None else math.log1p(max(1000.0, base_demand * 12.0))
+    upag_yield_val = float(upag_yield_norm) if upag_yield_norm is not None else 1.0
 
-    # 3. Intra-week cadence
-    dow = sample_dt.weekday()
-    dow_angle = 2 * math.pi * dow / 7.0
+    # Festival & harmonic signals evaluated strictly on known target date (t + h)
+    fest_mult, _fest_name, days_until_fest, days_since_fest = calculate_festival_proximity(target_dt, crop)
+    if days_until_festival_override is not None:
+        days_until_fest = float(days_until_festival_override)
+    if days_since_festival_override is not None:
+        days_since_fest = float(days_since_festival_override)
+    effective_fest_flag = 1.0 if (festival_period or fest_mult > 1.08 or days_until_fest <= 2) else 0.0
+
+    harmonics = calculate_fourier_harmonics(target_dt)
+    origin_dow = sample_dt.weekday()
+    target_dow = target_dt.weekday()
+    origin_dow_angle = 2.0 * math.pi * origin_dow / 7.0
+    target_dow_angle = 2.0 * math.pi * target_dow / 7.0
+    target_month_angle = 2.0 * math.pi * (target_dt.month - 1) / 12.0
 
     row = {}
 
-    # 1. Cyclical seasonality
-    row.update(month_cyclical_features(month))
+    # 1. Cyclical origin & target calendar seasonality
+    row.update(month_cyclical_features(sample_dt.month))
+    row["target_month_sin"] = round(math.sin(target_month_angle), 6)
+    row["target_month_cos"] = round(math.cos(target_month_angle), 6)
     row["doy_sin"] = harmonics["doy_sin"]
     row["doy_cos"] = harmonics["doy_cos"]
     row["semi_sin"] = harmonics["semi_sin"]
     row["semi_cos"] = harmonics["semi_cos"]
-    row["dow_sin"] = round(math.sin(dow_angle), 6)
-    row["dow_cos"] = round(math.cos(dow_angle), 6)
-    row["is_weekend"] = 1.0 if dow in (5, 6) else 0.0
+    row["dow_sin"] = round(math.sin(origin_dow_angle), 6)
+    row["dow_cos"] = round(math.cos(origin_dow_angle), 6)
+    row["is_weekend"] = 1.0 if origin_dow in (5, 6) else 0.0
+    row["target_dow_sin"] = round(math.sin(target_dow_angle), 6)
+    row["target_dow_cos"] = round(math.cos(target_dow_angle), 6)
+    row["target_is_weekend"] = 1.0 if target_dow in (5, 6) else 0.0
+    row["horizon_h"] = float(h_days)
 
-    # 2. Demand, supply & volume metrics (in MT & kg)
-    row["previous_demand_kg"] = float(previous_demand_kg)
-    row["current_supply_kg"] = float(current_supply_kg)
-    row["supply_tonnes"] = round(float(current_supply_kg) / 1000.0, 3)
-    row["demand_supply_ratio"] = round(previous_demand_kg / max(1.0, current_supply_kg), 4)
-    row["supply_momentum_7d"] = round((current_supply_kg - supply_lag7_kg) / max(1.0, supply_lag7_kg), 4)
+    # 2. Causal arrival / demand dynamics & censored trade gap
+    prev_q = max(0.0, float(previous_demand_kg))
+    curr_s = max(0.0, float(current_supply_kg))
+    lag7_q = max(0.0, float(supply_lag7_kg))
+    ema7_q = max(0.0, float(arrival_ema_7d))
+    ema28_q = max(1.0, float(arrival_ema_28d))
 
-    # 3. Market price dynamics & momentum (Agmarknet modal prices)
-    row["modal_price_lag1"] = float(modal_price_lag1)
-    row["modal_price_lag7"] = float(modal_price_lag7)
-    row["price_momentum_7d"] = round((modal_price_lag1 - modal_price_lag7) / max(0.1, modal_price_lag7), 4)
-    row["price_volatility_7d"] = round(abs(modal_price_lag1 - modal_price_lag7) / max(0.1, modal_price_lag1), 4)
-    row["msp_floor_ratio"] = round(modal_price_lag1 / max(1.0, msp_floor), 4) if msp_floor > 0 else 1.0
+    row["previous_demand_kg"] = prev_q
+    row["current_supply_kg"] = curr_s
+    row["supply_tonnes"] = round(curr_s / 1000.0, 3)
+    row["supply_lag7_kg"] = lag7_q
+    row["arrival_ema_7d"] = round(ema7_q, 2)
+    row["arrival_ema_28d"] = round(ema28_q, 2)
+    row["log_arrival_lag1"] = round(math.log(prev_q + 100.0), 5)
+    row["log_arrival_lag7"] = round(math.log(lag7_q + 100.0), 5)
+    row["log_arrival_ema7"] = round(math.log(ema7_q + 100.0), 5)
+    row["log_arrival_ema28"] = round(math.log(ema28_q + 100.0), 5)
+    row["demand_supply_ratio"] = round(_safe_ratio(prev_q, ema28_q, floor=100.0, lo=0.05, hi=8.0), 4)
+    row["supply_momentum_7d"] = round(_safe_ratio(ema7_q - ema28_q, ema28_q, floor=100.0, lo=-0.95, hi=5.0), 4)
+    row["arrival_volatility_14d"] = round(_clip(float(arrival_volatility_14d), 0.0, 3.0), 4)
+    row["arrival_glut_ratio"] = round(_safe_ratio(ema28_q, base_demand, floor=100.0, lo=0.02, hi=25.0), 4)
+    row["state_arrival_ratio_lag1"] = round(_safe_ratio(prev_q, float(state_arrival_lag1), floor=100.0, lo=0.02, hi=10.0), 4)
+    row["days_since_last_trade"] = round(_clip(float(days_since_last_trade), 0.0, 45.0), 1)
 
-    # 4. Exogenous signals (weather & festivals)
+    # 3. Causal multi-scale market price dynamics & spatial spreads
+    p1 = max(0.5, float(modal_price_lag1))
+    p3 = max(0.5, float(modal_price_lag3))
+    p7 = max(0.5, float(modal_price_lag7))
+    p14 = max(0.5, float(modal_price_lag14))
+    p_ema3 = max(0.5, 0.55 * p1 + 0.45 * p3)
+    p_ema7 = max(0.5, float(price_ema_7d))
+    p_ema14 = max(0.5, float(price_ema_14d))
+    p_ema28 = max(0.5, float(price_ema_28d))
+    vol7 = _clip(float(price_volatility_7d), 0.0, 2.5)
+    vol14 = _clip(float(price_volatility_14d), 0.0, 2.5)
+    std14 = max(0.2, float(price_std_14d))
+
+    row["modal_price_lag1"] = round(p1, 2)
+    row["modal_price_lag3"] = round(p3, 2)
+    row["modal_price_lag7"] = round(p7, 2)
+    row["modal_price_lag14"] = round(p14, 2)
+    row["log_spot_price"] = round(math.log(p1 + 1.0), 5)
+    row["price_ema_3d"] = round(p_ema3, 2)
+    row["price_ema_7d"] = round(p_ema7, 2)
+    row["price_ema_14d"] = round(p_ema14, 2)
+    row["price_ema_28d"] = round(p_ema28, 2)
+    row["price_momentum_3d"] = round(_safe_ratio(p1 - p3, p3, floor=0.5, lo=-0.85, hi=3.0), 4)
+    row["price_momentum_7d"] = round(_safe_ratio(p1 - p7, p7, floor=0.5, lo=-0.85, hi=3.0), 4)
+    row["price_momentum_14d"] = round(_safe_ratio(p1 - p14, p14, floor=0.5, lo=-0.85, hi=3.0), 4)
+    row["price_ratio_ema28"] = round(_safe_ratio(p1, p_ema28, floor=0.5, lo=0.2, hi=4.0), 4)
+    row["price_volatility_7d"] = round(vol7, 4)
+    row["price_volatility_14d"] = round(vol14, 4)
+    row["bollinger_bandwidth"] = round(4.0 * vol14, 4)
+    row["bollinger_zscore"] = round(_clip((p1 - p_ema14) / std14, -4.0, 4.0), 4)
+    row["price_spread_pct"] = round(_clip(float(price_spread_pct), 0.0, 2.5), 4)
+    row["state_modal_price_lag1"] = round(max(0.5, float(state_modal_price_lag1)), 2)
+    row["local_vs_state_price_ratio"] = round(_safe_ratio(p1, float(state_modal_price_lag1), floor=0.5, lo=0.25, hi=3.5), 4)
+    row["msp_floor_ratio"] = round(_safe_ratio(p1, msp_floor, floor=1.0, lo=0.3, hi=4.0), 4) if msp_floor > 0 else 1.0
+
+    # 4. Exogenous weather, soil moisture, evapotranspiration & festivals
     row["festival_flag"] = effective_fest_flag
     row["festival_multiplier"] = round(float(fest_mult), 3)
-    row["days_until_festival"] = float(days_until_fest)
-    row["days_since_festival"] = float(days_since_fest)
-    row["temperature_celsius"] = round(float(temperature_celsius), 1)
-    row["humidity_pct"] = round(float(humidity_pct), 1)
-    row["rainfall_mm"] = round(float(rainfall_mm), 1)
-    row["heat_stress_index"] = round(float(temperature_celsius) + 0.05 * float(humidity_pct), 2)
+    row["days_until_festival"] = round(_clip(float(days_until_fest), 0.0, 60.0), 1)
+    row["days_since_festival"] = round(_clip(float(days_since_fest), 0.0, 60.0), 1)
+    row["temperature_celsius"] = round(_clip(float(temperature_celsius), -5.0, 52.0), 1)
+    row["humidity_pct"] = round(_clip(float(humidity_pct), 5.0, 100.0), 1)
+    row["rainfall_mm"] = round(_clip(float(rainfall_mm), 0.0, 350.0), 1)
+    row["rainfall_7d_sum"] = round(_clip(float(rainfall_7d_sum), 0.0, 800.0), 1)
+    row["heat_stress_index"] = round(row["temperature_celsius"] + 0.05 * row["humidity_pct"], 2)
+    row["et0_evapotranspiration_mm"] = round(_clip(float(et0_evapotranspiration_mm), 0.0, 18.0), 2)
+    row["soil_moisture_0_7cm"] = round(_clip(float(soil_moisture_0_7cm), 0.0, 0.8), 3)
 
-    # 5. Perishability degradation & economic parameters
+    # 5. Perishability degradation & economic elasticity
     is_perishable = 1.0 if profile["perishability_tier"] in ("CRITICAL", "HIGH") else 0.0
-    row["perishability_heat_penalty"] = round(max(0.0, (temperature_celsius - 28.0)) * is_perishable, 3)
-    row["price_elasticity_coeff"] = profile["price_elasticity"]
+    row["perishability_heat_penalty"] = round(max(0.0, (row["temperature_celsius"] - 28.0)) * is_perishable, 3)
+    row["price_elasticity_coeff"] = float(profile["price_elasticity"])
     row["perishability_baseline_days"] = float(profile["perishability_days"])
 
     deprec = calculate_perishability_depreciation(
         crop=crop,
-        base_modal_price=base_price,
+        base_modal_price=p1,
         transit_days=1.5,
-        temp_c=float(temperature_celsius),
+        temp_c=row["temperature_celsius"],
     )
     row["shelf_life_depreciation_factor"] = deprec["decay_fraction"]
 
-    # 6. Multi-Scale Lagged Price Memory & Volatility
-    price_ema_3d = 0.65 * modal_price_lag1 + 0.35 * modal_price_lag7
-    price_ema_14d = 0.35 * modal_price_lag1 + 0.65 * modal_price_lag7
-    volatility_14d = abs(modal_price_lag1 - modal_price_lag7) / max(0.1, modal_price_lag1)
-    bollinger_bw = round(4.0 * volatility_14d, 4)
-
-    row["price_ema_3d"] = round(float(price_ema_3d), 2)
-    row["price_ema_14d"] = round(float(price_ema_14d), 2)
-    row["price_volatility_14d"] = round(float(volatility_14d), 4)
-    row["bollinger_bandwidth"] = round(float(bollinger_bw), 4)
-    row["arrival_glut_ratio"] = round(float(current_supply_kg) / max(1.0, float(base_demand)), 4)
-
-    # 7. Macroeconomic Shocks, Policy Interventions & Gravity Transit
-    row["export_ban_active"] = float(export_ban_active) if export_ban_active is not None else (1.0 if (crop in ("Onion", "Rice") and year in (2023, 2024) and month in (8, 9, 10, 11, 12, 1, 2)) else 0.0)
-    row["diesel_friction_index"] = float(diesel_friction_index) if diesel_friction_index is not None else round(1.0 + 0.05 * math.sin((year - 2023) * 1.5), 3)
-    row["climate_anomaly_risk"] = float(climate_anomaly_risk) if climate_anomaly_risk is not None else (1.0 if (year == 2023 and season in ("Kharif", "Rabi")) else 0.0)
-    row["macro_buffer_release"] = float(macro_buffer_release) if macro_buffer_release is not None else (1.0 if (crop in ("Onion", "Tomato") and modal_price_lag1 > base_price * 1.35) else 0.0)
+    # 6. Causal Macro Inflation, Global Energy/FX & UPAG Structural Production
+    row["wpi_food_ratio"] = round(_clip(wpi_val, 0.5, 2.5), 4)
+    row["brent_crude_norm"] = round(_clip(brent_val, 0.3, 3.0), 4)
+    row["usdinr_norm"] = round(_clip(usdinr_val, 0.5, 2.0), 4)
+    row["global_agri_index"] = round(_clip(global_agri_val, 0.3, 3.0), 4)
+    row["upag_log_production"] = round(_clip(upag_prod_val, 0.0, 20.0), 4)
+    row["upag_yield_norm"] = round(_clip(upag_yield_val, 0.2, 4.0), 4)
+    row["macro_buffer_release"] = (
+        float(macro_buffer_release)
+        if macro_buffer_release is not None
+        else (1.0 if (crop in ("Onion", "Tomato", "Potato", "Wheat", "Rice") and row["price_ratio_ema28"] > 1.35) else 0.0)
+    )
     row["gravity_transit_cost"] = round(dist_factor * 0.88, 4)
 
-    # 8. Direct multi-horizon feature (v0.6.0 FIX 4)
-    row["horizon_h"] = float(horizon_h) if horizon_h is not None else 1.0
-
-    # 9. One-hot categorical encodings across all 24 crops, 36 districts, 3 seasons
+    # 7. Categoricals: crop (24), category (6), district (36), season (3)
     for c in KNOWN_CROPS:
         row[f"crop_{c}"] = 1.0 if c == crop else 0.0
+    for cat in COMMODITY_CATEGORIES:
+        row[f"category_{cat}"] = 1.0 if cat == category else 0.0
     for d in KNOWN_DISTRICTS:
-        row[f"district_{d}"] = 1.0 if d == district else 0.0
+        row[f"district_{d}"] = 1.0 if d == norm_district else 0.0
     for s in KNOWN_SEASONS:
         row[f"season_{s}"] = 1.0 if s == season else 0.0
 
@@ -654,6 +913,6 @@ def build_advanced_feature_row(
 
 
 def get_feature_column_names() -> List[str]:
-    """Return sorted canonical feature column list."""
+    """Return sorted canonical feature column list for v0.7.0."""
     sample = build_advanced_feature_row(crop="Tomato", district="Pune", month=6)
     return sorted(sample.keys())
