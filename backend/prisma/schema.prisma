@@ -25,8 +25,9 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 // =============================================================================
@@ -55,19 +56,19 @@ enum QualityGrade {
 }
 
 enum ListingStatus {
-  AVAILABLE      // Fully available, no reservations
+  AVAILABLE // Fully available, no reservations
   PARTIALLY_RESERVED // Part of the quantity is reserved
-  RESERVED       // Fully reserved — do not match further
-  SOLD           // Order fulfilled and settled
-  EXPIRED        // Past harvest date / withdrawn by farmer
+  RESERVED // Fully reserved — do not match further
+  SOLD // Order fulfilled and settled
+  EXPIRED // Past harvest date / withdrawn by farmer
 }
 
 enum ProposalStatus {
-  PENDING        // Sent to farmer/FPO, awaiting consent
-  ACCEPTED       // Farmer/FPO explicitly accepted — triggers Reservation
-  REJECTED       // Farmer/FPO rejected — triggers shortfall rematching
-  CANCELLED      // Cancelled by system before farmer responded
-  EXPIRED        // Farmer did not respond within deadline
+  PENDING // Sent to farmer/FPO, awaiting consent
+  ACCEPTED // Farmer/FPO explicitly accepted — triggers Reservation
+  REJECTED // Farmer/FPO rejected — triggers shortfall rematching
+  CANCELLED // Cancelled by system before farmer responded
+  EXPIRED // Farmer did not respond within deadline
 }
 
 enum OrderStatus {
@@ -112,19 +113,19 @@ enum CancellationStatus {
 }
 
 enum RequirementStatus {
-  OPEN           // Accepting supplier matches
-  MATCHING       // System is running matching algorithm
+  OPEN // Accepting supplier matches
+  MATCHING // System is running matching algorithm
   PARTIALLY_MATCHED
-  FULLY_MATCHED  // All quantity allocated and accepted
-  FULFILLED      // Order settled end-to-end
+  FULLY_MATCHED // All quantity allocated and accepted
+  FULFILLED // Order settled end-to-end
   CANCELLED
   EXPIRED
 }
 
 enum PaymentStatus {
-  ESCROW_HELD    // Buyer paid, held in escrow
-  RELEASED       // Released to farmers/FPOs after delivery verification
-  REFUNDED       // Refunded to buyer (dispute/cancellation)
+  ESCROW_HELD // Buyer paid, held in escrow
+  RELEASED // Released to farmers/FPOs after delivery verification
+  REFUNDED // Refunded to buyer (dispute/cancellation)
   DISPUTED
 }
 
@@ -309,8 +310,8 @@ model User {
   adminProfile     AdminProfile?
 
   // Auth
-  refreshTokens    RefreshToken[]
-  otpCodes         OtpCode[]
+  refreshTokens RefreshToken[]
+  otpCodes      OtpCode[]
 
   // Activity
   notifications    Notification[]
@@ -330,15 +331,15 @@ model User {
 }
 
 model RefreshToken {
-  id          String    @id @default(uuid())
-  userId      String
-  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  tokenHash   String    @unique  // Store bcrypt hash, never plaintext
-  expiresAt   DateTime
-  revokedAt   DateTime?
-  userAgent   String?
-  ipAddress   String?
-  createdAt   DateTime  @default(now())
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique // Store bcrypt hash, never plaintext
+  expiresAt DateTime
+  revokedAt DateTime?
+  userAgent String?
+  ipAddress String?
+  createdAt DateTime  @default(now())
 
   @@index([userId])
   @@index([tokenHash])
@@ -354,11 +355,13 @@ model OtpCode {
   expiresAt   DateTime
   usedAt      DateTime?
   attempts    Int       @default(0)
+  lockedUntil DateTime?
   createdAt   DateTime  @default(now())
 
   @@index([userId])
   @@index([identifier])
   @@index([purpose])
+  @@index([userId, purpose, createdAt])
 }
 
 // =============================================================================
@@ -366,29 +369,29 @@ model OtpCode {
 // =============================================================================
 
 model FarmerProfile {
-  id              String    @id @default(uuid())
-  userId          String    @unique
-  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id     String @id @default(uuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   // FPO membership (optional)
-  fpoId           String?
-  fpo             FPOProfile? @relation(fields: [fpoId], references: [id])
+  fpoId String?
+  fpo   FPOProfile? @relation(fields: [fpoId], references: [id])
 
   // Farm details
-  landSizeAcres   Float     @default(1.0)
-  produceTypes    String[]  // e.g. ["Tomato", "Onion"]
-  state           String
-  district        String
-  village         String?
-  latitude        Float?
-  longitude       Float?
+  landSizeAcres Float    @default(1.0)
+  produceTypes  String[] // e.g. ["Tomato", "Onion"]
+  state         String
+  district      String
+  village       String?
+  latitude      Float?
+  longitude     Float?
 
   // Verification documents
-  aadhaarVerified Boolean   @default(false)
+  aadhaarVerified     Boolean @default(false)
   bankAccountVerified Boolean @default(false)
 
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   listings        ProduceListing[]
   allocations     AllocationItem[]
@@ -405,24 +408,24 @@ model FarmerProfile {
 }
 
 model FPOProfile {
-  id               String    @id @default(uuid())
-  userId           String    @unique
-  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id     String @id @default(uuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  fpoName          String
-  registrationNo   String    @unique
-  memberCount      Int       @default(0)
-  state            String
-  district         String
-  address          String?
-  latitude         Float?
-  longitude        Float?
+  fpoName        String
+  registrationNo String  @unique
+  memberCount    Int     @default(0)
+  state          String
+  district       String
+  address        String?
+  latitude       Float?
+  longitude      Float?
 
   registrationCertVerified Boolean @default(false)
   commissionRatePercent    Float   @default(0)
 
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   members          FarmerProfile[]
   listings         ProduceListing[]
@@ -441,12 +444,12 @@ model FPOProfile {
 }
 
 model BuyerProfile {
-  id               String    @id @default(uuid())
-  userId           String    @unique
-  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id     String @id @default(uuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   organizationName String
-  buyerType        String    // "Individual" | "Wholesaler" | "Supermarket" | "Hotel" | "Restaurant" | "Retailer" | "Government"
+  buyerType        String // "Individual" | "Wholesaler" | "Supermarket" | "Hotel" | "Restaurant" | "Retailer" | "Government"
   gstNumber        String?
   deliveryState    String?
   deliveryDistrict String?
@@ -455,23 +458,23 @@ model BuyerProfile {
   longitude        Float?
 
   // Phase 2: Business details & verification
-  verificationStatus String   @default("NOT_SUBMITTED") // "NOT_SUBMITTED" | "PENDING" | "VERIFIED" | "REJECTED" | "ADDITIONAL_INFORMATION_REQUIRED"
+  verificationStatus String  @default("NOT_SUBMITTED") // "NOT_SUBMITTED" | "PENDING" | "VERIFIED" | "REJECTED" | "ADDITIONAL_INFORMATION_REQUIRED"
   verificationNotes  String?
   businessCategory   String?
   contactPerson      String?
 
   // Phase 2: Dedicated Billing Address
-  billingAddress     String?
-  billingState       String?
-  billingDistrict    String?
-  billingPincode     String?
-  billingGstin       String?
+  billingAddress  String?
+  billingState    String?
+  billingDistrict String?
+  billingPincode  String?
+  billingGstin    String?
 
   // Phase 2: Preferences
   notificationPreferences Json?
 
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   requirements     BuyerRequirement[]
   orders           Order[]
@@ -487,27 +490,27 @@ model BuyerProfile {
 }
 
 model BuyerAddress {
-  id                   String       @id @default(uuid())
-  buyerId              String
-  buyer                BuyerProfile @relation(fields: [buyerId], references: [id], onDelete: Cascade)
+  id      String       @id @default(uuid())
+  buyerId String
+  buyer   BuyerProfile @relation(fields: [buyerId], references: [id], onDelete: Cascade)
 
   recipientName        String
   contactNumber        String
-  addressType          String       @default("HOME") // "HOME" | "BUSINESS" | "BILLING" | "OTHER"
+  addressType          String  @default("HOME") // "HOME" | "BUSINESS" | "BILLING" | "OTHER"
   addressLine1         String
   addressLine2         String?
   locality             String?
   city                 String
   state                String
   postalCode           String
-  country              String       @default("India")
+  country              String  @default("India")
   deliveryInstructions String?
   isDefault            Boolean      @default(false)
   latitude             Float?
   longitude            Float?
 
-  createdAt            DateTime     @default(now())
-  updatedAt            DateTime     @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@index([buyerId])
   @@index([isDefault])
@@ -621,12 +624,12 @@ model WebhookEvent {
 }
 
 model LogisticsProfile {
-  id               String    @id @default(uuid())
-  userId           String    @unique
-  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id     String @id @default(uuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   // Transport Partner Sub-Role: "DRIVER" | "VEHICLE_OWNER" | "FLEET_OPERATOR"
-  partnerType      String    @default("VEHICLE_OWNER")
+  partnerType      String   @default("VEHICLE_OWNER")
   companyName      String
   licenseNo        String?
   serviceStates    String[]
@@ -647,30 +650,30 @@ model LogisticsProfile {
   driverVerified   Boolean   @default(false)
 
   // Fleet Operator / Business Credentials
-  panNumber        String?
-  gstin            String?
-  businessRegNo    String?
-  businessCertUrl  String?
-  ownershipType    String?   @default("Individual") // "Individual" | "Partnership" | "Private Ltd"
+  panNumber       String?
+  gstin           String?
+  businessRegNo   String?
+  businessCertUrl String?
+  ownershipType   String? @default("Individual") // "Individual" | "Partnership" | "Private Ltd"
 
   // Payout & Banking Details
   accountHolderName String?
-  bankName         String?
-  accountNumber    String?
-  ifscCode         String?
+  bankName          String?
+  accountNumber     String?
+  ifscCode          String?
 
   // Verification Audit & Status
-  licenseVerified  Boolean   @default(false)
-  verificationStatus String  @default("PENDING") // "PENDING" | "VERIFIED" | "REJECTED"
-  adminRemarks     String?
-  rejectionReason  String?
-  verifiedAt       DateTime?
+  licenseVerified    Boolean   @default(false)
+  verificationStatus String    @default("PENDING") // "PENDING" | "VERIFIED" | "REJECTED"
+  adminRemarks       String?
+  rejectionReason    String?
+  verifiedAt         DateTime?
 
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  vehicles         Vehicle[]
-  deliveries       DeliveryRecord[]
+  vehicles   Vehicle[]
+  deliveries DeliveryRecord[]
 
   @@index([licenseNo])
   @@index([partnerType])
@@ -678,14 +681,14 @@ model LogisticsProfile {
 }
 
 model AdminProfile {
-  id               String    @id @default(uuid())
-  userId           String    @unique
-  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id     String @id @default(uuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  department       String    @default("DoCA")
-  designation      String?
+  department  String  @default("DoCA")
+  designation String?
 
-  createdAt        DateTime  @default(now())
+  createdAt DateTime @default(now())
 }
 
 // =============================================================================
@@ -693,13 +696,13 @@ model AdminProfile {
 // =============================================================================
 
 model ProduceListing {
-  id               String        @id @default(uuid())
-  farmerId         String
-  farmer           FarmerProfile @relation(fields: [farmerId], references: [id], onDelete: Cascade)
+  id       String        @id @default(uuid())
+  farmerId String
+  farmer   FarmerProfile @relation(fields: [farmerId], references: [id], onDelete: Cascade)
 
   // Optional FPO aggregation context
-  fpoId            String?
-  fpo              FPOProfile?   @relation(fields: [fpoId], references: [id])
+  fpoId String?
+  fpo   FPOProfile? @relation(fields: [fpoId], references: [id])
 
   // Product info
   cropName         String
@@ -713,15 +716,15 @@ model ProduceListing {
   isOrganic        Boolean       @default(false)
 
   // Quantity tracking — INVARIANT: reservedQty <= totalQuantityKg
-  totalQuantityKg  Float
-  reservedQty      Float         @default(0)  // atomically updated on Reservation
-  soldQty          Float         @default(0)
+  totalQuantityKg Float
+  reservedQty     Float @default(0) // atomically updated on Reservation
+  soldQty         Float @default(0)
 
   askingPricePerKg Float
   minPricePerKg    Float
 
-  harvestDate      DateTime
-  expiryDate       DateTime?
+  harvestDate DateTime
+  expiryDate  DateTime?
 
   // Location
   state            String
@@ -731,15 +734,15 @@ model ProduceListing {
   pincode          String?
   latitude         Float?
   longitude        Float?
-  locationAccuracy String?       @default("GPS_PIN")
+  locationAccuracy String? @default("GPS_PIN")
 
-  imageUrl         String?
-  description      String?
+  imageUrl    String?
+  description String?
 
-  status           ListingStatus @default(AVAILABLE)
+  status ListingStatus @default(AVAILABLE)
 
-  createdAt        DateTime      @default(now())
-  updatedAt        DateTime      @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   allocationItems  AllocationItem[]
   lotContributions ProduceLotContribution[]
@@ -759,15 +762,15 @@ model ProduceListing {
 // =============================================================================
 
 model BuyerRequirement {
-  id               String            @id @default(uuid())
-  buyerId          String
-  buyer            BuyerProfile      @relation(fields: [buyerId], references: [id], onDelete: Cascade)
+  id      String       @id @default(uuid())
+  buyerId String
+  buyer   BuyerProfile @relation(fields: [buyerId], references: [id], onDelete: Cascade)
 
-  cropName         String
-  quantityKg       Float
-  maxPricePerKg    Float
-  requiredByDate   DateTime
-  qualityGrade     QualityGrade?
+  cropName       String
+  quantityKg     Float
+  maxPricePerKg  Float
+  requiredByDate DateTime
+  qualityGrade   QualityGrade?
 
   deliveryState    String
   deliveryDistrict String
@@ -775,12 +778,12 @@ model BuyerRequirement {
   latitude         Float?
   longitude        Float?
 
-  notes            String?
+  notes String?
 
-  status           RequirementStatus @default(OPEN)
+  status RequirementStatus @default(OPEN)
 
-  createdAt        DateTime          @default(now())
-  updatedAt        DateTime          @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   proposals        AllocationProposal[]
   order            Order?
@@ -800,20 +803,20 @@ model BuyerRequirement {
 // It is NOT a reservation. Inventory is not decremented until
 // the farmer/FPO explicitly ACCEPTS and the system creates a Reservation.
 model AllocationProposal {
-  id              String            @id @default(uuid())
-  requirementId   String
-  requirement     BuyerRequirement  @relation(fields: [requirementId], references: [id], onDelete: Cascade)
+  id            String           @id @default(uuid())
+  requirementId String
+  requirement   BuyerRequirement @relation(fields: [requirementId], references: [id], onDelete: Cascade)
 
   // Aggregated set of supplier assignments
   totalAllocatedKg Float
-  matchScore       Float             // 0–100 composite score
+  matchScore       Float // 0–100 composite score
 
-  status           ProposalStatus   @default(PENDING)
-  consentDeadline  DateTime          // After this, status → EXPIRED
+  status          ProposalStatus @default(PENDING)
+  consentDeadline DateTime // After this, status → EXPIRED
 
-  notes            String?
-  createdAt        DateTime          @default(now())
-  updatedAt        DateTime          @updatedAt
+  notes     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   items            AllocationItem[]
   reservation      Reservation?
@@ -825,27 +828,27 @@ model AllocationProposal {
 
 // Each item in a proposal targets one farmer/FPO's listing.
 model AllocationItem {
-  id               String             @id @default(uuid())
-  proposalId       String
-  proposal         AllocationProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
-  listingId        String
-  listing          ProduceListing     @relation(fields: [listingId], references: [id])
+  id         String             @id @default(uuid())
+  proposalId String
+  proposal   AllocationProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  listingId  String
+  listing    ProduceListing     @relation(fields: [listingId], references: [id])
 
-  farmerId         String?
-  farmer           FarmerProfile?     @relation(fields: [farmerId], references: [id])
-  fpoId            String?
-  fpo              FPOProfile?        @relation(fields: [fpoId], references: [id])
+  farmerId String?
+  farmer   FarmerProfile? @relation(fields: [farmerId], references: [id])
+  fpoId    String?
+  fpo      FPOProfile?    @relation(fields: [fpoId], references: [id])
 
-  allocatedQtyKg   Float
+  allocatedQtyKg     Float
   proposedPricePerKg Float
 
   // Consent tracking per item
-  status           ProposalStatus     @default(PENDING)
-  consentAt        DateTime?
-  rejectionReason  String?
+  status          ProposalStatus @default(PENDING)
+  consentAt       DateTime?
+  rejectionReason String?
 
-  createdAt        DateTime           @default(now())
-  updatedAt        DateTime           @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@index([proposalId])
   @@index([listingId])
@@ -857,17 +860,17 @@ model AllocationItem {
 // Atomic: all-or-nothing within a database transaction.
 // INVARIANT: A listing's reservedQty never exceeds totalQuantityKg.
 model Reservation {
-  id               String             @id @default(uuid())
-  proposalId       String             @unique
-  proposal         AllocationProposal @relation(fields: [proposalId], references: [id])
-  orderId          String?            @unique
-  order            Order?             @relation(fields: [orderId], references: [id])
+  id         String             @id @default(uuid())
+  proposalId String             @unique
+  proposal   AllocationProposal @relation(fields: [proposalId], references: [id])
+  orderId    String?            @unique
+  order      Order?             @relation(fields: [orderId], references: [id])
 
-  totalReservedKg  Float
-  expiresAt        DateTime?          // Reservations expire if order not confirmed
+  totalReservedKg Float
+  expiresAt       DateTime? // Reservations expire if order not confirmed
 
-  releasedAt       DateTime?          // Set when reservation is released (rejection/cancellation)
-  createdAt        DateTime           @default(now())
+  releasedAt DateTime? // Set when reservation is released (rejection/cancellation)
+  createdAt  DateTime  @default(now())
 
   @@index([proposalId])
 }
@@ -1037,15 +1040,15 @@ model CancellationRequest {
 
 // Immutable log of every status transition.
 model OrderStatusEvent {
-  id          String      @id @default(uuid())
-  orderId     String
-  order       Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  fromStatus  OrderStatus?
-  toStatus    OrderStatus
-  changedBy   String      // userId of actor
-  reason      String?
-  metadata    Json?
-  createdAt   DateTime    @default(now())
+  id         String       @id @default(uuid())
+  orderId    String
+  order      Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  fromStatus OrderStatus?
+  toStatus   OrderStatus
+  changedBy  String // userId of actor
+  reason     String?
+  metadata   Json?
+  createdAt  DateTime     @default(now())
 
   @@index([orderId])
 }
@@ -1055,55 +1058,58 @@ model OrderStatusEvent {
 // =============================================================================
 
 model Vehicle {
-  id               String           @id @default(uuid())
-  logisticsId      String
-  logistics        LogisticsProfile @relation(fields: [logisticsId], references: [id], onDelete: Cascade)
+  id          String           @id @default(uuid())
+  logisticsId String
+  logistics   LogisticsProfile @relation(fields: [logisticsId], references: [id], onDelete: Cascade)
 
-  vehicleNumber    String           @unique
-  vehicleType      String           // "Truck" | "Mini-Truck" | "Tempo" | "Refrigerated"
-  capacityKg       Float
-  driverName       String
-  driverPhone      String
+  vehicleNumber String @unique
+  vehicleType   String // "Truck" | "Mini-Truck" | "Tempo" | "Refrigerated"
+  capacityKg    Float
+  driverName    String
+  driverPhone   String
 
   // Professional Vehicle Specifications
-  make             String?          // e.g. Tata, Mahindra, Ashok Leyland, Eicher
-  model            String?          // e.g. Intra V30, Ace Gold, Bolero Maxi Truck, 407 Gold
-  manufacturingYear Int?            // e.g. 2022
-  category         String           @default("MCV") // "SCV" | "MCV" | "HCV"
-  fuelType         String           @default("DIESEL") // "DIESEL" | "PETROL" | "CNG" | "ELECTRIC"
-  gvwKg            Float?           // Gross vehicle weight
-  mileageKmpl      Float?           // Fuel efficiency in km/L
-  dimensions       String?          // e.g. "14ft x 6ft x 6ft"
-  isRefrigerated   Boolean          @default(false)
-  minTempC         Float?
-  maxTempC         Float?
-  baseHub          String?          // Base depot / city
-  operatingDistricts String[]       @default([])
-  photoUrls        String[]         @default([])
+  make               String? // e.g. Tata, Mahindra, Ashok Leyland, Eicher
+  model              String? // e.g. Intra V30, Ace Gold, Bolero Maxi Truck, 407 Gold
+  manufacturingYear  Int? // e.g. 2022
+  category           String   @default("MCV") // "SCV" | "MCV" | "HCV"
+  fuelType           String   @default("DIESEL") // "DIESEL" | "PETROL" | "CNG" | "ELECTRIC"
+  gvwKg              Float? // Gross vehicle weight
+  mileageKmpl        Float? // Fuel efficiency in km/L
+  dimensions         String? // e.g. "14ft x 6ft x 6ft"
+  isRefrigerated     Boolean  @default(false)
+  minTempC           Float?
+  maxTempC           Float?
+  baseHub            String? // Base depot / city
+  operatingDistricts String[] @default([])
+  photoUrls          String[] @default([])
 
-  status           VehicleStatus    @default(AVAILABLE)
+  status           VehicleStatus @default(AVAILABLE)
+  isOnline         Boolean       @default(false) // Live "Online / Available for Trips" toggle
+  perKmRate        Float?        // Vehicle freight rate per km (falls back to PlatformConfig)
+  baseFare         Float?
   currentLatitude  Float?
   currentLongitude Float?
   lastLocationAt   DateTime?
 
   // Document verification statuses
-  rcVerified        Boolean         @default(false)
-  insuranceVerified Boolean         @default(false)
-  fitnessVerified   Boolean         @default(false)
-  permitVerified    Boolean         @default(false)
-  pucVerified       Boolean         @default(false)
-  taxVerified       Boolean         @default(false)
+  rcVerified        Boolean @default(false)
+  insuranceVerified Boolean @default(false)
+  fitnessVerified   Boolean @default(false)
+  permitVerified    Boolean @default(false)
+  pucVerified       Boolean @default(false)
+  taxVerified       Boolean @default(false)
 
-  verificationStatus String         @default("PENDING") // "PENDING" | "VERIFIED" | "REJECTED"
-  rejectionReason   String?
-  adminRemarks      String?
-  verifiedAt        DateTime?
+  verificationStatus String    @default("PENDING") // "PENDING" | "VERIFIED" | "REJECTED"
+  rejectionReason    String?
+  adminRemarks       String?
+  verifiedAt         DateTime?
 
-  createdAt        DateTime         @default(now())
-  updatedAt        DateTime         @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  documents        VehicleDocument[]
-  deliveries       DeliveryRecord[]
+  documents  VehicleDocument[]
+  deliveries DeliveryRecord[]
 
   @@index([status])
   @@index([logisticsId])
@@ -1112,25 +1118,25 @@ model Vehicle {
 }
 
 model VehicleDocument {
-  id                 String    @id @default(uuid())
-  vehicleId          String
-  vehicle            Vehicle   @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  id        String  @id @default(uuid())
+  vehicleId String
+  vehicle   Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
 
-  docType            String    // "RC" | "INSURANCE" | "FITNESS" | "PERMIT" | "PUC" | "ROAD_TAX"
-  docNumber          String?
-  fileUrl            String    // URL or Base64/Data URL
-  frontUrl           String?
-  backUrl            String?
-  issueDate          DateTime?
-  expiryDate         DateTime?
+  docType    String // "RC" | "INSURANCE" | "FITNESS" | "PERMIT" | "PUC" | "ROAD_TAX"
+  docNumber  String?
+  fileUrl    String // URL or Base64/Data URL
+  frontUrl   String?
+  backUrl    String?
+  issueDate  DateTime?
+  expiryDate DateTime?
 
   verificationStatus String    @default("PENDING") // "PENDING" | "VERIFIED" | "REJECTED"
   adminRemarks       String?
   rejectionReason    String?
   verifiedAt         DateTime?
 
-  createdAt          DateTime  @default(now())
-  updatedAt          DateTime  @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@index([vehicleId])
   @@index([docType])
@@ -1138,37 +1144,37 @@ model VehicleDocument {
 }
 
 model DeliveryRecord {
-  id                String           @id @default(uuid())
-  orderId           String           @unique
-  order             Order            @relation(fields: [orderId], references: [id])
+  id      String @id @default(uuid())
+  orderId String @unique
+  order   Order  @relation(fields: [orderId], references: [id])
 
-  vehicleId         String?
-  vehicle           Vehicle?         @relation(fields: [vehicleId], references: [id])
-  logisticsId       String?
-  logistics         LogisticsProfile? @relation(fields: [logisticsId], references: [id])
+  vehicleId   String?
+  vehicle     Vehicle?          @relation(fields: [vehicleId], references: [id])
+  logisticsId String?
+  logistics   LogisticsProfile? @relation(fields: [logisticsId], references: [id])
 
   // OR-Tools CVRP result (stored as JSON)
-  routeJson         Json?            // Waypoints, distances, ETA from logistics service
+  routeJson         Json? // Waypoints, distances, ETA from logistics service
   totalDistanceKm   Float?
   estimatedMinutes  Int?
   estimatedFuelCost Float?
 
   // Pickup tracking
-  pickedUpAt        DateTime?
-  pickedUpProof     String?
+  pickedUpAt    DateTime?
+  pickedUpProof String?
 
   // Delivery tracking
-  deliveredAt       DateTime?
-  proofType         DeliveryProofType?
-  proofValue        String?          // OTP or photo URL
-  verifiedAt        DateTime?        // Set when buyer confirms
-  verifiedBy        String?          // userId of verifier
+  deliveredAt DateTime?
+  proofType   DeliveryProofType?
+  proofValue  String? // OTP or photo URL
+  verifiedAt  DateTime? // Set when buyer confirms
+  verifiedBy  String? // userId of verifier
 
   // GPS tracking (stored as JSON array of {lat, lng, ts})
-  gpsTrackJson      Json?
+  gpsTrackJson Json?
 
-  createdAt         DateTime         @default(now())
-  updatedAt         DateTime         @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@index([orderId])
   @@index([vehicleId])
@@ -1180,29 +1186,29 @@ model DeliveryRecord {
 
 // INVARIANT: Payment is released only after delivery is verified.
 model Payment {
-  id               String        @id @default(uuid())
-  orderId          String        @unique
-  order            Order         @relation(fields: [orderId], references: [id])
-  buyerId          String
-  buyer            BuyerProfile  @relation(fields: [buyerId], references: [id])
+  id      String       @id @default(uuid())
+  orderId String       @unique
+  order   Order        @relation(fields: [orderId], references: [id])
+  buyerId String
+  buyer   BuyerProfile @relation(fields: [buyerId], references: [id])
 
-  totalAmount      Float
-  platformFee      Float         @default(0)
-  taxAmount        Float         @default(0)
-  netFarmerPayout  Float
+  totalAmount     Float
+  platformFee     Float @default(0)
+  taxAmount       Float @default(0)
+  netFarmerPayout Float
 
-  status           PaymentStatus @default(ESCROW_HELD)
+  status PaymentStatus @default(ESCROW_HELD)
 
   // External provider (Member 3 — test mode initially)
-  providerName     String?       // "Razorpay" | "Stripe" | "MOCK"
-  providerRef      String?       // External transaction ID
+  providerName String? // "Razorpay" | "Stripe" | "MOCK"
+  providerRef  String? // External transaction ID
 
-  paidAt           DateTime?
-  releasedAt       DateTime?     // Set only after delivery verified
-  refundedAt       DateTime?
+  paidAt     DateTime?
+  releasedAt DateTime? // Set only after delivery verified
+  refundedAt DateTime?
 
-  createdAt        DateTime      @default(now())
-  updatedAt        DateTime      @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@index([orderId])
   @@index([status])
@@ -1228,11 +1234,11 @@ model Notification {
   readAt      DateTime?
 
   // Delivery channels (Member 3)
-  sentViaSms    Boolean   @default(false)
-  sentViaEmail  Boolean   @default(false)
+  sentViaSms      Boolean @default(false)
+  sentViaEmail    Boolean @default(false)
   sentViaWhatsapp Boolean @default(false)
 
-  createdAt DateTime  @default(now())
+  createdAt DateTime @default(now())
 
   @@index([userId])
   @@index([isRead])
@@ -1244,16 +1250,16 @@ model Notification {
 // =============================================================================
 
 model AuditLog {
-  id          String      @id @default(uuid())
-  userId      String?
-  user        User?       @relation(fields: [userId], references: [id])
-  action      AuditAction
-  entityType  String      // "User" | "Order" | "Reservation" etc.
-  entityId    String?
-  metadata    Json?
-  ipAddress   String?
-  userAgent   String?
-  createdAt   DateTime    @default(now())
+  id         String      @id @default(uuid())
+  userId     String?
+  user       User?       @relation(fields: [userId], references: [id])
+  action     AuditAction
+  entityType String // "User" | "Order" | "Reservation" etc.
+  entityId   String?
+  metadata   Json?
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime    @default(now())
 
   @@index([userId])
   @@index([action])
@@ -1266,26 +1272,25 @@ model AuditLog {
 // =============================================================================
 
 model DemandForecast {
-  id                 String    @id @default(uuid())
-  cropName           String
-  district           String
-  state              String
-  predictedDemandKg  Float
-  currentSupplyKg    Float
-  demandGapKg        Float
-  demandLevel        String    // "HIGH" | "MEDIUM" | "LOW"
+  id                    String   @id @default(uuid())
+  cropName              String
+  district              String
+  state                 String
+  predictedDemandKg     Float
+  currentSupplyKg       Float
+  demandGapKg           Float
+  demandLevel           String // "HIGH" | "MEDIUM" | "LOW"
   recommendedPricePerKg Float?
-  confidenceScore    Float?
-  explainabilityJson Json?     // Factors from FastAPI ML service
-  forecastPeriodStart DateTime
-  forecastPeriodEnd   DateTime
-  modelVersion       String?
-  createdAt          DateTime  @default(now())
+  confidenceScore       Float?
+  explainabilityJson    Json? // Factors from FastAPI ML service
+  forecastPeriodStart   DateTime
+  forecastPeriodEnd     DateTime
+  modelVersion          String?
+  createdAt             DateTime @default(now())
 
   @@index([cropName, district])
   @@index([forecastPeriodStart])
 }
-
 
 // =============================================================================
 // ===== M4 LOGISTICS (Member 4) ===============================================
@@ -1338,31 +1343,39 @@ model Shipment {
   vehicleId           String?
   logisticsId         String?
 
-  status              ShipmentStatus          @default(UNASSIGNED)
-  deliveryOtp         String?                 // 6-digit OTP for delivery verification
+  status              ShipmentStatus @default(UNASSIGNED)
+  pickupOtp           String? // 4-digit Farm-Gate Pickup OTP from farmer
+  pickupOtpVerifiedAt DateTime?
+  deliveryOtp         String? // 4 or 6-digit OTP for delivery verification
+  escrowStatus        String         @default("ESCROW_HELD") // UNFUNDED | ESCROW_HELD | PICKUP_RELEASED | COMPLETED
+  paymentCleared      Boolean        @default(false)
+  cropName            String?
+  verifiedGrade       String?
+  driverPayoutRs      Float?
+  driverOriginToPickupKm Float?
 
-  totalWeightKg       Float
-  totalDistanceKm     Float?
-  baselineDistanceKm  Float?
-  savedDistanceKm     Float?
+  totalWeightKg        Float
+  totalDistanceKm      Float?
+  baselineDistanceKm   Float?
+  savedDistanceKm      Float?
   estimatedFuelSavedRs Float?
-  utilizationPercent  Float?
-  estimatedMinutes    Int?
+  utilizationPercent   Float?
+  estimatedMinutes     Int?
 
-  routeGeometryJson   Json?                   // GeoJSON LineString coordinates
-  costBreakdownJson   Json?                   // Auditable TLC ledger
+  routeGeometryJson Json? // GeoJSON LineString coordinates
+  costBreakdownJson Json? // Auditable TLC ledger
 
-  scheduledPickupAt   DateTime?
-  deliveredAt         DateTime?
+  scheduledPickupAt DateTime?
+  deliveredAt       DateTime?
 
-  createdAt           DateTime                @default(now())
-  updatedAt           DateTime                @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  stops               ShipmentStop[]
-  milestoneHistory    ShipmentMilestoneEvent[]
-  locationPings       LocationPing[]
-  legs                ShipmentLeg[]
-  transferEvents      TransferEvent[]
+  stops            ShipmentStop[]
+  milestoneHistory ShipmentMilestoneEvent[]
+  locationPings    LocationPing[]
+  legs             ShipmentLeg[]
+  transferEvents   TransferEvent[]
 
   @@index([orderId])
   @@index([vehicleId])
@@ -1373,93 +1386,93 @@ model Shipment {
 // M4 planning and execution persistence. Vehicle remains intentionally
 // unchanged; vehicleClass links these records to the existing fleet.
 model VehicleSpec {
-  id               String   @id @default(uuid())
-  vehicleClass     String   @unique
-  capacityKg       Float
-  minRoadClass     String
-  baseFare         Float    @default(0)
-  perKmRate        Float    @default(0)
-  avgSpeedKmh      Float    @default(40)
-  serviceRadiusKm  Float    @default(100)
-  heavyVehicle     Boolean  @default(false)
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  id              String   @id @default(uuid())
+  vehicleClass    String   @unique
+  capacityKg      Float
+  minRoadClass    String
+  baseFare        Float    @default(0)
+  perKmRate       Float    @default(0)
+  avgSpeedKmh     Float    @default(40)
+  serviceRadiusKm Float    @default(100)
+  heavyVehicle    Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 }
 
 model TransferPoint {
-  id              String   @id @default(uuid())
-  name            String
-  latitude        Float
-  longitude       Float
-  roadAccess      String
-  capacityKg      Float
-  handlingFeePerKg Float   @default(0)
-  openHours       String?
-  zone            String?
-  isActive        Boolean  @default(true)
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  id               String   @id @default(uuid())
+  name             String
+  latitude         Float
+  longitude        Float
+  roadAccess       String
+  capacityKg       Float
+  handlingFeePerKg Float    @default(0)
+  openHours        String?
+  zone             String?
+  isActive         Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
-  legs            ShipmentLeg[]
-  transferEvents  TransferEvent[]
+  legs           ShipmentLeg[]
+  transferEvents TransferEvent[]
 
   @@index([roadAccess])
   @@index([isActive])
 }
 
 model PlanQuote {
-  id              String   @id @default(uuid())
-  quoteId         String   @unique
-  crop            String
-  requestedQtyKg  Float
-  maxBudget       Float?
-  radiusUsedKm    Float?
-  ringsTried      Json
-  payload         Json
-  explanation     String
-  expiresAt       DateTime
-  confirmedAt     DateTime?
-  priceLocked     Boolean  @default(false)
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  id             String    @id @default(uuid())
+  quoteId        String    @unique
+  crop           String
+  requestedQtyKg Float
+  maxBudget      Float?
+  radiusUsedKm   Float?
+  ringsTried     Json
+  payload        Json
+  explanation    String
+  expiresAt      DateTime
+  confirmedAt    DateTime?
+  priceLocked    Boolean   @default(false)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 
-  legs            ShipmentLeg[]
-  offers          LogisticsOffer[]
+  legs   ShipmentLeg[]
+  offers LogisticsOffer[]
 
   @@index([expiresAt])
 }
 
 model ShipmentLeg {
-  id               String          @id @default(uuid())
-  shipmentId       String?
-  shipment         Shipment?       @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
-  planQuoteId      String?
-  planQuote        PlanQuote?       @relation(fields: [planQuoteId], references: [id], onDelete: Cascade)
-  transferPointId  String?
-  transferPoint    TransferPoint?   @relation(fields: [transferPointId], references: [id])
-  sequence         Int
-  type             LogisticsLegType
-  vehicleClass     String
-  fromJson         Json
-  toJson           Json
-  km               Float
-  etaMin           Int
-  cost             Float
-  kg               Float
-  status           String          @default("PLANNED")
-  routeOptionsJson Json?
+  id                 String           @id @default(uuid())
+  shipmentId         String?
+  shipment           Shipment?        @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  planQuoteId        String?
+  planQuote          PlanQuote?       @relation(fields: [planQuoteId], references: [id], onDelete: Cascade)
+  transferPointId    String?
+  transferPoint      TransferPoint?   @relation(fields: [transferPointId], references: [id])
+  sequence           Int
+  type               LogisticsLegType
+  vehicleClass       String
+  fromJson           Json
+  toJson             Json
+  km                 Float
+  etaMin             Int
+  cost               Float
+  kg                 Float
+  status             String           @default("PLANNED")
+  routeOptionsJson   Json?
   selectedRouteIndex Int?
-  routeLockedAt    DateTime?
-  plannedCostRs    Float?
-  plannedFuelLitres Float?
-  plannedEtaMin    Int?
-  legPayoutRs      Float?
-  deviationReason  String?
-  actualCostRs     Float?
-  createdAt        DateTime        @default(now())
-  updatedAt        DateTime        @updatedAt
+  routeLockedAt      DateTime?
+  plannedCostRs      Float?
+  plannedFuelLitres  Float?
+  plannedEtaMin      Int?
+  legPayoutRs        Float?
+  deviationReason    String?
+  actualCostRs       Float?
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
 
-  offers           LogisticsOffer[]
+  offers LogisticsOffer[]
 
   @@index([shipmentId])
   @@index([planQuoteId])
@@ -1474,7 +1487,7 @@ model LogisticsOffer {
   shipmentLegId String?
   shipmentLeg   ShipmentLeg?         @relation(fields: [shipmentLegId], references: [id], onDelete: Cascade)
   vehicleId     String
-  status        LogisticsOfferStatus  @default(PENDING)
+  status        LogisticsOfferStatus @default(PENDING)
   expiresAt     DateTime
   acceptedAt    DateTime?
   createdAt     DateTime             @default(now())
@@ -1486,21 +1499,21 @@ model LogisticsOffer {
 }
 
 model TransferEvent {
-  id              String         @id @default(uuid())
-  shipmentId      String?
-  shipment        Shipment?      @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
-  transferPointId String
-  transferPoint   TransferPoint  @relation(fields: [transferPointId], references: [id])
-  feederDriverId  String?
-  linehaulDriverId String?
-  feederKg        Float
-  linehaulKg      Float
-  toleranceKg     Float
-  status          String
-  disputeReason   String?
-  feederConfirmedAt DateTime?
+  id                  String        @id @default(uuid())
+  shipmentId          String?
+  shipment            Shipment?     @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  transferPointId     String
+  transferPoint       TransferPoint @relation(fields: [transferPointId], references: [id])
+  feederDriverId      String?
+  linehaulDriverId    String?
+  feederKg            Float
+  linehaulKg          Float
+  toleranceKg         Float
+  status              String
+  disputeReason       String?
+  feederConfirmedAt   DateTime?
   linehaulConfirmedAt DateTime?
-  createdAt       DateTime       @default(now())
+  createdAt           DateTime      @default(now())
 
   @@index([shipmentId])
   @@index([transferPointId])
@@ -1508,27 +1521,28 @@ model TransferEvent {
 }
 
 model RoadAccessCache {
-  id          String   @id @default(uuid())
-  cacheKey    String   @unique
-  latitude    Float
-  longitude   Float
-  roadClass   String
-  source      String   @default("OSM")
-  expiresAt   DateTime?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id        String    @id @default(uuid())
+  cacheKey  String    @unique
+  latitude  Float
+  longitude Float
+  roadClass String
+  source    String    @default("OSM")
+  expiresAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
 
   @@index([expiresAt])
 }
 
 model ShipmentStop {
-  id           String      @id @default(uuid())
-  shipmentId   String
-  shipment     Shipment    @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  id         String   @id @default(uuid())
+  shipmentId String
+  shipment   Shipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
 
   stopType     StopType    @default(PICKUP)
   sequence     Int
   farmerId     String?
+  farmerPhone  String?
   listingId    String?
   stopName     String
   address      String?
@@ -1542,17 +1556,17 @@ model ShipmentStop {
   completedAt  DateTime?
   proofNotes   String?
 
-  createdAt    DateTime    @default(now())
-  updatedAt    DateTime    @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@index([shipmentId])
   @@index([sequence])
 }
 
 model ShipmentMilestoneEvent {
-  id           String         @id @default(uuid())
-  shipmentId   String
-  shipment     Shipment       @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  id         String   @id @default(uuid())
+  shipmentId String
+  shipment   Shipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
 
   status       ShipmentStatus
   milestone    String
@@ -1560,25 +1574,29 @@ model ShipmentMilestoneEvent {
   longitude    Float?
   temperatureC Float?
   notes        String?
-  recordedBy   String?        // userId
+  recordedBy   String? // userId
 
-  recordedAt   DateTime       @default(now())
+  recordedAt DateTime @default(now())
 
   @@index([shipmentId])
   @@index([status])
 }
 
 model LocationPing {
-  id           String      @id @default(uuid())
-  vehicleId    String?
-  shipmentId   String?
-  shipment     Shipment?   @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  id         String    @id @default(uuid())
+  vehicleId  String?
+  shipmentId String?
+  shipment   Shipment? @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
 
-  latitude     Float
-  longitude    Float
-  speedKmh     Float?
-  temperatureC Float?      // Cold-chain monitoring
-  recordedAt   DateTime    @default(now())
+  latitude        Float
+  longitude       Float
+  speedKmh        Float?
+  temperatureC    Float? // Cold-chain monitoring
+  humidityPercent Float?
+  ethylenePpm     Float?
+  spoilageAlert   Boolean  @default(false)
+  spoilageNotes   String?
+  recordedAt      DateTime @default(now())
 
   @@index([vehicleId])
   @@index([shipmentId])
@@ -1908,9 +1926,9 @@ model CreditApplication {
 
 model OutboxEvent {
   id            String    @id @default(uuid())
-  aggregateType String    // "SHIPMENT" | "VEHICLE" | "LEG" | "OFFER"
+  aggregateType String // "SHIPMENT" | "VEHICLE" | "LEG" | "OFFER"
   aggregateId   String
-  eventType     String    // "shipment.created", "shipment.milestone", "shipment.delivered", etc.
+  eventType     String // "shipment.created", "shipment.milestone", "shipment.delivered", etc.
   payload       Json
   status        String    @default("PENDING") // "PENDING" | "PROCESSING" | "SENT" | "FAILED"
   retryCount    Int       @default(0)
@@ -2095,6 +2113,7 @@ model DisputeTicket {
   orderId              String?
   order                DirectOrder?  @relation("FarmerDisputes", fields: [orderId], references: [id], onDelete: SetNull)
   legacyOrderId        String?
+  shipmentId           String?
   lotId                String?
   lot                  ProduceLot?   @relation(fields: [lotId], references: [id], onDelete: SetNull)
   qualityAssayId       String?
@@ -2118,6 +2137,7 @@ model DisputeTicket {
 
   @@index([directOrderId])
   @@index([orderId])
+  @@index([shipmentId])
   @@index([lotId])
   @@index([qualityAssayId])
   @@index([raisedByUserId])

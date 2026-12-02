@@ -12,7 +12,7 @@ import OtpVerificationModal from '../components/OtpVerificationModal';
 import api from '../services/api';
 
 export default function LoginPage() {
-  const { login, loginWithOtpSession } = useAuth();
+  const { login, loginWithOtpSession, requestOtp, loginWithOtp } = useAuth();
   const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
@@ -20,7 +20,9 @@ export default function LoginPage() {
   const searchParams = new URLSearchParams(location.search);
   const activeRole = searchParams.get('role')?.toUpperCase() === 'FPO' ? 'FPO' : 'FARMER';
 
-  const [form, setForm] = useState({ email: '', password: '' });
+  const [form, setForm] = useState({ email: '', password: '', phone: '', code: '' });
+  const [mode, setMode] = useState('password');
+  const [otpRequested, setOtpRequested] = useState(false);
   const [errors, setErrors] = useState({});
   const [apiError, setApiError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -38,6 +40,11 @@ export default function LoginPage() {
 
   const validate = () => {
     const errs = {};
+    if (mode === 'otp') {
+      if (!/^\+?[0-9]{10,15}$/.test(form.phone.trim())) errs.phone = 'Enter a valid phone number';
+      if (otpRequested && !/^[0-9]{6}$/.test(form.code)) errs.code = 'Enter the 6-digit OTP';
+      return errs;
+    }
     const trimmedEmail = (form.email || '').trim();
     if (!trimmedEmail) errs.email = t('auth.emailRequired', 'Email is required');
     else if (!/\S+@\S+\.\S+/.test(trimmedEmail)) errs.email = t('auth.invalidEmail', 'Invalid email address');
@@ -59,7 +66,9 @@ export default function LoginPage() {
     setLoading(true);
     setApiError('');
     try {
-      const user = await login(form.email.trim(), form.password);
+      const user = mode === 'otp'
+        ? await loginWithOtp(form.phone.trim(), form.code)
+        : await login(form.email.trim(), form.password);
       const dest = from || ROLE_REDIRECTS[user.role] || '/';
       navigate(dest, { replace: true });
     } catch (err) {
@@ -99,6 +108,27 @@ export default function LoginPage() {
     }
   };
 
+  const handleRequestOtp = async () => {
+    const errs = validate();
+    if (errs.phone) {
+      setErrors(errs);
+      return;
+    }
+    setLoading(true);
+    setApiError('');
+    try {
+      const result = await requestOtp(form.phone.trim(), 'LOGIN');
+      setOtpRequested(true);
+      if (result.devCode) {
+        setForm((current) => ({ ...current, code: result.devCode }));
+      }
+    } catch (err) {
+      setApiError(err.message || 'Unable to request OTP.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <div className="auth-page">
       <div className="auth-card relative">
@@ -128,45 +158,37 @@ export default function LoginPage() {
           <Alert variant="error" className="mb-6">{apiError}</Alert>
         )}
 
+        <div className="flex justify-center gap-4 mb-4 text-sm">
+          <button type="button" className={mode === 'password' ? 'font-bold text-[#07875B]' : 'text-slate-500'} onClick={() => { setMode('password'); setErrors({}); setApiError(''); }}>
+            Password
+          </button>
+          <button type="button" className={mode === 'otp' ? 'font-bold text-[#07875B]' : 'text-slate-500'} onClick={() => { setMode('otp'); setErrors({}); setApiError(''); }}>
+            Phone OTP
+          </button>
+        </div>
+
         <form onSubmit={handleSubmit} noValidate>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
-            <FormField
-              id="login-email"
-              label={t('auth.email', 'Email address')}
-              name="email"
-              type="email"
-              autoComplete="email"
-              required
-              value={form.email}
-              onChange={handleChange}
-              error={errors.email}
-              placeholder="you@example.com"
-            />
-            <FormField
-              id="login-password"
-              label={t('auth.password', 'Password')}
-              name="password"
-              type="password"
-              autoComplete="current-password"
-              required
-              value={form.password}
-              onChange={handleChange}
-              error={errors.password}
-              placeholder="••••••••"
-            />
+            {mode === 'otp' ? (
+              <>
+                <FormField id="login-phone" label="Phone number" name="phone" type="tel" autoComplete="tel" required value={form.phone} onChange={handleChange} error={errors.phone} placeholder="+919876543210" />
+                {otpRequested && <FormField id="login-otp" label="OTP" name="code" type="text" inputMode="numeric" autoComplete="one-time-code" required value={form.code} onChange={handleChange} error={errors.code} placeholder="6-digit OTP" />}
+              </>
+            ) : (
+              <>
+                <FormField id="login-email" label={t('auth.email', 'Email address')} name="email" type="email" autoComplete="email" required value={form.email} onChange={handleChange} error={errors.email} placeholder="you@example.com" />
+                <FormField id="login-password" label={t('auth.password', 'Password')} name="password" type="password" autoComplete="current-password" required value={form.password} onChange={handleChange} error={errors.password} placeholder="••••••••" />
+              </>
+            )}
           </div>
 
-          <Button
-            type="submit"
-            variant="primary"
-            fullWidth
-            loading={loading}
-            disabled={loading}
-            className="mt-6"
-            id="login-submit-btn"
-          >
-            {t('auth.signIn', 'Sign In')}
-          </Button>
+          {mode === 'otp' && !otpRequested ? (
+            <Button type="button" variant="primary" fullWidth loading={loading} disabled={loading} className="mt-6" onClick={handleRequestOtp}>Send OTP</Button>
+          ) : (
+            <Button type="submit" variant="primary" fullWidth loading={loading} disabled={loading} className="mt-6" id="login-submit-btn">
+              {mode === 'otp' ? 'Verify OTP' : t('auth.signIn', 'Sign In')}
+            </Button>
+          )}
 
           <button
             type="button"

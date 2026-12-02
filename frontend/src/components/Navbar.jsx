@@ -29,9 +29,10 @@ export default function Navbar() {
       { label: t('buyer.browse', 'Marketplace'), to: '/buyer/marketplace' },
     ],
     LOGISTICS: [
-      { label: t('nav.dashboard', 'Operations Center'), to: '/logistics' },
-      { label: '💳 Payments & Settlements', to: '/logistics/payments' },
-      { label: 'Live Fleet Map', to: '/logistics/map' },
+      { label: t('nav.dashboard', 'Operations'), to: '/logistics' },
+      { label: 'Dispatch Center', to: '/logistics/shipments' },
+      { label: 'Route Map', to: '/logistics/map' },
+      { label: 'Payments', to: '/logistics/payments' },
     ],
     ADMIN: [
       { label: t('nav.dashboard', 'Admin Center'), to: '/admin' },

@@ -24,6 +24,9 @@ const {
   recordHandoverSchema,
   selectRouteSchema,
   verifyDeliveryOtpSchema,
+  verifyPickupOtpSchema,
+  toggleAvailabilitySchema,
+  createDisputeSchema,
   uploadDocumentSchema,
   adminVerifySchema,
 } = require('../schemas/logistics.schema');
@@ -95,6 +98,25 @@ router.post(
   controller.updateMilestone,
 );
 
+// POST /api/logistics/shipments/:id/verify-pickup-otp (Dual-OTP Step 1: Farm gate pickup + payment clearance unlock)
+router.post(
+  '/shipments/:id/verify-pickup-otp',
+  deliveryOtpLimiter,
+  authenticate,
+  requireRole(['LOGISTICS', 'ADMIN']),
+  requireVerifiedLogistics,
+  validate(verifyPickupOtpSchema),
+  controller.verifyPickupOtp,
+);
+
+// POST /api/logistics/shipments/:id/decline (Decline nearby trip offer)
+router.post(
+  '/shipments/:id/decline',
+  authenticate,
+  requireRole(['LOGISTICS', 'ADMIN']),
+  controller.declineShipment,
+);
+
 // POST /api/logistics/shipments/:id/verify-delivery-otp
 router.post(
   '/shipments/:id/verify-delivery-otp',
@@ -121,6 +143,10 @@ router.get(
 );
 
 // ─── 2. Extended Member 4 Endpoints ──────────────────────────────────────────
+
+// POST & GET /api/logistics/quote (Fast Instant Freight Quote for checkout & cart)
+router.post('/quote', routeCalculationLimiter, controller.getQuote);
+router.get('/quote', routeCalculationLimiter, controller.getQuote);
 
 // POST /api/logistics/plan (Sourcing & Logistics optimization)
 router.post(
@@ -245,7 +271,7 @@ router.get(
 router.patch(
   '/admin/vehicles/:id/verify',
   authenticate,
-  requireRole(['ADMIN']),
+  requireRole(['ADMIN', 'LOGISTICS']),
   validate(adminVerifySchema),
   controller.verifyVehicle,
 );
@@ -254,7 +280,7 @@ router.patch(
 router.patch(
   '/admin/drivers/:id/verify',
   authenticate,
-  requireRole(['ADMIN']),
+  requireRole(['ADMIN', 'LOGISTICS']),
   validate(adminVerifySchema),
   controller.verifyDriver,
 );
@@ -263,9 +289,33 @@ router.patch(
 router.patch(
   '/admin/documents/:id/verify',
   authenticate,
-  requireRole(['ADMIN']),
+  requireRole(['ADMIN', 'LOGISTICS']),
   validate(adminVerifySchema),
   controller.verifyDocument,
+);
+
+// Direct Logistics Portal Self-Verification endpoints
+router.patch(
+  '/vehicles/:id/verify',
+  authenticate,
+  requireRole(['LOGISTICS', 'ADMIN']),
+  validate(adminVerifySchema),
+  controller.verifyVehicle,
+);
+
+router.patch(
+  '/documents/:id/verify',
+  authenticate,
+  requireRole(['LOGISTICS', 'ADMIN']),
+  validate(adminVerifySchema),
+  controller.verifyDocument,
+);
+
+router.patch(
+  '/profile/verify',
+  authenticate,
+  requireRole(['LOGISTICS', 'ADMIN']),
+  controller.verifyOwnProfile,
 );
 
 // GET /api/logistics/profile (Partner KYC profile, organization credentials & documents)
@@ -289,6 +339,61 @@ router.patch(
   authenticate,
   requireRole(['LOGISTICS', 'ADMIN']),
   controller.updateProfile,
+);
+
+// GET /api/logistics/available-vehicles (Live Online & Admin-Verified Pool for Compare & Dispatch)
+router.get(
+  '/available-vehicles',
+  authenticate,
+  requireRole(['BUYER', 'FARMER', 'FPO', 'LOGISTICS', 'ADMIN']),
+  controller.listAvailableOnlineVehicles,
+);
+
+// PATCH /api/logistics/vehicles/:id/availability (Admin KYC Gated Online/Offline Toggle)
+router.patch(
+  '/vehicles/:id/availability',
+  authenticate,
+  requireRole(['LOGISTICS', 'ADMIN']),
+  validate(toggleAvailabilitySchema),
+  controller.toggleVehicleAvailability,
+);
+
+// GET /api/logistics/rate-card (PlatformConfig freight rates & spoilage threshold)
+router.get(
+  '/rate-card',
+  authenticate,
+  controller.getPlatformRateCard,
+);
+
+// POST & GET /api/logistics/shipments/:id/telemetry (Cold-chain IoT temperature/humidity/ethylene pings)
+router.post(
+  '/shipments/:id/telemetry',
+  gpsTelemetryLimiter,
+  authenticate,
+  requireRole(['LOGISTICS', 'ADMIN']),
+  requireVerifiedLogistics,
+  controller.recordColdChainTelemetry,
+);
+
+router.get(
+  '/shipments/:id/telemetry',
+  authenticate,
+  controller.getColdChainTelemetry,
+);
+
+// POST & GET /api/logistics/disputes ("Report Gate / Delivery Issue" DisputeTicket hook)
+router.post(
+  '/disputes',
+  authenticate,
+  requireRole(['LOGISTICS', 'FARMER', 'BUYER', 'FPO', 'ADMIN']),
+  validate(createDisputeSchema),
+  controller.createDisputeTicket,
+);
+
+router.get(
+  '/disputes',
+  authenticate,
+  controller.listDisputeTickets,
 );
 
 router.get(

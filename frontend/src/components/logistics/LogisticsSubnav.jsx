@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { CreditCard } from 'lucide-react';
+import { CreditCard, Package, Navigation, LayoutDashboard } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 
 export default function LogisticsSubnav({ activePage }) {
@@ -23,14 +23,17 @@ export default function LogisticsSubnav({ activePage }) {
     <div className="logistics-page-subnav">
       <div ref={linksRef} className="logistics-page-subnav-links">
         <button type="button" className={className('operations')} data-active={isActive('operations')} onClick={() => navigate('/logistics')}>
-          Overview & Fleet Operations
+          <LayoutDashboard size={14} /> Overview & Fleet Operations
+        </button>
+        <button type="button" className={className('shipments')} data-active={isActive('shipments')} onClick={() => navigate('/logistics/shipments')}>
+          <Package size={14} /> Shipment Dispatch Center
+        </button>
+        <button type="button" className={className('map')} data-active={isActive('map')} onClick={() => navigate('/logistics/map')}>
+          <Navigation size={14} /> Live Route Map
         </button>
         <button type="button" className={className('payments')} data-active={isActive('payments')} onClick={() => navigate('/logistics/payments')}>
-          <CreditCard size={13} /> Payments & Earnings
+          <CreditCard size={14} /> Payments & Earnings
         </button>
-        <Link to="/logistics/map" className={className('map')} data-active={isActive('map')}>
-          Live Route Tracking
-        </Link>
       </div>
     </div>
   );

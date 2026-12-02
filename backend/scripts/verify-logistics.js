@@ -5,6 +5,9 @@
  * Owner: Member 4
  */
 
+process.env.LOGISTICS_DATA_SOURCE = process.env.LOGISTICS_DATA_SOURCE || 'mock';
+process.env.NODE_ENV = process.env.NODE_ENV || 'test';
+
 const assert = require('assert');
 const { haversineKm, estimatedRoadKm } = require('../src/utils/geo');
 const sourcingService = require('../src/services/sourcing.service');
@@ -112,7 +115,68 @@ async function runAllChecks() {
   assert.strictEqual(threw, true, 'Illegal transition ASSIGNED -> DELIVERED was not blocked');
   console.log('   ✅ Milestone State Machine Passed.');
 
-  console.log('\n🎉 ALL LOGISTICS CORE CHECKS PASSED SUCCESSFULLY!\n');
+  // 8. Step 1: Shared Ag-Logistics LTL Tier & 100 kg Threshold
+  console.log('8. Checking Shared-Load LTL Tier & Order-Weight Threshold...');
+  const vSmall = sourcingService.selectVehicleType(15);
+  assert.strictEqual(vSmall.type, 'Shared Ag-Logistics', 'Expected Shared Ag-Logistics for 15 kg');
+  assert.strictEqual(vSmall.capacityKg, 100, 'Expected capacity 100 kg');
+  const vDedicated = sourcingService.selectVehicleType(500);
+  assert.strictEqual(vDedicated.type, 'Tempo', 'Expected Tempo for 500 kg');
+  console.log('   ✅ Step 1: Shared Ag-Logistics LTL Tier Passed.');
+
+  // 9. Step 2: Instant Fast Quote Endpoint & Helper
+  console.log('9. Checking Fast Quote Engine & Toll Precision...');
+  const fastQuote = await logisticsService.getLogisticsQuote({
+    origin: { lat: 18.7606, lng: 73.8636 },
+    destination: { lat: 18.5089, lng: 73.9260 },
+    weightKg: 10,
+    isPerishable: false,
+  });
+  assert(fastQuote.distanceKm > 0, 'Distance should be greater than 0');
+  assert(fastQuote.durationMinutes > 0, 'Duration should be greater than 0');
+  assert.strictEqual(fastQuote.isSharedLoad, true, 'Expected isSharedLoad true for 10 kg');
+  assert(fastQuote.totalFreight < 500, `Freight ₹${fastQuote.totalFreight} should be < ₹500`);
+  console.log(`   ✅ Step 2: Fast Quote Passed (₹${fastQuote.totalFreight} for 10 kg over ${fastQuote.distanceKm} km).`);
+
+  // 10. Step 3: Two-Tier Hub Consolidation
+  console.log('10. Checking Two-Tier Hub Consolidation (> 60 km)...');
+  const hubQuote = await logisticsService.getLogisticsQuote({
+    origin: { lat: 20.1477, lng: 74.2253 }, // Lasalgaon
+    destination: { lat: 18.5089, lng: 73.9260 }, // Pune
+    weightKg: 20,
+    isPerishable: false,
+  });
+  assert.strictEqual(hubQuote.hubConsolidated, true, 'Hub consolidation should trigger for 200 km');
+  assert(hubQuote.totalFreight < 500, `Consolidated freight ₹${hubQuote.totalFreight} should be < ₹500`);
+  assert(hubQuote.benchmark.savingsRs > 3000, `Expected savings > ₹3,000 (Saved: ₹${hubQuote.benchmark.savingsRs})`);
+  console.log(`   ✅ Step 3: Hub Consolidation Passed (Brings long-haul freight from ₹${hubQuote.benchmark.dedicatedTruckBaselineRs} to ₹${hubQuote.totalFreight}).`);
+
+  // 11. Step 4: Shared Freight Splitting & Utilization Discount
+  console.log('11. Checking Shared Freight Corridor Splitting & Dynamic Discounting...');
+  const routingService = require('../src/services/routing.service');
+  const splitRes = routingService.calculateSharedFreightSplit({
+    shipments: [
+      { id: 's1', weightKg: 600 },
+      { id: 's2', weightKg: 600 },
+    ],
+    routeDistanceKm: 75,
+    targetUtilizationMin: 0.75,
+    targetUtilizationMax: 0.95,
+  });
+  assert.strictEqual(splitRes.shipments.length, 2, 'Expected 2 split shipments');
+  assert(splitRes.shipments[0].baseFareSaved > 0, 'Base fare should be saved when sharing route');
+  assert(splitRes.dynamicDiscountPct > 0, 'Dynamic discount should be active for 80% utilization');
+  console.log(`   ✅ Step 4: Shared Freight Splitting Passed (Base fare saved: ₹${splitRes.shipments[0].baseFareSaved}, Utilization discount: ${splitRes.dynamicDiscountPct}%).`);
+
+  // 12. Direct Verification in Logistics Portal
+  console.log('12. Checking Direct Verification in Logistics Portal...');
+  const mockVeh = await vehicleService.verifyVehicle('veh_mh12_qx_4012', { status: 'VERIFIED' });
+  assert.strictEqual(mockVeh.verificationStatus, 'VERIFIED', 'Vehicle should be verified');
+  assert.strictEqual(mockVeh.rcVerified, true, 'RC should be verified');
+  assert.strictEqual(mockVeh.insuranceVerified, true, 'Insurance should be verified');
+  console.log('   ✅ Direct Verification Passed.');
+
+  console.log('\n🎉 ALL 12 LOGISTICS CORE CHECKS PASSED SUCCESSFULLY!\n');
 }
 
 runAllChecks().catch((err) => {

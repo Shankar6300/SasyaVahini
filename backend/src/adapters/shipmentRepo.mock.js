@@ -20,6 +20,7 @@ class MockShipmentRepo {
     this.shipments = new Map();
     this.quotes = new Map();
     this.legs = new Map();
+    this.disputes = [];
     this.locationPings = [];
     if (process.env.NODE_ENV !== 'production') {
       this.initDefaultMock();
@@ -37,7 +38,15 @@ class MockShipmentRepo {
       driverName: 'Shivaji Mane',
       driverPhone: '+919822014012',
       status: 'TRANSIT',
+      pickupOtp: '4821',
+      pickupOtpVerifiedAt: new Date(Date.now() - 1800000).toISOString(),
       deliveryOtp: '492810',
+      escrowStatus: 'PICKUP_RELEASED',
+      paymentCleared: true,
+      cropName: 'Tomato',
+      verifiedGrade: 'GRADE_A',
+      driverPayoutRs: 2960,
+      scheduledPickupAt: new Date(Date.now() - 3600000).toISOString(),
       totalWeightKg: 2500,
       totalDistanceKm: 78.5,
       baselineDistanceKm: 142.0,
@@ -53,6 +62,9 @@ class MockShipmentRepo {
       },
       coldChain: {
         currentTempC: 13.8,
+        humidityPercent: 72,
+        ethylenePpm: 1.4,
+        spoilageAlert: false,
         status: 'OPTIMAL',
         minTempC: 10.0,
         maxTempC: 16.0,
@@ -63,6 +75,8 @@ class MockShipmentRepo {
           sequence: 1,
           stopName: 'Farmer Ramesh Kulkarni (Manchar)',
           farmerId: 'farmer_manchar_01',
+          farmerPhone: '+919822010101',
+          address: 'Plot 14, Manchar Agri Cluster, Pune',
           latitude: 18.9880,
           longitude: 73.9400,
           quantityKg: 1500,
@@ -76,6 +90,8 @@ class MockShipmentRepo {
           sequence: 2,
           stopName: 'Farmer Suresh Bhor (Khed)',
           farmerId: 'farmer_khed_01',
+          farmerPhone: '+919822010202',
+          address: 'Gat 82, Khed Taluka Market Road, Pune',
           latitude: 18.8470,
           longitude: 73.9100,
           quantityKg: 1000,
@@ -145,6 +161,154 @@ class MockShipmentRepo {
       updatedAt: new Date().toISOString(),
     };
     this.legs.set(demoLeg.id, demoLeg);
+
+    // Seed Unassigned Shared LTL Hub-Consolidated Shipment
+    const ltlId = 'shp_demo_ltl_102';
+    this.shipments.set(ltlId, {
+      id: ltlId,
+      trackingNumber: 'SV-SHP-2026-0002',
+      orderId: 'ord_sample_ltl_102',
+      vehicleId: null,
+      vehicleNumber: null,
+      driverName: null,
+      driverPhone: null,
+      status: 'UNASSIGNED',
+      isSharedLoad: true,
+      hubConsolidated: true,
+      pickupOtp: '4821',
+      deliveryOtp: '5192',
+      escrowStatus: 'ESCROW_HELD',
+      paymentCleared: false,
+      cropName: 'Nashik Red Onion',
+      verifiedGrade: 'GRADE_A',
+      driverPayoutRs: 1442,
+      scheduledPickupAt: new Date(Date.now() + 7200000).toISOString(),
+      totalWeightKg: 25,
+      totalDistanceKm: 195.4,
+      baselineDistanceKm: 210.0,
+      savedDistanceKm: 14.6,
+      estimatedFuelSavedRs: 420.0,
+      utilizationPercent: 25.0,
+      estimatedMinutes: 240,
+      stops: [
+        {
+          id: 'stop_ltl_1',
+          sequence: 1,
+          stopName: 'Lasalgaon FPO Yard (Nashik Cluster)',
+          farmerId: 'farmer_nashik_01',
+          latitude: 20.1477,
+          longitude: 74.2253,
+          quantityKg: 25,
+          pricePerKg: 28.0,
+          grade: 'GRADE_A',
+          status: 'PENDING',
+          stopType: 'PICKUP',
+        },
+        {
+          id: 'stop_ltl_2',
+          sequence: 2,
+          stopName: 'Chakan Transfer Yard (Hub Consolidation)',
+          latitude: 18.7606,
+          longitude: 73.8636,
+          quantityKg: 25,
+          status: 'PENDING',
+          stopType: 'TRANSFER_HUB',
+        },
+        {
+          id: 'stop_ltl_3',
+          sequence: 3,
+          stopName: 'Pune Gultekdi Market (Final Drop)',
+          latitude: 18.5089,
+          longitude: 73.8567,
+          quantityKg: 25,
+          status: 'PENDING',
+          stopType: 'DELIVERY',
+        },
+      ],
+      legs: [],
+      costBreakdown: {
+        productCost: 700.0,
+        transportCost: 432.58,
+        handlingCost: 50.0,
+        platformFee: 25.0,
+        aggregationFee: 30.0,
+        riskCost: 20.0,
+        gst: 0.0,
+        totalCost: 1257.58,
+      },
+      createdAt: new Date(Date.now() - 1800000).toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+
+    // Seed Unassigned Dedicated Commercial Tempo Shipment
+    const bulkId = 'shp_demo_bulk_103';
+    this.shipments.set(bulkId, {
+      id: bulkId,
+      trackingNumber: 'SV-SHP-2026-0003',
+      orderId: 'ord_bulk_103',
+      vehicleId: null,
+      vehicleNumber: null,
+      driverName: null,
+      driverPhone: null,
+      status: 'UNASSIGNED',
+      isSharedLoad: false,
+      hubConsolidated: false,
+      pickupOtp: '7391',
+      deliveryOtp: '7391',
+      escrowStatus: 'ESCROW_HELD',
+      paymentCleared: false,
+      cropName: 'Hybrid Tomato',
+      verifiedGrade: 'GRADE_A',
+      driverPayoutRs: 1680,
+      scheduledPickupAt: new Date(Date.now() + 5400000).toISOString(),
+      totalWeightKg: 1500,
+      totalDistanceKm: 65.2,
+      baselineDistanceKm: 85.0,
+      savedDistanceKm: 19.8,
+      estimatedFuelSavedRs: 520.0,
+      utilizationPercent: 88.0,
+      estimatedMinutes: 95,
+      stops: [
+        {
+          id: 'stop_bulk_1',
+          sequence: 1,
+          stopName: 'Narayangaon Tomato Cluster Hub',
+          farmerId: 'farmer_narayangaon_02',
+          farmerPhone: '+919822091122',
+          address: 'Gat 41, Narayangaon Farm Gate, Junnar Rd',
+          latitude: 19.1170,
+          longitude: 73.9780,
+          quantityKg: 1500,
+          pricePerKg: 18.5,
+          grade: 'GRADE_A',
+          status: 'PENDING',
+          stopType: 'PICKUP',
+        },
+        {
+          id: 'stop_bulk_2',
+          sequence: 2,
+          stopName: 'Bhosari Distribution Yard',
+          latitude: 18.6270,
+          longitude: 73.8470,
+          quantityKg: 1500,
+          status: 'PENDING',
+          stopType: 'DELIVERY',
+        },
+      ],
+      legs: [],
+      costBreakdown: {
+        productCost: 27750.0,
+        transportCost: 1673.6,
+        handlingCost: 650.0,
+        platformFee: 555.0,
+        aggregationFee: 250.0,
+        riskCost: 400.0,
+        gst: 0.0,
+        totalCost: 31278.6,
+      },
+      createdAt: new Date(Date.now() - 900000).toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
   }
 
   async createShipmentWithStopsAndLegs({ shipment, stops = [], legs = [] }) {
@@ -261,8 +425,12 @@ class MockShipmentRepo {
     shipment.driverName = vehicleDetails.driverName || shipment.driverName;
     shipment.driverPhone = vehicleDetails.driverPhone || shipment.driverPhone;
     shipment.status = 'ASSIGNED';
+    if (!shipment.pickupOtp) shipment.pickupOtp = '4821';
+    if (!shipment.deliveryOtp) shipment.deliveryOtp = '4928';
+    shipment.escrowStatus = shipment.escrowStatus || 'ESCROW_HELD';
     shipment.updatedAt = new Date().toISOString();
 
+    if (!Array.isArray(shipment.milestoneHistory)) shipment.milestoneHistory = [];
     shipment.milestoneHistory.push({
       status: 'ASSIGNED',
       milestone: 'ASSIGNED',
@@ -294,8 +462,14 @@ class MockShipmentRepo {
 
     shipment.status = nextStatus;
     shipment.updatedAt = new Date().toISOString();
+    if (milestoneData.pickupOtpVerified) {
+      shipment.pickupOtpVerifiedAt = new Date().toISOString();
+      shipment.paymentCleared = true;
+      shipment.escrowStatus = 'PICKUP_RELEASED';
+    }
     if (deliveredAt || nextStatus === 'DELIVERED') {
       shipment.deliveredAt = deliveredAt || new Date().toISOString();
+      shipment.escrowStatus = 'COMPLETED';
     }
 
     if (milestoneData.latitude && milestoneData.longitude) {
@@ -323,6 +497,7 @@ class MockShipmentRepo {
       });
     }
 
+    if (!Array.isArray(shipment.milestoneHistory)) shipment.milestoneHistory = [];
     shipment.milestoneHistory.push({
       status: nextStatus,
       milestone: nextStatus,
@@ -337,7 +512,18 @@ class MockShipmentRepo {
     return shipment;
   }
 
-  async recordLocationPing({ shipmentId, vehicleId, latitude, longitude, speedKmh = null, temperatureC = null }) {
+  async recordLocationPing({
+    shipmentId,
+    vehicleId,
+    latitude,
+    longitude,
+    speedKmh = null,
+    temperatureC = null,
+    humidityPercent = null,
+    ethylenePpm = null,
+    spoilageAlert = false,
+    spoilageNotes = null,
+  }) {
     const ping = {
       id: `ping_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       shipmentId,
@@ -346,6 +532,10 @@ class MockShipmentRepo {
       longitude,
       speedKmh,
       temperatureC,
+      humidityPercent,
+      ethylenePpm,
+      spoilageAlert,
+      spoilageNotes,
       recordedAt: new Date().toISOString(),
     };
     this.locationPings.push(ping);
@@ -359,6 +549,17 @@ class MockShipmentRepo {
           speedKmh: speedKmh || 0,
           lastPingAt: ping.recordedAt,
         };
+        if (temperatureC !== null || humidityPercent !== null || ethylenePpm !== null) {
+          shipment.coldChain = {
+            ...(shipment.coldChain || {}),
+            ...(temperatureC !== null ? { currentTempC: temperatureC } : {}),
+            ...(humidityPercent !== null ? { humidityPercent } : {}),
+            ...(ethylenePpm !== null ? { ethylenePpm } : {}),
+            spoilageAlert: Boolean(spoilageAlert),
+            spoilageNotes: spoilageNotes || null,
+            status: spoilageAlert ? 'ALERT' : 'OPTIMAL',
+          };
+        }
         if (!shipment.locationPings) shipment.locationPings = [];
         shipment.locationPings.unshift(ping);
       }

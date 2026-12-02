@@ -163,7 +163,34 @@ async function main() {
   const logisticsPw = await hashPw(DEMO_PASSWORD);
   const logistics = await prisma.user.upsert({
     where: { email: 'logistics@demo.sasyavahini.in' },
-    update: {},
+    update: {
+      status: 'ACTIVE',
+      isEmailVerified: true,
+      isPhoneVerified: true,
+      logisticsProfile: {
+        update: {
+          partnerType: 'VEHICLE_OWNER',
+          ownerName: 'SasyaVahini Express Fleet',
+          companyName: 'SasyaVahini Express Logistics',
+          licenseNo: 'MH-TRP-2023-0042',
+          drivingLicenceNo: 'MH-12-2015004012',
+          licenceExpiry: new Date('2031-10-31'),
+          permittedClasses: ['LMV', 'LMV-TR', 'HGMV'],
+          emergencyContact: '+919822014012',
+          serviceStates: ['Maharashtra'],
+          serviceDistricts: ['Pune', 'Nashik', 'Satara'],
+          accountHolderName: 'SasyaVahini Express Logistics',
+          bankName: 'HDFC Bank',
+          accountNumber: '50100449123412',
+          ifscCode: 'HDFC0001234',
+          licenseVerified: true,
+          driverVerified: true,
+          verificationStatus: 'VERIFIED',
+          verifiedAt: new Date(),
+          adminRemarks: 'Demo compliance profile verified with sample statutory documents.',
+        },
+      },
+    },
     create: {
       name: 'SasyaVahini Express Fleet',
       email: 'logistics@demo.sasyavahini.in',
@@ -175,11 +202,25 @@ async function main() {
       isPhoneVerified: true,
       logisticsProfile: {
         create: {
+          partnerType: 'VEHICLE_OWNER',
+          ownerName: 'SasyaVahini Express Fleet',
           companyName: 'SasyaVahini Express Logistics',
           licenseNo: 'MH-TRP-2023-0042',
+          drivingLicenceNo: 'MH-12-2015004012',
+          licenceExpiry: new Date('2031-10-31'),
+          permittedClasses: ['LMV', 'LMV-TR', 'HGMV'],
+          emergencyContact: '+919822014012',
           serviceStates: ['Maharashtra'],
           serviceDistricts: ['Pune', 'Nashik', 'Satara'],
+          accountHolderName: 'SasyaVahini Express Logistics',
+          bankName: 'HDFC Bank',
+          accountNumber: '50100449123412',
+          ifscCode: 'HDFC0001234',
           licenseVerified: true,
+          driverVerified: true,
+          verificationStatus: 'VERIFIED',
+          verifiedAt: new Date(),
+          adminRemarks: 'Demo compliance profile verified with sample statutory documents.',
         },
       },
     },
@@ -413,6 +454,152 @@ async function main() {
         },
       });
     }
+  }
+
+  // Demo procurement: buyer requirement -> order -> assigned shipment.
+  const buyerProfile = await prisma.buyerProfile.findUnique({ where: { userId: buyer.id } });
+  const demoLogisticsProfile = await prisma.logisticsProfile.findUnique({ where: { userId: logistics.id } });
+  const demoVehicle = demoLogisticsProfile
+    ? await prisma.vehicle.findFirst({ where: { logisticsId: demoLogisticsProfile.id, status: 'AVAILABLE' } })
+    : null;
+
+  if (buyerProfile) {
+    const requirement = await prisma.buyerRequirement.upsert({
+      where: { id: 'seed-requirement-tomato-001' },
+      update: {
+        status: 'FULFILLED',
+        quantityKg: 1500,
+      },
+      create: {
+        id: 'seed-requirement-tomato-001',
+        buyerId: buyerProfile.id,
+        cropName: 'Tomato',
+        quantityKg: 1500,
+        maxPricePerKg: 24,
+        requiredByDate: new Date('2026-11-30'),
+        qualityGrade: 'GRADE_A',
+        deliveryState: 'Maharashtra',
+        deliveryDistrict: 'Pune',
+        deliveryAddress: 'FreshBasket Hub 4, APMC Market Yard, Hadapsar',
+        latitude: 18.5089,
+        longitude: 73.9260,
+        status: 'FULFILLED',
+      },
+    });
+
+    const order = await prisma.order.upsert({
+      where: { id: 'seed-order-tomato-001' },
+      update: {
+        buyerId: buyerProfile.id,
+        requirementId: requirement.id,
+        totalQuantityKg: 1500,
+        agreedPriceTotal: 36000,
+        status: 'IN_TRANSIT',
+        deliveryAddress: 'FreshBasket Hub 4, APMC Market Yard, Hadapsar',
+        deliveryLatitude: 18.5089,
+        deliveryLongitude: 73.9260,
+      },
+      create: {
+        id: 'seed-order-tomato-001',
+        buyerId: buyerProfile.id,
+        requirementId: requirement.id,
+        orderNumber: 'SV-2026-00101',
+        totalQuantityKg: 1500,
+        agreedPriceTotal: 36000,
+        status: 'IN_TRANSIT',
+        deliveryAddress: 'FreshBasket Hub 4, APMC Market Yard, Hadapsar',
+        deliveryLatitude: 18.5089,
+        deliveryLongitude: 73.9260,
+      },
+    });
+
+    await prisma.shipment.upsert({
+      where: { orderId: order.id },
+      update: {
+        trackingNumber: 'SV-2026-00101',
+        vehicleId: demoVehicle?.id || null,
+        logisticsId: demoLogisticsProfile?.id || null,
+        status: 'TRANSIT',
+        deliveryOtp: '482910',
+        totalWeightKg: 1500,
+        totalDistanceKm: 96,
+        baselineDistanceKm: 165,
+        savedDistanceKm: 69,
+        estimatedFuelSavedRs: 1639,
+        utilizationPercent: 100,
+        estimatedMinutes: 110,
+        routeGeometryJson: {
+          type: 'LineString',
+          coordinates: [
+            [73.9233, 18.8226],
+            [73.8910, 18.7606],
+            [73.9260, 18.5089],
+          ],
+        },
+        stops: {
+          deleteMany: {},
+          create: [
+            { stopType: 'PICKUP', sequence: 1, farmerId: farmerProfile?.id || null, listingId: 'seed-listing-tomato-001', stopName: 'Farm Pickup — Ramesh Kulkarni', address: 'Manchar Village, Pune', latitude: 18.8226, longitude: 73.9233, quantityKg: 1500, status: 'COMPLETED', completedAt: new Date() },
+            { stopType: 'DELIVERY', sequence: 2, stopName: 'FreshBasket Hub 4', address: 'APMC Market Yard, Hadapsar, Pune', latitude: 18.5089, longitude: 73.9260, quantityKg: 1500, status: 'PENDING', arrivalEta: new Date(Date.now() + 45 * 60 * 1000) },
+          ],
+        },
+        milestoneHistory: {
+          deleteMany: {},
+          create: [
+            { status: 'ASSIGNED', milestone: 'Vehicle assigned', notes: 'Tata Intra V30 refrigerated vehicle assigned.', recordedBy: logistics.id },
+            { status: 'PICKUP', milestone: 'Pickup completed', notes: '1500 kg tomato lot collected at Manchar.', recordedBy: logistics.id },
+            { status: 'TRANSIT', milestone: 'In transit', latitude: 18.7606, longitude: 73.8636, temperatureC: 14.2, notes: 'Cold chain in transit to FreshBasket Hub.', recordedBy: logistics.id },
+          ],
+        },
+        locationPings: {
+          deleteMany: {},
+          create: [
+            { vehicleId: demoVehicle?.id || null, latitude: 18.7606, longitude: 73.8636, speedKmh: 44, temperatureC: 14.2 },
+          ],
+        },
+      },
+      create: {
+        trackingNumber: 'SV-2026-00101',
+        orderId: order.id,
+        vehicleId: demoVehicle?.id || null,
+        logisticsId: demoLogisticsProfile?.id || null,
+        status: 'TRANSIT',
+        deliveryOtp: '482910',
+        totalWeightKg: 1500,
+        totalDistanceKm: 96,
+        baselineDistanceKm: 165,
+        savedDistanceKm: 69,
+        estimatedFuelSavedRs: 1639,
+        utilizationPercent: 100,
+        estimatedMinutes: 110,
+        routeGeometryJson: {
+          type: 'LineString',
+          coordinates: [
+            [73.9233, 18.8226],
+            [73.8910, 18.7606],
+            [73.9260, 18.5089],
+          ],
+        },
+        stops: {
+          create: [
+            { stopType: 'PICKUP', sequence: 1, farmerId: farmerProfile?.id || null, listingId: 'seed-listing-tomato-001', stopName: 'Farm Pickup — Ramesh Kulkarni', address: 'Manchar Village, Pune', latitude: 18.8226, longitude: 73.9233, quantityKg: 1500, status: 'COMPLETED', completedAt: new Date() },
+            { stopType: 'DELIVERY', sequence: 2, stopName: 'FreshBasket Hub 4', address: 'APMC Market Yard, Hadapsar, Pune', latitude: 18.5089, longitude: 73.9260, quantityKg: 1500, status: 'PENDING', arrivalEta: new Date(Date.now() + 45 * 60 * 1000) },
+          ],
+        },
+        milestoneHistory: {
+          create: [
+            { status: 'ASSIGNED', milestone: 'Vehicle assigned', notes: 'Tata Intra V30 refrigerated vehicle assigned.', recordedBy: logistics.id },
+            { status: 'PICKUP', milestone: 'Pickup completed', notes: '1500 kg tomato lot collected at Manchar.', recordedBy: logistics.id },
+            { status: 'TRANSIT', milestone: 'In transit', latitude: 18.7606, longitude: 73.8636, temperatureC: 14.2, notes: 'Cold chain in transit to FreshBasket Hub.', recordedBy: logistics.id },
+          ],
+        },
+        locationPings: {
+          create: [
+            { vehicleId: demoVehicle?.id || null, latitude: 18.7606, longitude: 73.8636, speedKmh: 44, temperatureC: 14.2 },
+          ],
+        },
+      },
+    });
   }
 
   await seedLogistics(prisma);

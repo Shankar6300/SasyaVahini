@@ -20,7 +20,7 @@ const planOrderSchema = z.object({
 });
 
 const acceptShipmentSchema = z.object({
-  vehicleId: z.string().min(1, 'Vehicle ID is required'),
+  vehicleId: z.string().optional(),
   driverNotes: z.string().optional(),
 });
 
@@ -32,8 +32,11 @@ const updateMilestoneSchema = z.object({
   longitude: z.number().min(-180).max(180).optional(),
   stopId: z.string().optional(),
   temperatureC: z.number().optional(),
+  humidityPercent: z.number().min(0).max(100).optional(),
+  ethylenePpm: z.number().min(0).optional(),
   notes: z.string().optional(),
-  deliveryOtp: z.string().length(6, 'Delivery OTP must be exactly 6 digits').optional(),
+  pickupOtp: z.string().regex(/^\d{4,6}$/, 'Pickup OTP must be 4 to 6 digits').optional(),
+  deliveryOtp: z.string().regex(/^\d{4,6}$/, 'Delivery OTP must be 4 to 6 digits').optional(),
   geofenceOverrideReason: z.enum(['GPS_INACCURATE', 'ACCESS_ROAD_BLOCKED', 'SECURITY_GATE_DELIVERY', 'OTHER']).optional(),
 });
 
@@ -49,6 +52,9 @@ const updateLocationSchema = z.object({
   longitude: z.number().min(-180).max(180),
   speedKmh: z.number().min(0).optional().default(0),
   temperatureC: z.number().optional(),
+  humidityPercent: z.number().min(0).max(100).optional(),
+  ethylenePpm: z.number().min(0).optional(),
+  shipmentId: z.string().optional(),
 });
 
 const createVehicleSchema = z
@@ -109,11 +115,46 @@ const recordHandoverSchema = z.object({
 
 const selectRouteSchema = z.object({
   selectedRouteIndex: z.number().int().min(0).max(2, 'Route index must be 0, 1, or 2'),
-  deviationReason: z.enum(['ROAD_CLOSED', 'FLOOD', 'ACCIDENT', 'WEIGHT_LIMIT', 'OTHER']).optional(),
+  deviationReason: z.enum(['ROAD_CLOSED', 'FLOOD', 'ACCIDENT', 'WEIGHT_LIMIT', 'OTHER']).nullable().optional(),
 });
 
 const verifyDeliveryOtpSchema = z.object({
-  otp: z.string().length(6, 'Delivery OTP must be exactly 6 digits'),
+  otp: z.string().regex(/^\d{4,6}$/, 'Delivery OTP must be 4 to 6 digits'),
+});
+
+const verifyPickupOtpSchema = z.object({
+  otp: z.string().regex(/^\d{4,6}$/, 'Pickup OTP must be 4 to 6 digits'),
+  latitude: z.number().min(-90).max(90).optional(),
+  longitude: z.number().min(-180).max(180).optional(),
+  temperatureC: z.number().optional(),
+  humidityPercent: z.number().min(0).max(100).optional(),
+  ethylenePpm: z.number().min(0).optional(),
+  notes: z.string().optional(),
+});
+
+const toggleAvailabilitySchema = z.object({
+  isOnline: z.boolean(),
+  currentLatitude: z.coerce.number().min(-90).max(90).optional(),
+  currentLongitude: z.coerce.number().min(-180).max(180).optional(),
+  perKmRate: z.coerce.number().positive().optional(),
+  capacityKg: z.coerce.number().positive().optional(),
+});
+
+const createDisputeSchema = z.object({
+  shipmentId: z.string().optional(),
+  orderId: z.string().optional(),
+  lotId: z.string().optional(),
+  againstUserId: z.string().optional(),
+  category: z.enum([
+    'FARM_GATE_DELAY',
+    'QUALITY_MISMATCH',
+    'QUANTITY_SHORTAGE',
+    'BUYER_UNLOADING_DELAY',
+    'PAYMENT_DISPUTE',
+    'ROAD_INCIDENT',
+    'OTHER',
+  ]),
+  description: z.string().min(10, 'Please describe the issue in at least 10 characters').max(2000),
 });
 
 const legPingSchema = z.object({
@@ -121,6 +162,8 @@ const legPingSchema = z.object({
   longitude: z.number().min(-180).max(180),
   speedKmh: z.number().min(0).optional().default(0),
   temperatureC: z.number().optional(),
+  humidityPercent: z.number().min(0).max(100).optional(),
+  ethylenePpm: z.number().min(0).optional(),
 });
 
 const uploadDocumentSchema = z.object({
@@ -154,6 +197,9 @@ module.exports = {
   recordHandoverSchema,
   selectRouteSchema,
   verifyDeliveryOtpSchema,
+  verifyPickupOtpSchema,
+  toggleAvailabilitySchema,
+  createDisputeSchema,
   legPingSchema,
   uploadDocumentSchema,
   adminVerifySchema,

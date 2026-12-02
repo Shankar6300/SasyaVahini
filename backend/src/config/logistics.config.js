@@ -35,7 +35,11 @@ module.exports = {
     maxFarmersPerMultiPlan: 5,
     targetUtilizationMin: 0.75,
     targetUtilizationMax: 0.95,
+    sharedLoadThresholdKg: 100, // Orders < 100 kg use pooled/shared freight, >= 100 kg use dedicated commercial vehicles
   },
+
+  // Shared Load / LTL Configuration
+  sharedLoadThresholdKg: 100,
 
   // Costing & Fee Structure (Auditable Total Landed Cost)
   costing: {
@@ -46,10 +50,20 @@ module.exports = {
     fuelCostPerLitre: 95.0,        // ₹95 / L diesel
     avgMileageKmPerLitre: 4.0,     // 4 km per litre for standard light commercial vehicles
     estimatedFuelCostPerKm: 23.75, // 95 / 4 = ₹23.75 per km
+    sharedLoadThresholdKg: 100,
+    hubConsolidationDistanceKm: 60,
   },
 
   // Fleet & Vehicle Specifications
   vehicleTypes: {
+    PARCEL_SHARED: {
+      type: 'Shared Ag-Logistics',
+      capacityKg: 100,
+      baseFare: 80,
+      perKmRate: 3.5,     // Shared load per-km rate
+      perKgPerKmRate: 0.05, // Proportional rate for small sample lots (₹0.05 / kg / km)
+      avgSpeedKmh: 45,
+    },
     TEMPO: {
       type: 'Tempo',
       capacityKg: 1500,
@@ -108,6 +122,7 @@ module.exports = {
     nextRingImprovementPct: 0.03,
     kgTolerancePct: 0.02,
     transferHandlingMinutes: 30,
+    hubConsolidationDistanceKm: 60,
     unknownRoadClass: 'LANE',
     roadClasses: ['LANE', 'LOCAL', 'MAIN', 'STATE_HIGHWAY', 'HIGHWAY'],
     transferPointMinimumRoadClass: 'MAIN',
@@ -125,6 +140,39 @@ module.exports = {
       feePerKg: 0.25,
       openHours: '5-22',
       zone: 'CHAKAN',
+    },
+    {
+      id: 'tp_lasalgaon',
+      name: 'Lasalgaon / Nashik Yard',
+      lat: 20.1477,
+      lng: 74.2253,
+      roadAccess: 'HIGHWAY',
+      capacityKg: 25000,
+      feePerKg: 0.20,
+      openHours: '4-23',
+      zone: 'NASHIK_NORTH',
+    },
+    {
+      id: 'tp_vashi',
+      name: 'Vashi APMC Terminal',
+      lat: 19.0748,
+      lng: 73.0033,
+      roadAccess: 'HIGHWAY',
+      capacityKg: 30000,
+      feePerKg: 0.30,
+      openHours: '3-24',
+      zone: 'MUMBAI_TERMINAL',
+    },
+    {
+      id: 'tp_sangli',
+      name: 'Sangli / Kolhapur Yard',
+      lat: 16.8524,
+      lng: 74.5815,
+      roadAccess: 'STATE_HIGHWAY',
+      capacityKg: 20000,
+      feePerKg: 0.25,
+      openHours: '5-22',
+      zone: 'SANGLI_SOUTH',
     },
   ],
 

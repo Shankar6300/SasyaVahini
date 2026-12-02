@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   CreditCard,
   CheckCircle,
@@ -14,6 +14,7 @@ import {
   Truck,
   RotateCw,
 } from 'lucide-react';
+import logisticsApi from '../../services/logisticsApi';
 
 const INITIAL_SETTLEMENTS = [
   {
@@ -88,9 +89,57 @@ const INITIAL_SETTLEMENTS = [
 
 export default function LogisticsPaymentsView({ profile, user }) {
   const [settlements, setSettlements] = useState(INITIAL_SETTLEMENTS);
+  const [rateCard, setRateCard] = useState(null);
   const [filter, setFilter] = useState('ALL'); // 'ALL' | 'SETTLED' | 'ESCROW'
   const [requestingPayout, setRequestingPayout] = useState(false);
   const [payoutSuccessMsg, setPayoutSuccessMsg] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const [shpRes, cfg] = await Promise.all([
+          logisticsApi.getShipments({ limit: 50 }).catch(() => ({ shipments: [] })),
+          logisticsApi.getPlatformRateCard().catch(() => null),
+        ]);
+        if (!active) return;
+        if (cfg) setRateCard(cfg);
+        const liveShipments = shpRes?.shipments || [];
+        if (liveShipments.length > 0) {
+          const baseRate = cfg?.baseFreightRatePerKm || 18;
+          const mapped = liveShipments.map((s, idx) => {
+            const dist = Math.round(Number(s.totalDistanceKm) || 65);
+            const payout = Math.round(Number(s.driverPayoutRs) || (500 + dist * baseRate));
+            const isSettled = (s.status || '').toUpperCase() === 'DELIVERED';
+            return {
+              id: `live_${s.id || idx}`,
+              waybillNo: s.trackingNumber || s.id,
+              tripDate: (s.updatedAt || s.createdAt || new Date().toISOString()).slice(0, 10),
+              corridor: s.stops?.length
+                ? `${s.stops[0]?.stopName?.slice(0, 22)} → ${s.stops[s.stops.length - 1]?.stopName?.slice(0, 22)}`
+                : 'Agricultural Corridor',
+              distanceKm: dist,
+              crop: `${s.cropName || 'Produce'} (${s.verifiedGrade || 'GRADE_A'})`,
+              weightKg: s.totalWeightKg || 1500,
+              vehicleNumber: s.vehicleNumber || 'Assigned Vehicle',
+              baseFreight: payout,
+              tollReimbursement: 0,
+              platformFeeDeduction: 0,
+              netPayout: payout,
+              status: isSettled ? 'SETTLED' : 'ESCROW_HELD',
+              utrNumber: isSettled ? `UTR-${(s.trackingNumber || 'SV').replace(/[^A-Z0-9]/g, '').slice(-8)}` : (s.paymentCleared ? 'PICKUP_CLEARED_PENDING_DELIVERY_OTP' : 'ESCROW_HELD'),
+              settledAt: isSettled ? new Date(s.deliveredAt || s.updatedAt || Date.now()).toLocaleDateString() : null,
+              estimatedRelease: isSettled ? null : 'Releases upon 4-digit Buyer Delivery OTP confirmation',
+            };
+          });
+          setSettlements([...mapped, ...INITIAL_SETTLEMENTS.filter((i) => !mapped.some((m) => m.waybillNo === i.waybillNo))]);
+        }
+      } catch {
+        // retain initial fallback
+      }
+    })();
+    return () => { active = false; };
+  }, []);
 
   const bankName = profile?.bankName || 'HDFC Bank';
   const accountHolder = profile?.accountHolderName || profile?.ownerName || user?.name || 'Transporter';

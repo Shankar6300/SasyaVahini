@@ -9,6 +9,7 @@
 
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
 const { v4: uuidv4 } = require('uuid');
 const prisma = require('../lib/prisma');
 const logger = require('../utils/logger');
@@ -19,9 +20,26 @@ const {
   AuthenticationError,
   NotFoundError,
   BusinessRuleError,
+  RateLimitError,
 } = require('../utils/errors');
 
 const BCRYPT_ROUNDS = 12;
+const MAX_OTP_ATTEMPTS = 5;
+
+function normalizePhone(phone) {
+  return (phone || '').trim();
+}
+
+function hashOtp(code) {
+  const secret = process.env.OTP_SECRET || process.env.JWT_ACCESS_SECRET;
+  return crypto.createHmac('sha256', secret).update(code).digest('hex');
+}
+
+function codesMatch(input, stored) {
+  const inputHash = Buffer.from(hashOtp(input), 'hex');
+  const storedHash = Buffer.from(stored, 'hex');
+  return inputHash.length === storedHash.length && crypto.timingSafeEqual(inputHash, storedHash);
+}
 
 // ─── Token helpers ────────────────────────────────────────────────────────────
 
@@ -46,6 +64,25 @@ function calcRefreshExpiry() {
   const d = new Date();
   d.setDate(d.getDate() + days);
   return d;
+}
+
+async function issueTokens(user, meta = {}) {
+  const accessToken = signAccessToken(user);
+  const refreshToken = signRefreshToken(user);
+  const tokenHash = await bcrypt.hash(refreshToken, 10);
+
+  await prisma.refreshToken.create({
+    data: {
+      userId: user.id,
+      tokenHash,
+      expiresAt: calcRefreshExpiry(),
+      userAgent: meta.userAgent,
+      ipAddress: meta.ipAddress,
+    },
+  });
+
+  const { passwordHash: _ph, ...safeUser } = user;
+  return { user: safeUser, accessToken, refreshToken };
 }
 
 // ─── Registration ─────────────────────────────────────────────────────────────
@@ -415,25 +452,8 @@ async function login(email, password, meta = {}) {
     throw new AuthenticationError('Your account has been suspended. Contact support.');
   }
 
-  // Issue tokens
-  const accessToken = signAccessToken(user);
-  const refreshToken = signRefreshToken(user);
-  const tokenHash = await bcrypt.hash(refreshToken, 10);
-
-  await prisma.refreshToken.create({
-    data: {
-      userId: user.id,
-      tokenHash,
-      expiresAt: calcRefreshExpiry(),
-      userAgent: meta.userAgent,
-      ipAddress: meta.ipAddress,
-    },
-  });
-
   logger.info('User logged in', { userId: user.id, role: user.role });
-
-  const { passwordHash: _ph, ...safeUser } = user;
-  return { user: safeUser, accessToken, refreshToken };
+  return issueTokens(user, meta);
 }
 
 // ─── Refresh Token ────────────────────────────────────────────────────────────
@@ -656,6 +676,30 @@ async function googleLogin(idToken, intendedRole = null, meta = {}) {
   return { user, accessToken, refreshToken };
 }
 
+async function loginWithOtp(phone, code, meta = {}) {
+  const normalizedPhone = normalizePhone(phone);
+  const user = await prisma.user.findUnique({
+    where: { phone: normalizedPhone },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      phone: true,
+      role: true,
+      status: true,
+      passwordHash: true,
+    },
+  });
+  if (!user) throw new AuthenticationError('Invalid OTP');
+  if (user.status === 'SUSPENDED') {
+    throw new AuthenticationError('Your account has been suspended. Contact support.');
+  }
+
+  await verifyOtp(normalizedPhone, code, 'LOGIN');
+  logger.info('User logged in with OTP', { userId: user.id, role: user.role });
+  return issueTokens(user, meta);
+}
+
 // ─── Logout ───────────────────────────────────────────────────────────────────
 
 async function logout(userId, rawRefreshToken) {
@@ -673,4 +717,4 @@ async function logout(userId, rawRefreshToken) {
   logger.info('User logged out', { userId });
 }
 
-module.exports = { register, login, refreshAccessToken, requestOtp, verifyOtp, logout, googleLogin };
+module.exports = { register, login, refreshAccessToken, requestOtp, verifyOtp, loginWithOtp, logout, googleLogin };

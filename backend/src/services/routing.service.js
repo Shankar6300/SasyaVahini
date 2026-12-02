@@ -591,6 +591,179 @@ class RoutingService {
       isEstimated: primary.isEstimated || false,
     };
   }
+
+  /**
+   * Fast quote querying the Python microservice /routes/quick-quote (2 s timeout)
+   * with fallback to OSRM and Haversine.
+   */
+  async getQuickQuote({ originLat, originLng, destLat, destLng, weightKg = 10, isPerishable = false, vehicleType = 'PARCEL_SHARED' }) {
+    const lat1 = Number(originLat);
+    const lon1 = Number(originLng);
+    const lat2 = Number(destLat);
+    const lon2 = Number(destLng);
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2000);
+
+    try {
+      const res = await fetch(`${config.routing.serviceUrl}/routes/quick-quote`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          originLat: lat1,
+          originLng: lon1,
+          destLat: lat2,
+          destLng: lon2,
+          weightKg,
+          isPerishable,
+          vehicleType,
+        }),
+        signal: controller.signal,
+      });
+      const data = await res.json();
+      if (data && data.success && data.data) {
+        return data.data;
+      }
+    } catch (err) {
+      logger.warn('Routing-service fast quote endpoint unavailable, using local route calculator', {
+        reason: err.message,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+
+    // Local fallback: try OSRM multi-route or Haversine
+    try {
+      const waypoints = [{ lat: lat1, lng: lon1 }, { lat: lat2, lng: lon2 }];
+      const routeData = await this.getRouteOptions(waypoints);
+      const primary = routeData.routes && routeData.routes[0];
+      if (primary) {
+        return {
+          distanceKm: primary.distanceKm,
+          durationMinutes: primary.etaMin,
+          tollEstimateRs: primary.tollsRs || (primary.distanceKm > 35 ? 60 : 0),
+          highwayDistanceKm: primary.roadBreakdown?.highwayKm || Math.round(primary.distanceKm * 0.75 * 10) / 10,
+          stateHighwayDistanceKm: primary.roadBreakdown?.stateHighwayKm || Math.round(primary.distanceKm * 0.18 * 10) / 10,
+          ruralDistanceKm: primary.roadBreakdown?.ruralKm || Math.round(primary.distanceKm * 0.07 * 10) / 10,
+          source: primary.isEstimated ? 'ESTIMATED_HAVERSINE' : 'OSRM',
+          geometry: primary.geometry,
+        };
+      }
+    } catch (fallbackErr) {
+      logger.warn('Local OSRM route calculation fallback failed', { error: fallbackErr.message });
+    }
+
+    // Haversine direct calculation
+    const dist = estimatedRoadKm(lat1, lon1, lat2, lon2, config.routing.haversineDetourFactor || 1.3);
+    const tolls = dist > 100 ? 180 : dist > 60 ? 120 : dist > 35 ? 60 : 0;
+    return {
+      distanceKm: Math.round(dist * 10) / 10,
+      durationMinutes: Math.round((dist / 50) * 60),
+      tollEstimateRs: tolls,
+      highwayDistanceKm: Math.round(dist * 0.75 * 10) / 10,
+      stateHighwayDistanceKm: Math.round(dist * 0.18 * 10) / 10,
+      ruralDistanceKm: Math.round(dist * 0.07 * 10) / 10,
+      source: 'ESTIMATED_HAVERSINE',
+      geometry: {
+        type: 'LineString',
+        coordinates: [[lon1, lat1], [lon2, lat2]],
+      },
+    };
+  }
+
+  /**
+   * Step 4: Shared Freight Splitting & Dynamic Capacity Utilization Discounting
+   * Splits vehicle dispatch base fare across shipments sharing the route/corridor,
+   * and applies efficiency discount when utilization is between targetUtilizationMin & Max.
+   */
+  calculateSharedFreightSplit({
+    shipments = [],
+    routeDistanceKm = 0,
+    vehicle = null,
+    targetUtilizationMin = config.searchConstraints.targetUtilizationMin || 0.75,
+    targetUtilizationMax = config.searchConstraints.targetUtilizationMax || 0.95,
+  } = {}) {
+    if (!shipments || shipments.length === 0) {
+      return { shipments: [], totalFreight: 0, utilizationPercent: 0, discountPct: 0 };
+    }
+
+    const vSpec = vehicle || config.vehicleTypes.TEMPO;
+    const capacityKg = vSpec.capacityKg || 1500;
+    const baseFare = vSpec.baseFare || 500;
+    const perKmRate = vSpec.perKmRate || 18.0;
+    const perKgPerKmRate = vSpec.perKgPerKmRate || 0;
+
+    const totalWeightKg = shipments.reduce((sum, s) => sum + Number(s.weightKg || s.qtyKg || 0), 0);
+    const utilization = Math.min(1.0, totalWeightKg / capacityKg);
+    const utilizationPercent = Math.round(utilization * 1000) / 10;
+
+    // Dynamic capacity utilization discount factor (up to 20% savings on distance rate)
+    let dynamicDiscountPct = 0;
+    if (utilization >= targetUtilizationMin) {
+      const utilRange = Math.max(0.01, targetUtilizationMax - targetUtilizationMin);
+      const utilProgress = Math.min(1.0, (utilization - targetUtilizationMin) / utilRange);
+      dynamicDiscountPct = Math.round(utilProgress * 20 * 10) / 10; // 0% to 20%
+    }
+
+    const count = shipments.length;
+    const discountedPerKmRate = perKmRate * (1 - dynamicDiscountPct / 100);
+
+    const splitResults = shipments.map((s, idx) => {
+      const weight = Number(s.weightKg || s.qtyKg || 0);
+      const weightFraction = totalWeightKg > 0 ? weight / totalWeightKg : 1 / count;
+
+      // Base trip fare is split across all shipments sharing the route
+      // Proportional to weight share (or equal share if equal weights)
+      const allocatedBaseFare = Math.round(baseFare * (count > 1 ? weightFraction : 1) * 100) / 100;
+      const baseFareSaved = Math.max(0, Math.round((baseFare - allocatedBaseFare) * 100) / 100);
+
+      // Distance fare share
+      let distanceFare = 0;
+      let weightDistanceFare = 0;
+
+      if (vSpec.type === 'Shared Ag-Logistics' && perKgPerKmRate > 0) {
+        distanceFare = Math.round(routeDistanceKm * discountedPerKmRate * 100) / 100;
+        weightDistanceFare = Math.round(weight * routeDistanceKm * perKgPerKmRate * 100) / 100;
+      } else {
+        distanceFare = Math.round(routeDistanceKm * discountedPerKmRate * weightFraction * 100) / 100;
+      }
+
+      const orderFreight = Math.round((allocatedBaseFare + distanceFare + weightDistanceFare) * 100) / 100;
+
+      return {
+        shipmentId: s.id || s.shipmentId || `order_${idx + 1}`,
+        orderId: s.orderId,
+        buyerId: s.buyerId,
+        weightKg: weight,
+        weightFraction: Math.round(weightFraction * 1000) / 1000,
+        unallocatedBaseFare: baseFare,
+        allocatedBaseFare,
+        baseFareSaved,
+        distanceFare,
+        weightDistanceFare,
+        dynamicDiscountPct,
+        totalFreight: orderFreight,
+        effectiveRatePerKg: weight > 0 ? Math.round((orderFreight / weight) * 100) / 100 : 0,
+      };
+    });
+
+    const totalFreight = Math.round(splitResults.reduce((sum, r) => sum + r.totalFreight, 0) * 100) / 100;
+    const totalBaseFareSaved = Math.round(splitResults.reduce((sum, r) => sum + r.baseFareSaved, 0) * 100) / 100;
+
+    return {
+      shipments: splitResults,
+      totalWeightKg,
+      capacityKg,
+      utilizationPercent,
+      targetUtilizationMin: targetUtilizationMin * 100,
+      targetUtilizationMax: targetUtilizationMax * 100,
+      dynamicDiscountPct,
+      totalFreight,
+      totalBaseFareSaved,
+      routeDistanceKm,
+      vehicleType: vSpec.type,
+    };
+  }
 }
 
 const service = new RoutingService();

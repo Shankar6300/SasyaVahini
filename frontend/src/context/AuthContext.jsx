@@ -98,6 +98,10 @@ export function AuthProvider({ children }) {
       const refreshToken = getRefreshToken();
 
       if (storedUser && (accessToken || refreshToken)) {
+        if (import.meta.env.DEV && accessToken === 'preview_access_token_dev') {
+          dispatch({ type: AUTH_ACTIONS.RESTORE_DONE, payload: storedUser });
+          return;
+        }
         // If access token exists, validate it with /me
         try {
           const { data } = await api.get('/auth/me');
@@ -117,6 +121,26 @@ export function AuthProvider({ children }) {
     dispatch({ type: AUTH_ACTIONS.CLEAR_ERROR });
     try {
       const { data } = await api.post('/auth/login', { email, password });
+      const { user, accessToken, refreshToken } = data.data;
+      setTokens(accessToken, refreshToken);
+      setStoredUser(user);
+      dispatch({ type: AUTH_ACTIONS.LOGIN_SUCCESS, payload: user });
+      return user;
+    } catch (err) {
+      dispatch({ type: AUTH_ACTIONS.SET_ERROR, payload: err.message });
+      throw err;
+    }
+  }, []);
+
+  const requestOtp = useCallback(async (phone, purpose = 'LOGIN') => {
+    const { data } = await api.post('/auth/otp/request', { phone, purpose });
+    return data.data;
+  }, []);
+
+  const loginWithOtp = useCallback(async (phone, code) => {
+    dispatch({ type: AUTH_ACTIONS.CLEAR_ERROR });
+    try {
+      const { data } = await api.post('/auth/otp/login', { phone, code });
       const { user, accessToken, refreshToken } = data.data;
       setTokens(accessToken, refreshToken);
       setStoredUser(user);
@@ -222,6 +246,8 @@ export function AuthProvider({ children }) {
         login,
         googleLogin,
         loginWithOtpSession,
+        requestOtp,
+        loginWithOtp,
         previewLogin,
         switchPreviewPersona,
         register,

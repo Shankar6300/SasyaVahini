@@ -8,6 +8,7 @@
  * GET  /api/auth/me          — Protected
  * POST /api/auth/otp/request — Public
  * POST /api/auth/otp/verify  — Public
+ * POST /api/auth/otp/login   — Public
  */
 
 const { Router } = require('express');
@@ -20,6 +21,7 @@ const {
   otpRequestSchema,
   otpVerifySchema,
   googleLoginSchema,
+  otpLoginSchema,
 } = require('../schemas/auth.schema');
 const controller = require('../controllers/auth.controller');
 
@@ -33,5 +35,6 @@ router.post('/logout', authenticate, controller.logout);
 router.get('/me', authenticate, controller.me);
 router.post('/otp/request', validate(otpRequestSchema), controller.requestOtp);
 router.post('/otp/verify', validate(otpVerifySchema), controller.verifyOtp);
+router.post('/otp/login', validate(otpLoginSchema), controller.loginWithOtp);
 
 module.exports = router;

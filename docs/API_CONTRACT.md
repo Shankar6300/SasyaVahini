@@ -152,6 +152,19 @@ Exchange a valid refresh token for a fresh short-lived access token.
 - **Body**: `{ "refreshToken": "eyJhbGciOi..." }`
 - **Response `200`**: `{ "success": true, "data": { "accessToken": "...", "refreshToken": "..." } }`
 
+#### OTP authentication
+
+`POST /api/auth/otp/request` accepts `{ "phone": "+919876543210", "purpose": "LOGIN" }`.
+In development mode (`ENABLE_REAL_OTP=false`), the generated code is written to the
+backend log and returned as `devCode` for local testing. OTP codes are HMAC-hashed
+in the database, expire after `OTP_EXPIRY_SECONDS`, are single-use, and are locked
+after five invalid attempts. Production delivery is intentionally disabled until a
+configured provider is added.
+
+`POST /api/auth/otp/login` accepts `{ "phone": "+919876543210", "code": "123456" }`
+and returns the same access/refresh token response as password login. Password login
+continues to work as before.
+
 #### `GET /api/auth/me`
 Fetch current authenticated user profile.
 - **Auth**: Bearer Token

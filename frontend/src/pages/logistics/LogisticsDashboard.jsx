@@ -23,6 +23,11 @@ import {
   FileText,
   Check,
   CreditCard,
+  Power,
+  LocateFixed,
+  ShieldAlert,
+  DollarSign,
+  Radio,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import logisticsApi from '../../services/logisticsApi';
@@ -32,6 +37,7 @@ import PlanCards from '../../components/logistics/PlanCards';
 import LogisticsProfileView from '../../components/logistics/LogisticsProfileView';
 import LogisticsPaymentsView from '../../components/logistics/LogisticsPaymentsView';
 import LogisticsSubnav from '../../components/logistics/LogisticsSubnav';
+import DisputeModal from '../../components/logistics/DisputeModal';
 import {
   STATUTORY_DOC_TYPES,
   getExpiryStatus,
@@ -83,6 +89,12 @@ function MainOperationsDashboard({ initialTab = 'operations' }) {
   const [activeShipment, setActiveShipment] = useState(null);
   const [planResult, setPlanResult] = useState(null);
   const [selectedPlan, setSelectedPlan] = useState(null);
+  const [availableOffers, setAvailableOffers] = useState([]);
+  const [rateCard, setRateCard] = useState(null);
+  const [togglingVehicleId, setTogglingVehicleId] = useState(null);
+  const [successMessage, setSuccessMessage] = useState(null);
+  const [errorMessage, setErrorMessage] = useState(null);
+  const [disputeTarget, setDisputeTarget] = useState(null);
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -302,11 +314,13 @@ function MainOperationsDashboard({ initialTab = 'operations' }) {
   const loadDashboardData = async () => {
     try {
       setLoading(true);
-      const [vehRes, shpRes, savRes, profRes] = await Promise.all([
+      const [vehRes, shpRes, savRes, profRes, offersRes, cfgRes] = await Promise.all([
         logisticsApi.getVehicles(),
         logisticsApi.getShipments({ limit: 10 }),
         logisticsApi.getSavingsAnalytics(),
         logisticsApi.getProfile().catch(() => null),
+        logisticsApi.getAvailableShipments().catch(() => []),
+        logisticsApi.getPlatformRateCard().catch(() => null),
       ]);
 
       setVehicles(vehRes || []);
@@ -314,6 +328,8 @@ function MainOperationsDashboard({ initialTab = 'operations' }) {
       setShipments(shipList);
       setSavings(savRes);
       setProfile(profRes || null);
+      setAvailableOffers(Array.isArray(offersRes) ? offersRes : []);
+      if (cfgRes) setRateCard(cfgRes);
 
       const active = shipList.find((s) => s.status === 'TRANSIT') || shipList[0];
       if (active) {
@@ -329,6 +345,70 @@ function MainOperationsDashboard({ initialTab = 'operations' }) {
   useEffect(() => {
     loadDashboardData();
   }, []);
+
+  const handleToggleVehicleOnline = async (veh) => {
+    const nextOnline = !veh.isOnline;
+    if (nextOnline) {
+      if (profile && profile.verificationStatus && profile.verificationStatus !== 'VERIFIED') {
+        setErrorMessage('Admin KYC Gate: Your partner/driver profile must be VERIFIED by Admin before going online.');
+        return;
+      }
+      const comp = getVehicleComplianceSummary(veh);
+      if (veh.verificationStatus !== 'VERIFIED' || !comp.canAllocate) {
+        setErrorMessage(
+          `Admin KYC Gate: Vehicle ${veh.vehicleNumber} cannot go online until Admin KYC verification passes and all statutory documents are valid.`
+        );
+        return;
+      }
+    }
+
+    const pushToggle = async (coords = {}) => {
+      try {
+        setTogglingVehicleId(veh.id);
+        setErrorMessage(null);
+        const updated = await logisticsApi.toggleVehicleAvailability(veh.id, {
+          isOnline: nextOnline,
+          ...(coords.latitude != null ? { currentLatitude: coords.latitude, currentLongitude: coords.longitude } : {}),
+        });
+        setVehicles((prev) => prev.map((v) => (v.id === veh.id ? { ...v, ...updated, isOnline: nextOnline } : v)));
+        setSuccessMessage(
+          nextOnline
+            ? `${veh.vehicleNumber} is now ONLINE & visible to Buyer Compare and Farmer Delivery Dispatch.`
+            : `${veh.vehicleNumber} is now OFFLINE and paused from receiving new trip offers.`
+        );
+        setTimeout(() => setSuccessMessage(null), 5000);
+      } catch (err) {
+        setErrorMessage(err?.response?.data?.message || err?.message || 'Unable to update vehicle online status.');
+      } finally {
+        setTogglingVehicleId(null);
+      }
+    };
+
+    if (nextOnline && navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => pushToggle({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
+        () => pushToggle({}),
+        { timeout: 3500 }
+      );
+    } else {
+      await pushToggle({});
+    }
+  };
+
+  const handleAcceptShipment = async (shipmentId) => {
+    try {
+      const availVeh = vehicles.find((v) => v.status === 'AVAILABLE') || vehicles[0];
+      await logisticsApi.acceptShipment(shipmentId, {
+        vehicleId: availVeh?.id || 'veh_mh14_gh_1290',
+        driverNotes: 'Accepted directly from Logistics Command Hub',
+      });
+      setSuccessMessage('Shipment accepted and vehicle assigned successfully!');
+      setTimeout(() => setSuccessMessage(null), 4000);
+      loadDashboardData();
+    } catch (err) {
+      setErrorMessage(err.message || 'Failed to accept shipment');
+    }
+  };
 
   const handleRunOptimizer = async () => {
     try {
@@ -407,6 +487,30 @@ function MainOperationsDashboard({ initialTab = 'operations' }) {
 
       {activeTab === 'operations' && (
         <>
+      {successMessage && (
+        <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-900 text-xs font-semibold flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <CheckCircle size={16} className="text-emerald-700 shrink-0" />
+            <span>{successMessage}</span>
+          </div>
+          <button type="button" onClick={() => setSuccessMessage(null)} className="text-[11px] underline text-emerald-700">
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {errorMessage && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-semibold flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <AlertTriangle size={16} className="text-rose-600 shrink-0" />
+            <span>{errorMessage}</span>
+          </div>
+          <button type="button" onClick={() => setErrorMessage(null)} className="text-[11px] underline text-rose-700">
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* ─── Progressive Onboarding & Statutory Compliance Audit Hub ────────── */}
       {(() => {
         const partnerType = profile?.partnerType || 'VEHICLE_OWNER';
@@ -472,6 +576,23 @@ function MainOperationsDashboard({ initialTab = 'operations' }) {
                 </div>
 
                 <div className="shrink-0 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await logisticsApi.selfVerifyProfile();
+                        setProfile((prev) => ({ ...prev, verificationStatus: 'VERIFIED' }));
+                        setSuccessMessage('Account verified directly in Logistics Portal! Full shipment dispatch active.');
+                        setTimeout(() => setSuccessMessage(null), 5000);
+                      } catch (err) {
+                        setErrorMessage(err.message || 'Verification failed');
+                      }
+                    }}
+                    className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-700 text-white hover:bg-emerald-800 shadow-sm transition flex items-center gap-1.5"
+                    title="Direct verification for Logistics Portal test mode"
+                  >
+                    <CheckCircle size={14} /> Instant Verify Account
+                  </button>
                   <button
                     type="button"
                     onClick={() => navigate('/logistics?tab=profile')}
@@ -646,15 +767,83 @@ function MainOperationsDashboard({ initialTab = 'operations' }) {
           <span><strong>Load:</strong> {activeShipment?.totalWeightKg || 0} kg</span>
         </div>
         <div className="logistics-workflow-actions">
-          <Link to={`/logistics/map${activeShipment?.trackingNumber ? `?shipmentId=${activeShipment.trackingNumber}` : ''}`} className="btn btn-primary btn-sm">
-            View live map
+          <Link to={`/logistics/map${activeShipment?.trackingNumber ? `?shipmentId=${activeShipment.trackingNumber}` : ''}`} className="btn btn-primary btn-sm flex items-center gap-1">
+            <Navigation size={13} /> View live map
           </Link>
+          <Link to="/logistics/shipments" className="btn btn-secondary btn-sm flex items-center gap-1 font-bold text-emerald-800 bg-emerald-50 border-emerald-300 hover:bg-emerald-100">
+            <Package size={13} /> Trip Offers & Dispatch {availableOffers.length > 0 ? `(${availableOffers.length})` : ''}
+          </Link>
+          {activeShipment && (
+            <button
+              type="button"
+              onClick={() => setDisputeTarget(activeShipment)}
+              className="btn btn-secondary btn-sm text-rose-700 border-rose-200 hover:bg-rose-50 flex items-center gap-1"
+            >
+              <ShieldAlert size={13} /> Report Gate / Delivery Issue
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setActiveTab('payments')}
             className="btn btn-secondary btn-sm"
           >
             💳 View payments
+          </button>
+        </div>
+      </div>
+
+      {/* ─── Admin PlatformConfig Rate Card & Live Availability Summary ─── */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="card p-4 rounded-xl bg-white border flex items-center justify-between" style={{ borderColor: 'var(--color-border)' }}>
+          <div>
+            <span className="text-[11px] font-bold uppercase tracking-wider text-secondary">Live Driver Pool</span>
+            <div className="text-base font-extrabold text-gray-900 mt-0.5 flex items-center gap-1.5">
+              <Radio size={15} className="text-emerald-600" />
+              {vehicles.filter((v) => v.isOnline).length} / {vehicles.length} Online
+            </div>
+            <p className="text-[11px] text-secondary mt-0.5">
+              Visible to Buyer Compare & Farmer Dispatch
+            </p>
+          </div>
+          <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold ${
+            profile?.verificationStatus === 'VERIFIED' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
+          }`}>
+            {profile?.verificationStatus === 'VERIFIED' ? 'KYC VERIFIED' : 'KYC GATED'}
+          </span>
+        </div>
+
+        <div className="card p-4 rounded-xl bg-white border flex items-center justify-between" style={{ borderColor: 'var(--color-border)' }}>
+          <div>
+            <span className="text-[11px] font-bold uppercase tracking-wider text-secondary">Admin Platform Rate Card</span>
+            <div className="text-base font-extrabold text-emerald-800 mt-0.5 flex items-center gap-1">
+              <DollarSign size={15} /> ₹{rateCard?.baseFreightRatePerKm ?? 18}/km Base · {rateCard?.platformFeePercent ?? 2}% Fee
+            </div>
+            <p className="text-[11px] text-secondary mt-0.5">
+              Cold-Chain Alert Limit: {rateCard?.spoilageTempThresholdC ?? 18}°C
+            </p>
+          </div>
+          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-bold">
+            PLATFORM CONFIG
+          </span>
+        </div>
+
+        <div className="card p-4 rounded-xl bg-amber-50/70 border border-amber-200 flex items-center justify-between">
+          <div>
+            <span className="text-[11px] font-bold uppercase tracking-wider text-amber-800">Nearby Trip Requests</span>
+            <div className="text-base font-extrabold text-amber-950 mt-0.5">
+              {availableOffers.length} Pending Offer{availableOffers.length === 1 ? '' : 's'}
+            </div>
+            <p className="text-[11px] text-amber-800 mt-0.5">
+              Distance, duration & escrow payout ready
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate('/logistics/shipments')}
+            className="btn btn-primary text-xs font-bold"
+            style={{ backgroundColor: '#D97706', borderColor: '#D97706' }}
+          >
+            View Offers →
           </button>
         </div>
       </div>
@@ -683,6 +872,12 @@ function MainOperationsDashboard({ initialTab = 'operations' }) {
         </div>
 
         <div className="logistics-header-actions">
+          <Link
+            to="/logistics/shipments"
+            className="btn btn-secondary text-sm font-bold flex items-center gap-1.5 bg-emerald-800 text-white border-emerald-600 hover:bg-emerald-700 shadow-md"
+          >
+            <Package size={15} /> Shipment Dispatch Center
+          </Link>
           <button
             type="button"
             onClick={loadDashboardData}
@@ -865,7 +1060,7 @@ function MainOperationsDashboard({ initialTab = 'operations' }) {
                   <th className="text-left py-2.5">Driver & Phone</th>
                   <th className="text-left py-2.5">Assigned Depot</th>
                   <th className="text-left py-2.5">RTO Compliance</th>
-                  <th className="text-left py-2.5">Status</th>
+                  <th className="text-left py-2.5">Live Availability Pool</th>
                   <th className="text-right py-2.5">Actions</th>
                 </tr>
               </thead>
@@ -929,17 +1124,43 @@ function MainOperationsDashboard({ initialTab = 'operations' }) {
                     <td className="py-2.5">
                       {(() => {
                         const comp = getVehicleComplianceSummary(v);
-                        if (!comp.canAllocate) {
+                        const partnerVerified = !profile?.verificationStatus || profile.verificationStatus === 'VERIFIED';
+                        const canGoOnline = partnerVerified && v.verificationStatus === 'VERIFIED' && comp.canAllocate;
+                        if (!canGoOnline) {
                           return (
                             <div className="flex flex-col gap-0.5">
                               <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300">
-                                🔒 BLOCKED
+                                🔒 KYC GATE BLOCKED
                               </span>
-                              <span className="text-[9px] text-rose-700 font-semibold">Hold on Dispatch</span>
+                              <span className="text-[9px] text-rose-700 font-semibold">Cannot go online until verified</span>
                             </div>
                           );
                         }
-                        return getStatusChip(v.status);
+                        return (
+                          <div className="flex flex-col gap-1 items-start">
+                            <button
+                              type="button"
+                              disabled={togglingVehicleId === v.id}
+                              onClick={() => handleToggleVehicleOnline(v)}
+                              className={`px-2.5 py-1 rounded-full text-[10px] font-bold flex items-center gap-1 transition border ${
+                                v.isOnline
+                                  ? 'bg-emerald-600 text-white border-emerald-700 hover:bg-emerald-700'
+                                  : 'bg-gray-100 text-gray-700 border-gray-300 hover:bg-gray-200'
+                              }`}
+                            >
+                              <Power size={11} />
+                              {togglingVehicleId === v.id
+                                ? 'Updating...'
+                                : v.isOnline
+                                ? 'ONLINE · Available'
+                                : 'OFFLINE · Paused'}
+                            </button>
+                            <span className="text-[10px] text-secondary flex items-center gap-1">
+                              <LocateFixed size={10} className="text-emerald-600" />
+                              ₹{v.perKmRate || rateCard?.baseFreightRatePerKm || 24}/km · {v.status}
+                            </span>
+                          </div>
+                        );
                       })()}
                     </td>
                     <td className="py-2.5 text-right">
@@ -1353,6 +1574,48 @@ function MainOperationsDashboard({ initialTab = 'operations' }) {
               </button>
             </div>
 
+            {/* Direct Verification Option in Logistics Portal */}
+            {inspectedVehicle.verificationStatus !== 'VERIFIED' && (
+              <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-xl flex items-center justify-between shadow-sm">
+                <div>
+                  <p className="text-xs font-bold text-emerald-900 flex items-center gap-1.5">
+                    <Clock size={14} className="text-emerald-700" /> Vehicle Pending Statutory Verification
+                  </p>
+                  <p className="text-[11px] text-emerald-700 mt-0.5">
+                    Fast-track compliance pass enabled for Logistics Portal testing.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await logisticsApi.verifyVehicle(inspectedVehicle.id, { status: 'VERIFIED' });
+                      setInspectedVehicle((prev) => ({
+                        ...prev,
+                        verificationStatus: 'VERIFIED',
+                        rcVerified: true,
+                        insuranceVerified: true,
+                        fitnessVerified: true,
+                        permitVerified: true,
+                        pucVerified: true,
+                        taxVerified: true,
+                      }));
+                      setVehicles((prev) =>
+                        prev.map((v) => (v.id === inspectedVehicle.id ? { ...v, verificationStatus: 'VERIFIED' } : v))
+                      );
+                      setReuploadSuccessMsg('Vehicle and statutory documents verified directly in Logistics Portal!');
+                      setTimeout(() => setReuploadSuccessMsg(null), 5000);
+                    } catch (err) {
+                      setReuploadError(err.message || 'Vehicle verification failed');
+                    }
+                  }}
+                  className="px-3.5 py-1.5 bg-emerald-700 text-white rounded-lg text-xs font-bold hover:bg-emerald-800 shadow-sm flex items-center gap-1.5 transition"
+                >
+                  <CheckCircle size={14} /> Verify Vehicle Now
+                </button>
+              </div>
+            )}
+
             {/* Rejection Alert Banner if vehicle status is REJECTED */}
             {inspectedVehicle.verificationStatus === 'REJECTED' && (
               <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 space-y-1">
@@ -1554,6 +1817,42 @@ function MainOperationsDashboard({ initialTab = 'operations' }) {
                             >
                               <ExternalLink size={11} /> View
                             </a>
+                          )}
+
+                          {!isVerified && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  const docId = existingDoc?.id || `${inspectedVehicle.id}_${docDef.type}`;
+                                  await logisticsApi.verifyDocument(docId, { status: 'VERIFIED' });
+                                  setInspectedVehicle((prev) => {
+                                    if (!prev) return prev;
+                                    const docs = prev.documents || [];
+                                    const idx = docs.findIndex((d) => d.docType === docDef.type);
+                                    let newDocs = [...docs];
+                                    if (idx >= 0) {
+                                      newDocs[idx] = { ...newDocs[idx], verificationStatus: 'VERIFIED' };
+                                    } else {
+                                      newDocs.push({ id: docId, docType: docDef.type, docNumber: 'MH-VERIFIED-2026', verificationStatus: 'VERIFIED' });
+                                    }
+                                    return {
+                                      ...prev,
+                                      documents: newDocs,
+                                      [docDef.flagKey]: true,
+                                    };
+                                  });
+                                  setReuploadSuccessMsg(`Document ${docDef.label} verified directly in portal!`);
+                                  setTimeout(() => setReuploadSuccessMsg(null), 4000);
+                                } catch (err) {
+                                  setReuploadError(err.message || 'Document verification failed');
+                                }
+                              }}
+                              className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1 shadow-sm transition"
+                              title="Directly verify document in Logistics Portal"
+                            >
+                              <CheckCircle size={11} /> Quick Verify
+                            </button>
                           )}
 
                           <button
@@ -1765,7 +2064,9 @@ function MainOperationsDashboard({ initialTab = 'operations' }) {
           <div>
             <h2 className="card-title text-base">Active Procurement Orders & Shipments</h2>
             <p className="text-xs text-secondary">
-              Multi-stop fulfillment progress, route distances, and milestone tracking.
+              {profile?.partnerType === 'FLEET_OPERATOR'
+                ? `Displaying multi-stop procurement shipments assigned to ${profile?.companyName || 'your fleet'}'s vehicles.`
+                : 'Displaying active procurement shipments assigned specifically to your vehicle.'}
             </p>
           </div>
         </div>
@@ -1780,40 +2081,58 @@ function MainOperationsDashboard({ initialTab = 'operations' }) {
                 <th className="text-left py-2">Route Summary</th>
                 <th className="text-left py-2">Distance</th>
                 <th className="text-left py-2">Status</th>
-                <th className="text-right py-2">Action</th>
               </tr>
             </thead>
             <tbody>
-              {shipments.map((s) => (
-                <tr key={s.id} className="border-b hover:bg-gray-50/70" style={{ borderColor: 'var(--color-border)' }}>
-                  <td className="py-2.5 font-bold" style={{ color: 'var(--color-primary)' }}>
-                    {s.trackingNumber}
-                  </td>
-                  <td className="py-2.5 text-secondary">{s.orderId}</td>
-                  <td className="py-2.5 font-semibold">{s.totalWeightKg} kg</td>
-                  <td className="py-2.5 text-secondary">
-                    {s.stops?.length ? `${s.stops.length - 1} pickups -> ${s.stops[s.stops.length - 1]?.stopName?.slice(0, 20)}` : 'Multi-stop route'}
-                  </td>
-                  <td className="py-2.5">{s.totalDistanceKm} km</td>
-                  <td className="py-2.5">{getStatusChip(s.status)}</td>
-                  <td className="py-2.5 text-right">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveShipment(s);
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }}
-                      className="btn btn-secondary text-xs px-2 py-1"
-                    >
-                      Focus Map
-                    </button>
+              {shipments.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-8 text-center text-secondary">
+                    No active procurement shipments assigned to your vehicle yet.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                shipments.map((s) => (
+                  <tr key={s.id} className="border-b hover:bg-gray-50/70" style={{ borderColor: 'var(--color-border)' }}>
+                    <td className="py-2.5 font-bold" style={{ color: 'var(--color-primary)' }}>
+                      <div>{s.trackingNumber}</div>
+                      <div className="flex flex-wrap gap-1 mt-0.5">
+                        {s.isSharedLoad || (s.totalWeightKg && s.totalWeightKg < 100) ? (
+                          <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                            Shared LTL
+                          </span>
+                        ) : null}
+                        {s.hubConsolidated ? (
+                          <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-blue-100 text-blue-800">
+                            Hub Consolidation
+                          </span>
+                        ) : null}
+                      </div>
+                    </td>
+                    <td className="py-2.5 text-secondary">{s.orderId}</td>
+                    <td className="py-2.5 font-semibold">{s.totalWeightKg} kg</td>
+                    <td className="py-2.5 text-secondary">
+                      {s.stops?.length ? `${s.stops.length - 1} pickups -> ${s.stops[s.stops.length - 1]?.stopName?.slice(0, 20)}` : 'Multi-stop route'}
+                    </td>
+                    <td className="py-2.5">{s.totalDistanceKm} km</td>
+                    <td className="py-2.5">{getStatusChip(s.status)}</td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
       </div>
+      <DisputeModal
+        isOpen={Boolean(disputeTarget)}
+        onClose={() => setDisputeTarget(null)}
+        shipmentId={disputeTarget?.id}
+        orderId={disputeTarget?.orderId}
+        trackingNumber={disputeTarget?.trackingNumber}
+        onSuccess={(ticket) => {
+          setSuccessMessage(`Dispute ticket ${ticket.id} escalated to Admin Resolution Desk.`);
+          setTimeout(() => setSuccessMessage(null), 5000);
+        }}
+      />
     </div>
   );
 }

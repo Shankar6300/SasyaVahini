@@ -5,8 +5,27 @@
  * for transient database interruptions (e.g. SQLSTATE 57P01 / E57P01 admin_shutdown,
  * Docker container restarts, and administrative connection termination).
  */
+const path = require('path');
 const { PrismaClient } = require('@prisma/client');
 const logger = require('../utils/logger');
+
+// Ensure correct PostgreSQL DATABASE_URL is loaded even if OS has a stale SQLite override
+if (!process.env.DATABASE_URL || !process.env.DATABASE_URL.startsWith('postgres')) {
+  const prevSource = process.env.LOGISTICS_DATA_SOURCE;
+  require('dotenv').config({ path: path.resolve(__dirname, '../../.env'), override: true });
+  require('dotenv').config({ path: path.resolve(__dirname, '../../../.env'), override: true });
+  if (prevSource) {
+    process.env.LOGISTICS_DATA_SOURCE = prevSource;
+  }
+}
+
+// Strip surrounding quotes from DATABASE_URL / DIRECT_URL if present
+if (process.env.DATABASE_URL) {
+  process.env.DATABASE_URL = process.env.DATABASE_URL.replace(/^["']+|["']+$/g, '');
+}
+if (process.env.DIRECT_URL) {
+  process.env.DIRECT_URL = process.env.DIRECT_URL.replace(/^["']+|["']+$/g, '');
+}
 
 const globalForPrisma = global;
 
@@ -38,9 +57,14 @@ const isTransientDbError = (err) => {
   );
 };
 
+const cleanDbUrl = process.env.DATABASE_URL
+  ? process.env.DATABASE_URL.replace(/^["']+|["']+$/g, '')
+  : undefined;
+
 const basePrisma =
   globalForPrisma.prismaBase ??
   new PrismaClient({
+    datasources: cleanDbUrl ? { db: { url: cleanDbUrl } } : undefined,
     log: [
       { emit: 'event', level: 'query' },
       { emit: 'event', level: 'error' },

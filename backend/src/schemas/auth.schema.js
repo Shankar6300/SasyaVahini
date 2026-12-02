@@ -172,6 +172,11 @@ const googleLoginSchema = z.object({
   role: z.enum(['FARMER', 'FPO', 'BUYER', 'LOGISTICS']).optional(),
 });
 
+const otpLoginSchema = z.object({
+  phone: z.string().regex(/^\+?[0-9]{10,15}$/),
+  code: z.string().length(6),
+});
+
 module.exports = {
   registerSchema,
   loginSchema,
@@ -179,4 +184,5 @@ module.exports = {
   otpRequestSchema,
   otpVerifySchema,
   googleLoginSchema,
+  otpLoginSchema,
 };
