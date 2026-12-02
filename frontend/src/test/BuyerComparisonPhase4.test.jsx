@@ -8,22 +8,33 @@ import ProductCompareButton from '../components/buyer/comparison/ProductCompareB
 import ComparisonSelectionBar from '../components/buyer/comparison/ComparisonSelectionBar';
 import ComparisonPage from '../pages/buyer/comparison/ComparisonPage';
 import marketplaceApi from '../services/marketplaceApi';
+import { buyerApi } from '../services/buyerApi';
 
-// Mock marketplaceApi
 vi.mock('../services/marketplaceApi', () => ({
   default: {
+    compareListings: vi.fn(),
     getComparisonData: vi.fn(),
     calculateLandedCost: vi.fn(),
     getPriceHistory: vi.fn(),
   },
 }));
 
-// Mock AuthContext
-vi.mock('../context/AuthContext', () => ({
-  useAuth: () => ({
-    user: { id: 'buyer-test-1', name: 'Test Buyer', role: 'BUYER', buyerType: 'Individual' },
-    isAuthenticated: true,
-  }),
+vi.mock('../services/buyerApi', () => ({
+  buyerApi: {
+    getAddresses: vi.fn().mockResolvedValue([
+      {
+        id: 'addr-1',
+        recipientName: 'Test Hub',
+        addressLine1: 'Line 1',
+        city: 'Pune',
+        state: 'Maharashtra',
+        postalCode: '411028',
+        latitude: 18.5204,
+        longitude: 73.8567,
+        isDefault: true,
+      },
+    ]),
+  },
 }));
 
 const sampleProductA = {
@@ -31,7 +42,12 @@ const sampleProductA = {
   cropName: 'Nashik Red Onion (Lot A)',
   category: 'Vegetables',
   qualityGrade: 'GRADE_A',
+  assumedGrade: 'GRADE_A',
+  gradeAPrice: 20,
+  gradeBPrice: 18,
+  gradeCPrice: 16,
   askingPricePerKg: 20,
+  unit: 'kg',
   availableQtyKg: 500,
   totalQuantityKg: 500,
   village: 'Lasalgaon',
@@ -45,7 +61,12 @@ const sampleProductB = {
   cropName: 'Nashik Red Onion (Lot B)',
   category: 'Vegetables',
   qualityGrade: 'GRADE_B',
+  assumedGrade: 'GRADE_B',
+  gradeAPrice: 22,
+  gradeBPrice: 18,
+  gradeCPrice: 15,
   askingPricePerKg: 18,
+  unit: 'kg',
   availableQtyKg: 1200,
   totalQuantityKg: 1200,
   village: 'Manchar',
@@ -54,7 +75,6 @@ const sampleProductB = {
   fpo: { name: 'Pune Sahakari Krishi Producer Company' },
 };
 
-// Test harness helper
 function TestTrayConsumer() {
   const { selectedListings, addToCompare, clearCompare } = useCompare();
   return (
@@ -67,13 +87,13 @@ function TestTrayConsumer() {
   );
 }
 
-describe('Phase 4: Supplier Comparison & Total Landed Cost UI Components', () => {
+describe('Buyer Comparison Components (V2 Compatibility)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     sessionStorage.clear();
   });
 
-  it('CompareContext adds listings, prevents duplicates, and enforces 4-item limit', () => {
+  it('CompareContext adds listings, prevents duplicates, and enforces 2-listing limit', () => {
     render(
       <CompareProvider>
         <TestTrayConsumer />
@@ -85,16 +105,10 @@ describe('Phase 4: Supplier Comparison & Total Landed Cost UI Components', () =>
     const countEl = screen.getByTestId('compare-count');
 
     expect(countEl.textContent).toBe('0');
-
-    // Add item A
     fireEvent.click(addABtn);
     expect(countEl.textContent).toBe('1');
-
-    // Duplicate check: Add item A again -> count should remain 1
     fireEvent.click(addABtn);
     expect(countEl.textContent).toBe('1');
-
-    // Add item B -> count becomes 2
     fireEvent.click(addBBtn);
     expect(countEl.textContent).toBe('2');
   });
@@ -109,14 +123,9 @@ describe('Phase 4: Supplier Comparison & Total Landed Cost UI Components', () =>
     );
 
     const button = screen.getByRole('button', { name: /Compare Nashik Red Onion/i });
-    expect(button).toBeInTheDocument();
-    expect(screen.getByText('Compare')).toBeInTheDocument();
-
-    // Click to add
     fireEvent.click(button);
     expect(screen.getByText('In Compare')).toBeInTheDocument();
 
-    // Click again to remove
     fireEvent.click(button);
     expect(screen.getByText('Compare')).toBeInTheDocument();
   });
@@ -134,172 +143,94 @@ describe('Phase 4: Supplier Comparison & Total Landed Cost UI Components', () =>
       </BrowserRouter>
     );
 
-    // Initially bar is hidden (0 items)
-    expect(screen.queryByText(/Compare Produce/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Compare Listings/i)).not.toBeInTheDocument();
 
-    // Select Item A
-    const btnA = screen.getByRole('button', { name: /Compare Nashik Red Onion \(Lot A\)/i });
-    fireEvent.click(btnA);
+    fireEvent.click(screen.getByRole('button', { name: /Compare Nashik Red Onion \(Lot A\)/i }));
+    expect(screen.getByText(/Select 1 more listing/i)).toBeInTheDocument();
 
-    // Bar appears with 1 item and hint that at least 2 are needed
-    expect(screen.getByText(/Compare Produce/i)).toBeInTheDocument();
-    expect(screen.getByText(/Select at least 2 produce lots/i)).toBeInTheDocument();
-
-    // Select Item B
-    const btnB = screen.getByRole('button', { name: /Compare Nashik Red Onion \(Lot B\)/i });
-    fireEvent.click(btnB);
-
-    // Now 2 items selected, compare button becomes enabled
-    const compareNowBtn = screen.getByRole('button', { name: /Compare Now/i });
-    expect(compareNowBtn).toBeInTheDocument();
-    expect(compareNowBtn).not.toHaveClass('disabled');
+    fireEvent.click(screen.getByRole('button', { name: /Compare Nashik Red Onion \(Lot B\)/i }));
+    const compareBtn = screen.getByRole('button', { name: /Compare Listings/i });
+    expect(compareBtn).not.toBeDisabled();
   });
 
-  it('renders ComparisonPage with side-by-side specs and Total Landed Cost calculator', async () => {
-    marketplaceApi.getComparisonData.mockResolvedValueOnce({
-      comparability: {
-        status: 'IDENTICAL_COMMODITY',
-        message: 'Direct side-by-side comparison across verified Onion suppliers.',
-        isSameCommodity: true,
-        isSameCategory: true,
+  it('renders ComparisonPage inline with V2 logistics-aware comparison engine', async () => {
+    marketplaceApi.compareListings.mockResolvedValueOnce({
+      deliveryLocation: {
+        addressId: 'addr-1',
+        recipientName: 'Test Hub',
+        formattedAddress: 'Line 1, Pune',
+        district: 'Pune',
+        lat: 18.5204,
+        lng: 73.8567,
       },
-      sampleQuantityKg: 100,
-      buyerType: 'INDIVIDUAL',
-      products: [
+      requestedQuantity: { value: 100, unit: 'kg', equivalentKg: 100 },
+      unitComparison: { unitConversionApplied: false },
+      listings: [
         {
           id: 'seed-onion-a',
           cropName: 'Nashik Red Onion (Lot A)',
           category: 'Vegetables',
-          qualityGrade: 'GRADE_A',
-          availableQtyKg: 500,
-          totalQuantityKg: 500,
-          pricing: {
-            askingPricePerKg: 20,
-            pricePerKg: 20,
-            pricePerQuintal: 2000,
-            pricePerTonne: 20000,
-            mandiBenchmark: 26,
-            savingsPercent: 23.1,
-          },
-          quality: {
-            grade: 'GRADE_A',
-            isOrganic: false,
-            daysSinceHarvest: 3,
-            inspectionStatus: 'Platform Verified Inspection',
-            packagingType: 'Jute Bags',
-          },
           supplier: {
             id: 'fpo-1',
             name: 'Nashik Krishi Producer Co.',
-            type: 'FPO_PRODUCER_CO',
+            type: 'FPO',
             isVerified: true,
             location: { village: 'Lasalgaon', district: 'Nashik', state: 'Maharashtra' },
           },
-          delivery: {
-            roadKm: 45,
-            deliveryCost: 850,
-            transitHours: 2,
-            estimatedTimeWindow: 'Within 2 Hours',
-            vehicleType: 'Tempo',
+          inventory: { unit: 'kg', availableQtyKg: 500, availableInListingUnit: 500, requestedQuantityKg: 100, sufficient: true, shortfallKg: 0 },
+          gradePricing: { unit: 'kg', assumedGrade: 'GRADE_A', assumedGradeNote: 'Assumed grade', selectedGrade: 'GRADE_A', gradeA: 20, gradeB: 18, gradeC: 16, selectedUnitPrice: 20 },
+          costs: {
+            produceCost: { available: true, amount: 2000, formula: '₹20/kg × 100 kg' },
+            logisticsCost: { available: true, cost: 850, isEstimated: true },
+            platformFee: { available: true, cost: 40, feePct: 2 },
+            totalLandedCost: { isComplete: true, amount: 2890, effectivePerKg: 28.9, incompleteReasons: [] },
           },
+          logistics: {
+            routing: { available: true, exactRoadDistanceKm: 45, transitTimeDisplay: '1 hr' },
+            vehicle: { available: true, vehicleType: 'Tempo', vehicleNumber: 'MH-12-AA-1111', capacityKg: 1500, availabilityStatus: 'AVAILABLE', verificationStatus: 'VERIFIED' },
+            spoilageRisk: { available: true, category: 'LOW' },
+          },
+          mlGuidance: { available: false },
         },
         {
           id: 'seed-onion-b',
           cropName: 'Nashik Red Onion (Lot B)',
           category: 'Vegetables',
-          qualityGrade: 'GRADE_B',
-          availableQtyKg: 1200,
-          totalQuantityKg: 1200,
-          pricing: {
-            askingPricePerKg: 18,
-            pricePerKg: 18,
-            pricePerQuintal: 1800,
-            pricePerTonne: 18000,
-            mandiBenchmark: 26,
-            savingsPercent: 30.8,
-          },
-          quality: {
-            grade: 'GRADE_B',
-            isOrganic: false,
-            daysSinceHarvest: 6,
-            inspectionStatus: 'Platform Verified Inspection',
-            packagingType: 'Jute Bags',
-          },
           supplier: {
             id: 'fpo-2',
             name: 'Pune Sahakari Krishi Producer Company',
-            type: 'FPO_PRODUCER_CO',
+            type: 'FPO',
             isVerified: true,
             location: { village: 'Manchar', district: 'Pune', state: 'Maharashtra' },
           },
-          delivery: {
-            roadKm: 15,
-            deliveryCost: 500,
-            transitHours: 1,
-            estimatedTimeWindow: 'Same Day Delivery',
-            vehicleType: 'Tempo',
+          inventory: { unit: 'kg', availableQtyKg: 1200, availableInListingUnit: 1200, requestedQuantityKg: 100, sufficient: true, shortfallKg: 0 },
+          gradePricing: { unit: 'kg', assumedGrade: 'GRADE_B', assumedGradeNote: 'Assumed grade', selectedGrade: 'GRADE_B', gradeA: 22, gradeB: 18, gradeC: 15, selectedUnitPrice: 18 },
+          costs: {
+            produceCost: { available: true, amount: 1800, formula: '₹18/kg × 100 kg' },
+            logisticsCost: { available: true, cost: 500, isEstimated: true },
+            platformFee: { available: true, cost: 36, feePct: 2 },
+            totalLandedCost: { isComplete: true, amount: 2336, effectivePerKg: 23.36, incompleteReasons: [] },
           },
+          logistics: {
+            routing: { available: true, exactRoadDistanceKm: 15, transitTimeDisplay: '25 mins' },
+            vehicle: { available: true, vehicleType: 'Tempo', vehicleNumber: 'MH-14-GH-1290', capacityKg: 1500, availabilityStatus: 'AVAILABLE', verificationStatus: 'VERIFIED' },
+            spoilageRisk: { available: true, category: 'LOW' },
+          },
+          mlGuidance: { available: false },
         },
       ],
-      highlights: {
-        lowestProductPriceId: 'seed-onion-b',
-        highestAvailableStockId: 'seed-onion-b',
-        lowestDeliveryCostId: 'seed-onion-b',
+      summary: {
+        comparableTotalsComplete: true,
+        lowerTotalLandedCostListingId: 'seed-onion-b',
+        totalCostDifference: 554,
+        neutralNote: 'Total Landed Cost = Produce Cost + Estimated Freight + Platform Fee.',
       },
-    });
-
-    marketplaceApi.calculateLandedCost.mockResolvedValueOnce({
-      requestedQuantityKg: 100,
-      calculations: [
-        {
-          listingId: 'seed-onion-a',
-          cropName: 'Nashik Red Onion (Lot A)',
-          supplierName: 'Nashik Krishi Producer Co.',
-          askingPricePerKg: 20,
-          availableQtyKg: 500,
-          moqKg: 5,
-          fulfillmentStatus: 'CAN_FULFILL',
-          breakdown: {
-            productCost: 2000,
-            deliveryCost: 850,
-            handlingFee: 50,
-            platformFee: 40,
-            taxes: 0,
-            bulkDiscount: 0,
-            totalLandedCost: 2940,
-            effectiveRatePerKg: 29.4,
-          },
-          deliveryDetails: { roadKm: 45, vehicleType: 'Tempo', estimatedTimeWindow: 'Within 2 Hours' },
-        },
-        {
-          listingId: 'seed-onion-b',
-          cropName: 'Nashik Red Onion (Lot B)',
-          supplierName: 'Pune Sahakari Krishi Producer Company',
-          askingPricePerKg: 18,
-          availableQtyKg: 1200,
-          moqKg: 5,
-          fulfillmentStatus: 'CAN_FULFILL',
-          breakdown: {
-            productCost: 1800,
-            deliveryCost: 500,
-            handlingFee: 50,
-            platformFee: 36,
-            taxes: 0,
-            bulkDiscount: 0,
-            totalLandedCost: 2386,
-            effectiveRatePerKg: 23.86,
-          },
-          deliveryDetails: { roadKm: 15, vehicleType: 'Tempo', estimatedTimeWindow: 'Same Day Delivery' },
-        },
-      ],
-      highlights: { lowestLandedCostId: 'seed-onion-b', lowestProductCostId: 'seed-onion-b' },
     });
 
     render(
       <BrowserRouter>
         <ToastProvider>
           <CompareProvider>
-            {/* Seed 2 items into compare state */}
             <ProductCompareButton product={sampleProductA} />
             <ProductCompareButton product={sampleProductB} />
             <ComparisonPage />
@@ -308,18 +239,16 @@ describe('Phase 4: Supplier Comparison & Total Landed Cost UI Components', () =>
       </BrowserRouter>
     );
 
-    // Trigger adding both items to compare
     const addBtns = screen.getAllByRole('button', { name: /Compare/i });
     fireEvent.click(addBtns[0]);
     fireEvent.click(addBtns[1]);
 
     await waitFor(() => {
-      expect(screen.getByText('Compare Suppliers & Prices')).toBeInTheDocument();
-      expect(screen.getByText(/Total Landed Cost Calculator/i)).toBeInTheDocument();
+      expect(screen.getByText('Compare Agricultural Listings')).toBeInTheDocument();
       expect(screen.getAllByText('Nashik Krishi Producer Co.').length).toBeGreaterThanOrEqual(1);
       expect(screen.getAllByText('Pune Sahakari Krishi Producer Company').length).toBeGreaterThanOrEqual(1);
-      expect(screen.getAllByText(/₹2,940/i).length).toBeGreaterThanOrEqual(1);
-      expect(screen.getAllByText(/₹2,386/i).length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText(/₹2,890/i).length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText(/₹2,336/i).length).toBeGreaterThanOrEqual(1);
     });
   });
 });

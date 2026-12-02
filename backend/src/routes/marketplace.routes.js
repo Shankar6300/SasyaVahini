@@ -10,6 +10,7 @@
 const express = require('express');
 const router = express.Router();
 const marketplaceController = require('../controllers/marketplace.controller');
+const { optionalAuthenticate } = require('../middleware/auth');
 
 // Phase 4: Supplier Comparison & Total Landed Cost
 router.get('/compare', marketplaceController.getComparisonData);
@@ -20,8 +21,8 @@ router.get('/compare/price-history', marketplaceController.getPriceHistory);
 router.get('/categories', marketplaceController.getCategories);
 
 // Product Catalog (search, filter, sort, paginate)
-router.get('/products', marketplaceController.getProducts);
-router.get('/products/:id', marketplaceController.getProductById);
+router.get('/products', optionalAuthenticate, marketplaceController.getProducts);
+router.get('/products/:id', optionalAuthenticate, marketplaceController.getProductById);
 
 // Search typeahead suggestions
 router.get('/search/suggestions', marketplaceController.getSearchSuggestions);
@@ -34,7 +35,7 @@ router.get('/suppliers/:supplierId/products', marketplaceController.getSupplierP
 router.get('/stats', marketplaceController.getMarketplaceStats);
 
 // Backward compatibility routes for earlier Phase 1 & 2 callers
-router.get('/produce', marketplaceController.getProducts);
-router.get('/produce/:id', marketplaceController.getProductById);
+router.get('/produce', optionalAuthenticate, marketplaceController.getProducts);
+router.get('/produce/:id', optionalAuthenticate, marketplaceController.getProductById);
 
 module.exports = router;

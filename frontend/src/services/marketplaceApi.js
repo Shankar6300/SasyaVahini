@@ -21,19 +21,26 @@ export const marketplaceApi = {
 
   /**
    * Fetch agricultural produce catalog with multi-parameter filtering,
-   * search, and sorting.
+   * search, and location-first proximity sorting.
    *
    * @param {Object} params
    * @param {string} [params.search]
    * @param {string} [params.category]
    * @param {string} [params.qualityGrade]
+   * @param {string} [params.assumedGrade]
    * @param {number} [params.minPrice]
    * @param {number} [params.maxPrice]
+   * @param {number} [params.radiusKm]
+   * @param {number} [params.minQuantity]
+   * @param {boolean} [params.verifiedOnly]
    * @param {boolean} [params.isOrganic]
    * @param {string} [params.state]
    * @param {string} [params.district]
+   * @param {number} [params.buyerLat]
+   * @param {number} [params.buyerLng]
+   * @param {string} [params.locationName]
    * @param {string} [params.availability] - 'IN_STOCK' | 'LOW_STOCK' | 'ALL'
-   * @param {string} [params.sortBy] - 'price_asc' | 'price_desc' | 'qty_desc' | 'harvest_recent' | 'recent'
+   * @param {string} [params.sortBy] - 'nearest' | 'farthest' | 'price_asc' | 'price_desc' | 'qty_desc' | 'harvest_recent' | 'recent'
    * @param {number} [params.page]
    * @param {number} [params.limit]
    */
@@ -44,10 +51,10 @@ export const marketplaceApi = {
 
   /**
    * Fetch single product detail by ID with supplier metadata,
-   * freshness index, and related produce lots.
+   * freshness index, 3-tier grade pricing, and location proximity.
    */
-  async getProductById(id) {
-    const res = await api.get(`/marketplace/products/${id}`);
+  async getProductById(id, params = {}) {
+    const res = await api.get(`/marketplace/products/${id}`, { params });
     return res.data?.data;
   },
 
@@ -90,6 +97,25 @@ export const marketplaceApi = {
   },
 
   
+  /**
+   * Version 2 Phase 2: Logistics-Aware Two-Listing Comparison Engine
+   * @param {Object} payload
+   * @param {[string, string]} payload.listingIds
+   * @param {number} payload.quantity
+   * @param {string} [payload.unit='kg']
+   * @param {string} [payload.grade]
+   * @param {Object} [payload.selectedGrades]
+   * @param {string|null} [payload.buyerAddressId]
+   * @param {Object|null} [payload.deliveryLocation]
+   * @param {Object} [options] - Optional { signal } for request cancellation
+   */
+  async compareListings(payload, options = {}) {
+    const res = await api.post('/buyer/listings/compare', payload, {
+      signal: options.signal,
+    });
+    return res.data?.data;
+  },
+
   /**
    * Phase 4: Fetch side-by-side comparison data for 2 to 4 selected produce listings.
    * @param {string[]|string} ids - Array of listing IDs or comma-separated string

@@ -1,16 +1,17 @@
 import React from 'react';
-import { ArrowUpDown, UserCheck, Building } from 'lucide-react';
+import { ArrowUpDown, UserCheck, Building, MapPin } from 'lucide-react';
 
 const SORT_OPTIONS = [
-  { value: 'recent', label: 'Recently Listed' },
+  { value: 'nearest', label: 'Nearest to Delivery Location (Default)' },
+  { value: 'farthest', label: 'Farthest First' },
   { value: 'price_asc', label: 'Price: Low to High' },
   { value: 'price_desc', label: 'Price: High to Low' },
-  { value: 'qty_desc', label: 'Highest Available Quantity' },
-  { value: 'harvest_recent', label: 'Freshly Harvested First' },
+  { value: 'qty_desc', label: 'Available Quantity: High to Low' },
+  { value: 'recent', label: 'Recently Listed Lots' },
 ];
 
 export default function ProductSorting({
-  sortBy = 'recent',
+  sortBy = 'nearest',
   onChangeSort,
   totalCount = 0,
   buyerType = 'INDIVIDUAL',
@@ -21,7 +22,7 @@ export default function ProductSorting({
     <div className="marketplace-content-header">
       <div className="flex items-center gap-3">
         <p className="marketplace-result-count">
-          Showing <strong>{totalCount}</strong> verified produce {totalCount === 1 ? 'lot' : 'lots'}
+          Showing <strong>{totalCount}</strong> verified commodity {totalCount === 1 ? 'lot' : 'lots'}
         </p>
 
         {/* Buyer View Context Pill */}
@@ -34,7 +35,7 @@ export default function ProductSorting({
           ) : (
             <>
               <UserCheck size={12} />
-              <span>Consumer Retail Mode</span>
+              <span>Direct Farm Procurement Mode</span>
             </>
           )}
         </span>
@@ -49,7 +50,7 @@ export default function ProductSorting({
           id="sort-by-select"
           value={sortBy}
           onChange={(e) => onChangeSort(e.target.value)}
-          className="marketplace-sort-select"
+          className="marketplace-sort-select text-xs font-bold text-[#202820] bg-white border border-[#DDE5DC] rounded-lg px-2.5 py-1.5 focus:border-[#245C43] outline-none"
         >
           {SORT_OPTIONS.map((opt) => (
             <option key={opt.value} value={opt.value}>

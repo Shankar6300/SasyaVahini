@@ -7,8 +7,9 @@ import ProductSearch from '@/components/buyer/marketplace/ProductSearch';
 import ProductFilters from '@/components/buyer/marketplace/ProductFilters';
 import ProductSorting from '@/components/buyer/marketplace/ProductSorting';
 import ProductGrid from '@/components/buyer/marketplace/ProductGrid';
+import DeliveryLocationBar from '@/components/buyer/marketplace/DeliveryLocationBar';
 import BuyerMarketplaceIntelligence from '@/components/buyer/BuyerMarketplaceIntelligence';
-import { Sparkles, ShieldCheck, Truck, RefreshCw, Leaf, ChevronDown, ChevronUp } from 'lucide-react';
+import { Sparkles, ShieldCheck, Truck, RefreshCw, Leaf, ChevronDown, ChevronUp, MapPin } from 'lucide-react';
 import '@/styles/marketplace.css';
 
 export default function MarketplacePage() {
@@ -23,17 +24,22 @@ export default function MarketplacePage() {
   const [stats, setStats] = useState({ activeListings: 0, totalAvailableKg: 0, avgMandiSavingsPercent: 14.5 });
   const [isLoading, setIsLoading] = useState(true);
   const [showIntelligence, setShowIntelligence] = useState(false);
+  const [deliveryLocation, setDeliveryLocation] = useState(null);
 
-  // Filters state initialized from searchParams
+  // Filters state initialized from searchParams (Default sort: Nearest to delivery location)
   const [filters, setFilters] = useState({
     search: searchParams.get('search') || '',
     category: searchParams.get('category') || 'ALL',
+    assumedGrade: searchParams.get('assumedGrade') || searchParams.get('qualityGrade') || 'ALL',
     qualityGrade: searchParams.get('qualityGrade') || 'ALL',
     minPrice: searchParams.get('minPrice') || '',
     maxPrice: searchParams.get('maxPrice') || '',
+    radiusKm: searchParams.get('radiusKm') || '',
+    minQuantity: searchParams.get('minQuantity') || '',
+    verifiedOnly: searchParams.get('verifiedOnly') === 'true',
     isOrganic: searchParams.get('isOrganic') === 'true',
     availability: searchParams.get('availability') || 'ALL',
-    sortBy: searchParams.get('sortBy') || 'recent',
+    sortBy: searchParams.get('sortBy') || 'nearest',
     page: parseInt(searchParams.get('page') || '1', 10),
   });
 
@@ -67,33 +73,59 @@ export default function MarketplacePage() {
       const params = {
         page: filters.page,
         limit: 12,
-        sortBy: filters.sortBy,
+        sortBy: filters.sortBy || 'nearest',
       };
 
       if (filters.search) params.search = filters.search;
       if (filters.category && filters.category !== 'ALL') params.category = filters.category;
-      if (filters.qualityGrade && filters.qualityGrade !== 'ALL') params.qualityGrade = filters.qualityGrade;
+      if (filters.assumedGrade && filters.assumedGrade !== 'ALL') {
+        params.assumedGrade = filters.assumedGrade;
+        params.qualityGrade = filters.assumedGrade;
+      }
       if (filters.minPrice) params.minPrice = Number(filters.minPrice);
       if (filters.maxPrice) params.maxPrice = Number(filters.maxPrice);
+      if (filters.radiusKm) params.radiusKm = Number(filters.radiusKm);
+      if (filters.minQuantity) params.minQuantity = Number(filters.minQuantity);
+      if (filters.verifiedOnly) params.verifiedOnly = true;
       if (filters.isOrganic) params.isOrganic = true;
       if (filters.availability && filters.availability !== 'ALL') params.availability = filters.availability;
 
+      // Pass active delivery location coordinates for accurate proximity sorting
+      if (deliveryLocation?.lat != null && deliveryLocation?.lng != null) {
+        params.buyerLat = deliveryLocation.lat;
+        params.buyerLng = deliveryLocation.lng;
+        params.locationName = deliveryLocation.name || deliveryLocation.line;
+      } else if (deliveryLocation?.district) {
+        params.userDistrict = deliveryLocation.district;
+      }
+
       const res = await marketplaceApi.getProducts(params);
-      setProducts(res.products || []);
-      setPagination(res.pagination || { page: 1, totalPages: 1, totalCount: 0 });
+      const fetchedProducts = res.products || [];
+      const totalCount = res.pagination?.totalCount ?? res.pagination?.total ?? fetchedProducts.length;
+      setProducts(fetchedProducts);
+      setPagination({
+        ...(res.pagination || { page: 1, totalPages: 1 }),
+        totalCount,
+        total: totalCount,
+      });
     } catch (err) {
       console.error('Failed to load products', err);
       setProducts([]);
     } finally {
       setIsLoading(false);
     }
-  }, [filters]);
+  }, [filters, deliveryLocation]);
 
   useEffect(() => {
     loadProducts();
   }, [loadProducts]);
 
   // Handlers
+  const handleLocationChange = (loc) => {
+    setDeliveryLocation(loc);
+    setFilters((prev) => ({ ...prev, page: 1 }));
+  };
+
   const handleCategorySelect = (categoryName) => {
     setFilters((prev) => ({ ...prev, category: categoryName, page: 1 }));
   };
@@ -110,12 +142,16 @@ export default function MarketplacePage() {
     setFilters({
       search: '',
       category: 'ALL',
+      assumedGrade: 'ALL',
       qualityGrade: 'ALL',
       minPrice: '',
       maxPrice: '',
+      radiusKm: '',
+      minQuantity: '',
+      verifiedOnly: false,
       isOrganic: false,
       availability: 'ALL',
-      sortBy: 'recent',
+      sortBy: 'nearest',
       page: 1,
     });
   };
@@ -133,30 +169,34 @@ export default function MarketplacePage() {
 
   return (
     <div className="marketplace-container">
-      {/* ── Marketplace Hero Banner ─────────────────────────────────── */}
+      {/* ── Marketplace Hero Banner ────────────────────────────────────────── */}
       <section className="marketplace-hero">
         <div className="marketplace-hero-header">
           <div className="marketplace-hero-badge">
             <Leaf size={14} className="text-emerald-300" />
-            <span>Problem Statement ID 26033 · DoCA Direct Procurement</span>
+            <span>Problem Statement ID 26033 · DoCA Direct Commodity Sourcing</span>
           </div>
 
           <h1 className="marketplace-hero-title">
-            Explore Fresh Farm Produce
+            Agricultural Commodity Sourcing Marketplace
           </h1>
 
           <p className="marketplace-hero-subtitle">
-            Direct farmer-to-buyer agricultural marketplace. Source premium grains, fresh vegetables, pulses, and spices directly from verified FPOs and farmers with transparent APMC mandi price benchmarks.
+            Direct institutional sourcing from verified Farmer Producer Organizations (FPOs) and agricultural clusters. Discover lots sorted nearest to your delivery location with 3-tier grade pricing and transparent farm-gate provenance.
           </p>
 
           <div className="marketplace-hero-meta">
             <div className="marketplace-meta-pill">
               <ShieldCheck size={14} className="text-emerald-400" />
-              <span>{stats.activeListings || 12} Verified Listings</span>
+              <span>{stats.activeListings || 12} Verified Lots</span>
+            </div>
+            <div className="marketplace-meta-pill">
+              <MapPin size={14} className="text-emerald-400" />
+              <span>Location-First Proximity Sorting</span>
             </div>
             <div className="marketplace-meta-pill">
               <Sparkles size={14} className="text-amber-300" />
-              <span>Avg {stats.avgMandiSavingsPercent || 14.5}% Below Mandi Rate</span>
+              <span>3-Tier Grade Pricing (A/B/C)</span>
             </div>
             <div className="marketplace-meta-pill">
               <Truck size={14} className="text-blue-300" />
@@ -165,13 +205,13 @@ export default function MarketplacePage() {
           </div>
         </div>
 
-        {/* ── Search Bar Component ────────────────────────────────────── */}
+        {/* ── Commodity Search Bar Component ─────────────────────────────────── */}
         <ProductSearch
           initialQuery={filters.search}
           onSearch={handleSearch}
         />
 
-        {/* ── AI Procurement Optimizer Toggle ── */}
+        {/* ── AI Procurement Optimizer Toggle ───────────────────────────────── */}
         <div style={{ maxWidth: 1200, margin: '16px auto 0', padding: '0 16px' }}>
           <button
             type="button"
@@ -192,13 +232,13 @@ export default function MarketplacePage() {
 
           {showIntelligence && (
             <div className="mt-3 animate-fade-in">
-              <BuyerMarketplaceIntelligence initialDestination="Mumbai" />
+              <BuyerMarketplaceIntelligence initialDestination={deliveryLocation?.district || "Mumbai"} />
             </div>
           )}
         </div>
       </section>
 
-      {/* ── Dynamic Category Navigation ─────────────────────────────── */}
+      {/* ── Dynamic Category Navigation ────────────────────────────────────── */}
       <CategoryNavigation
         categories={categories}
         selectedCategory={filters.category}
@@ -206,7 +246,13 @@ export default function MarketplacePage() {
         totalProductCount={pagination.totalCount || stats.activeListings || 12}
       />
 
-      {/* ── Main Layout: Filters Sidebar + Products Grid ─────────────── */}
+      {/* ── Dedicated Buyer Delivery Location Reference Bar ─────────────────── */}
+      <DeliveryLocationBar
+        activeLocation={deliveryLocation}
+        onLocationChange={handleLocationChange}
+      />
+
+      {/* ── Main Layout: Filters Sidebar + Commodity Grid ───────────────────── */}
       <div className="marketplace-layout">
         {/* Left Filter Panel */}
         <ProductFilters
