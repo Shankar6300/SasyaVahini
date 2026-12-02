@@ -45,14 +45,37 @@ const BASELINE_PRICES = {
 
 const DISTRICT_PRICE_FACTORS = {
   Mumbai: 1.28, Delhi: 1.24, Bengaluru: 1.22, Kolkata: 1.20, Hyderabad: 1.18,
-  Pune: 1.12, Ahmedabad: 1.11, Surat: 1.10, Chandigarh: 1.08, Nagpur: 1.07,
-  Jaipur: 1.06, Indore: 1.05, Lucknow: 1.05, Bhopal: 1.04, Kolhapur: 0.98,
-  Aurangabad: 0.98, Sangli: 0.97, Satara: 0.96, Solapur: 0.95, Guntur: 0.94,
-  Nashik: 0.93, Jalgaon: 0.93, Kadapa: 0.92, Kurnool: 0.91, Ahmednagar: 0.91,
+  Pune: 1.12, Ahmedabad: 1.11, Surat: 1.10, Chandigarh: 1.08, Ludhiana: 1.08,
+  Nagpur: 1.07, Jaipur: 1.06, Indore: 1.05, Lucknow: 1.05, Patna: 1.05,
+  Bhopal: 1.04, Bhubaneswar: 1.04, Rajkot: 1.02, Kolhapur: 0.98, Aurangabad: 0.98,
+  Belagavi: 0.98, Hubballi: 0.97, Sangli: 0.97, Varanasi: 0.97, Satara: 0.96,
+  Warangal: 0.96, Khammam: 0.95, Chittoor: 0.95, Solapur: 0.95, Guntur: 0.94,
+  Nashik: 0.93, Jalgaon: 0.93, Kadapa: 0.92, Anantapur: 0.92, Kurnool: 0.91,
+  Ahmednagar: 0.91,
+};
+
+const DISTRICT_STATE_MAP = {
+  Pune: 'Maharashtra', Nashik: 'Maharashtra', Ahmednagar: 'Maharashtra',
+  Solapur: 'Maharashtra', Nagpur: 'Maharashtra', Satara: 'Maharashtra',
+  Kolhapur: 'Maharashtra', Sangli: 'Maharashtra', Jalgaon: 'Maharashtra',
+  Aurangabad: 'Maharashtra', Mumbai: 'Maharashtra',
+  Kadapa: 'Andhra Pradesh', Kurnool: 'Andhra Pradesh', Guntur: 'Andhra Pradesh',
+  Chittoor: 'Andhra Pradesh', Anantapur: 'Andhra Pradesh',
+  Hyderabad: 'Telangana', Warangal: 'Telangana', Khammam: 'Telangana',
+  Bengaluru: 'Karnataka', Belagavi: 'Karnataka', Hubballi: 'Karnataka',
+  Indore: 'Madhya Pradesh', Bhopal: 'Madhya Pradesh', Jaipur: 'Rajasthan',
+  Lucknow: 'Uttar Pradesh', Varanasi: 'Uttar Pradesh', Delhi: 'Delhi',
+  Ahmedabad: 'Gujarat', Surat: 'Gujarat', Rajkot: 'Gujarat',
+  Chandigarh: 'Chandigarh', Ludhiana: 'Punjab', Kolkata: 'West Bengal',
+  Patna: 'Bihar', Bhubaneswar: 'Odisha',
 };
 
 function getDistrictFactor(district) {
   return DISTRICT_PRICE_FACTORS[district] || 1.00;
+}
+
+function getDistrictState(district) {
+  return DISTRICT_STATE_MAP[district] || 'Maharashtra';
 }
 
 /**
@@ -80,11 +103,14 @@ async function checkHealth() {
 }
 
 function normalizeMLPayload(payload) {
+  const district = payload.district || payload.location || 'Pune';
+  const resolvedSpot = payload.current_price_per_kg || payload.market_avg_price;
   return {
     ...payload,
-    district: payload.district || payload.location || 'Pune',
-    state: payload.state || 'Maharashtra',
+    district,
+    state: payload.state || getDistrictState(district),
     quantity_kg: Number(payload.quantity_kg || payload.quantity || 1000),
+    ...(resolvedSpot ? { current_price_per_kg: Number(resolvedSpot) } : {}),
   };
 }
 
@@ -155,10 +181,14 @@ function generateFallbackDemand(payload) {
   const cropLower = (payload.crop || 'Tomato').toLowerCase();
   const rawBase = BASELINE_PRICES[cropLower] || 25.0;
   const distFactor = getDistrictFactor(payload.district);
-  const baseModal = Number((rawBase * distFactor).toFixed(2));
+  const baseModal = Number(
+    (payload.current_price_per_kg && payload.current_price_per_kg > 0)
+      ? Number(payload.current_price_per_kg).toFixed(2)
+      : (rawBase * distFactor).toFixed(2)
+  );
   const currentSupply = payload.current_supply_kg || 30000;
   const festivalMultiplier = payload.festival_period ? 1.25 : 1.0;
-  
+
   const p50 = Math.round(currentSupply * 1.15 * festivalMultiplier);
   const p10 = Math.round(p50 * 0.85);
   const p90 = Math.round(p50 * 1.20);
@@ -190,24 +220,26 @@ function generateFallbackDemand(payload) {
     demand_gap_kg: demandGap,
     demand_level: demandGap > 5000 ? 'HIGH' : (demandGap < -5000 ? 'LOW' : 'MEDIUM'),
     recommended_price_per_kg: baseModal,
+    spot_price_used: baseModal,
+    spot_price_source: payload.current_price_per_kg ? 'user_specified' : 'local_baseline',
     price_elasticity: -0.55,
-    confidence_score: 0.82,
+    confidence_score: 0.80,
     daily_trajectory: trajectory,
     arbitrage_advisory: {
       origin_mandi: `${payload.district} APMC`,
-      recommended_mandi: `Vashi APMC (Navi Mumbai)`,
+      recommended_mandi: `${payload.district} APMC`,
       origin_modal_price: baseModal,
-      target_modal_price: Number((baseModal * 1.22).toFixed(2)),
-      freight_cost_per_kg: 2.80,
-      net_arbitrage_gain_per_kg: Number((baseModal * 0.22 - 2.80).toFixed(2)),
-      distance_km: 140,
-      signal: baseModal * 0.22 - 2.80 > 1.5 ? 'STRONG_ARBITRAGE' : 'SELL_LOCAL',
+      target_modal_price: baseModal,
+      freight_cost_per_kg: 0.0,
+      net_arbitrage_gain_per_kg: 0.0,
+      distance_km: 0.0,
+      signal: 'SELL_LOCAL',
     },
-    model_version: 'v1.0-fallback-microeconomic',
+    model_version: '0.7.0-fallback',
     is_fallback: true,
     explanations: [
-      `Regional baseline estimated from Agmarknet modal clearing standard for ${payload.crop}.`,
-      payload.festival_period ? 'Festival multiplier applied (+25% consumption appetite).' : 'Normal non-festival consumption baseline.',
+      `Local market reference estimated at ₹${baseModal}/kg for ${payload.crop}.`,
+      payload.festival_period ? 'Upcoming festival period increases fresh market buying.' : 'Normal seasonal demand pattern active.',
     ],
   };
 }
@@ -216,27 +248,33 @@ function generateFallbackPrice(payload) {
   const cropLower = (payload.crop || 'Tomato').toLowerCase();
   const rawBase = BASELINE_PRICES[cropLower] || 25.0;
   const distFactor = getDistrictFactor(payload.district);
-  const baseModal = Number((rawBase * distFactor).toFixed(2));
+  const baseModal = Number(
+    (payload.current_price_per_kg && payload.current_price_per_kg > 0)
+      ? Number(payload.current_price_per_kg).toFixed(2)
+      : (rawBase * distFactor).toFixed(2)
+  );
   const transitDays = payload.transit_days || 1.5;
-  const decayDiscount = Math.min(baseModal * 0.15, transitDays * 0.8);
-  const recPrice = Math.max(8.0, Number((baseModal - decayDiscount).toFixed(2)));
+  const decayDiscount = Math.min(baseModal * 0.12, transitDays * 0.5);
+  const recPrice = Math.max(3.0, Number((baseModal - decayDiscount).toFixed(2)));
 
   return {
     crop: payload.crop,
     district: payload.district,
     recommended_price_per_kg: recPrice,
-    recommended_price: recPrice, // Frontend compatibility alias
+    recommended_price: recPrice,
     price_range_min: Number((recPrice * 0.90).toFixed(2)),
     price_range_max: Number((recPrice * 1.12).toFixed(2)),
     currency: 'INR',
+    spot_price_used: baseModal,
+    spot_price_source: payload.current_price_per_kg ? 'user_specified' : 'local_baseline',
     elasticity_coefficient: -0.55,
     market_clearing_volume_kg: payload.quantity_kg,
     spoilage_adjusted_gate_price: recPrice,
     explanations: [
-      `Base modal clearing benchmark: ₹${baseModal}/kg for ${payload.crop}.`,
-      `Transit decay deduction: ₹${decayDiscount.toFixed(2)}/kg for ${transitDays} days transit.`,
+      `Local market reference: ₹${baseModal}/kg for ${payload.crop}.`,
+      `Safe selling range estimated at ₹${(recPrice * 0.9).toFixed(2)} – ₹${(recPrice * 1.12).toFixed(2)}/kg.`,
     ],
-    model_version: 'v1.0-fallback-microeconomic',
+    model_version: '0.7.0-fallback',
     is_fallback: true,
   };
 }
@@ -257,7 +295,7 @@ async function getMLOpsStatus() {
   }
   return {
     status: 'fallback',
-    active_champion: { version: 'v0.5.0-longitudinal-fallback', trained_records: 312000, feature_count: 102 },
+    active_champion: { version: '0.7.0-fallback', trained_records: 0, feature_count: 144 },
   };
 }
 

@@ -33,6 +33,7 @@ MANDI_MATRIX_PATH = ARTIFACTS_DIR / "mandi_matrix.joblib"
 FEATURE_COLUMNS_PATH = ARTIFACTS_DIR / "feature_columns.joblib"
 MODEL_METADATA_PATH = ARTIFACTS_DIR / "model_metadata.joblib"
 MODEL_METADATA_JSON_PATH = ARTIFACTS_DIR / "model_metadata.json"
+CQR_OFFSETS_PATH = ARTIFACTS_DIR / "cqr_offsets.joblib"  # v0.6.0: Conformalized Quantile Regression offsets
 
 # ── Service settings ────────────────────────────────────────────────────────
 SERVICE_HOST = os.getenv("ML_HOST", "0.0.0.0")
@@ -40,4 +41,4 @@ SERVICE_PORT = int(os.getenv("ML_PORT", "8000"))
 CORS_ORIGINS = os.getenv("ML_CORS_ORIGINS", "http://localhost:5000,http://localhost:5173").split(",")
 
 # ── Model defaults ──────────────────────────────────────────────────────────
-MODEL_VERSION = "0.4.0-state-of-the-art-agmarknet"
+MODEL_VERSION = "0.7.0-multi-principle-cqr"

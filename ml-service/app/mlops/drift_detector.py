@@ -177,10 +177,17 @@ def evaluate_system_drift() -> Dict[str, Any]:
     from app.config import DATA_DIR
 
     sample_csv = DATA_DIR / "unified_market_dataset.csv"
+    data_lake_parquet = Path(r"D:\Projects\Capstone\data_lake\unified_training_dataset.parquet")
     data_lake_csv = Path(r"D:\Projects\Capstone\data_lake\unified_training_dataset.csv")
 
     df = None
-    if sample_csv.exists():
+    if data_lake_parquet.exists():
+        try:
+            df = pd.read_parquet(data_lake_parquet).tail(5000)
+        except Exception:
+            pass
+
+    if df is None and sample_csv.exists():
         try:
             df = pd.read_csv(sample_csv)
         except Exception:
@@ -216,6 +223,11 @@ def evaluate_system_drift() -> Dict[str, Any]:
     # Split into historical baseline (70%) and recent monitoring window (30%)
     if "arrival_date" in df.columns:
         df = df.sort_values("arrival_date")
+        split_idx = int(len(df) * 0.70)
+        baseline_df = df.iloc[:split_idx]
+        current_df = df.iloc[split_idx:]
+    elif "_date" in df.columns:
+        df = df.sort_values("_date")
         split_idx = int(len(df) * 0.70)
         baseline_df = df.iloc[:split_idx]
         current_df = df.iloc[split_idx:]

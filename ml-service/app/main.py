@@ -101,10 +101,10 @@ def health_check():
         models_loaded=are_models_loaded(),
         model_version=get_model_version() if are_models_loaded() else None,
         algorithms=[
-            "HistGradientBoosting Quantile Regression (P10, P50, P90)",
-            "Microeconomic Price Elasticity Market Clearing",
-            "Spatial APMC Mandi Road Distance Arbitrage",
-            "Perishability Respiration Decay Velocity Model",
+            "HistGradientBoosting Log-Relative Quantiles (P10, P50, P90) on Real APMC Arrivals",
+            "HistGradientBoosting Log-Return Spot Price Forecaster (L1 Loss)",
+            "Per-Horizon Conformalized Quantile Regression (CQR) Distribution-Free Calibration",
+            "Multi-Principle Signals: Weather/Soil, UPAG Production, Lagged MoSPI WPI & Futures",
         ],
     )
 
@@ -178,13 +178,14 @@ def model_info():
 @app.get("/mlops/status")
 def mlops_status():
     """Return model registry status, active champion metrics, and lineage history."""
+    from app.training.features import get_feature_column_names
     meta = get_active_model_metadata()
     return {
         "status": "online",
         "models_loaded": are_models_loaded(),
         "active_champion": meta,
-        "feature_count": meta.get("feature_count", 102),
-        "trained_records": meta.get("trained_records", 312000),
+        "feature_count": meta.get("feature_count", len(get_feature_column_names())),
+        "trained_records": meta.get("trained_records", 0),
     }
 
 
