@@ -21,6 +21,7 @@ const {
   NotFoundError,
   BusinessRuleError,
   RateLimitError,
+  ValidationError,
 } = require('../utils/errors');
 
 const BCRYPT_ROUNDS = 12;
@@ -87,7 +88,7 @@ async function issueTokens(user, meta = {}) {
 
 // ─── Registration ─────────────────────────────────────────────────────────────
 
-async function register(data) {
+async function register(data, meta = {}) {
   const {
     name,
     email,
@@ -97,6 +98,8 @@ async function register(data) {
     preferredLocale,
     googleId,
     avatarUrl,
+    emailOtpCode,
+    requireEmailVerification,
     // Farmer-specific fields
     landSizeAcres,
     state,
@@ -188,14 +191,61 @@ async function register(data) {
       OR: [
         { email: { equals: normalizedEmail, mode: 'insensitive' } },
         { phone: normalizedPhone },
+        ...(googleId ? [{ googleId }] : []),
       ],
     },
-    select: { email: true, phone: true },
+    select: { email: true, phone: true, googleId: true },
   });
 
   if (existing) {
     if (existing.email.toLowerCase() === normalizedEmail) throw new ConflictError('Email is already registered');
+    if (googleId && existing.googleId === googleId) throw new ConflictError('Google account is already registered');
     throw new ConflictError('Phone number is already registered');
+  }
+
+  let emailVerifiedViaOtp = false;
+  if ((requireEmailVerification || emailOtpCode) && !googleId) {
+    const cleanCode = String(emailOtpCode || '').trim();
+    if (!cleanCode) {
+      throw new ValidationError('Email OTP verification is required before creating an account.');
+    }
+    const cleanIdentifier = otpService.normalizeIdentifier(normalizedEmail);
+    const otpRecord = await prisma.otpCode.findFirst({
+      where: {
+        identifier: cleanIdentifier,
+        purpose: 'EMAIL_VERIFY',
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const now = new Date();
+    const withinVerifiedGrace =
+      otpRecord?.usedAt && now.getTime() - new Date(otpRecord.usedAt).getTime() <= 15 * 60 * 1000;
+    const isFresh = Boolean(otpRecord && !otpRecord.usedAt);
+
+    if (!otpRecord || (!isFresh && !withinVerifiedGrace)) {
+      throw new AuthenticationError('Email verification OTP has expired or is missing. Please request a new code.');
+    }
+    if (new Date(otpRecord.expiresAt) < now) {
+      throw new AuthenticationError('Email verification OTP has expired. Please request a new code.');
+    }
+    if ((otpRecord.attempts || 0) >= MAX_OTP_ATTEMPTS) {
+      throw new AuthenticationError('Maximum OTP verification attempts exceeded. Please request a new code.');
+    }
+    if (otpService.hashOtp(cleanCode) !== otpRecord.code) {
+      await prisma.otpCode.update({
+        where: { id: otpRecord.id },
+        data: { attempts: (otpRecord.attempts || 0) + 1 },
+      }).catch(() => {});
+      throw new AuthenticationError('Invalid email verification OTP.');
+    }
+    if (!otpRecord.usedAt) {
+      await prisma.otpCode.update({
+        where: { id: otpRecord.id },
+        data: { usedAt: now },
+      }).catch(() => {});
+    }
+    emailVerifiedViaOtp = true;
   }
 
   if (vehicleNumber && prisma.vehicle) {
@@ -210,7 +260,11 @@ async function register(data) {
     }
   }
 
-  const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+  if (!password && !googleId) {
+    throw new ValidationError('Password is required.');
+  }
+  const rawPassword = password && String(password).length > 0 ? password : crypto.randomBytes(24).toString('hex');
+  const passwordHash = await bcrypt.hash(rawPassword, BCRYPT_ROUNDS);
 
   // Normalize array fields
   const parsedProduce = Array.isArray(produceTypes)
@@ -322,7 +376,7 @@ async function register(data) {
       status: 'PENDING_VERIFICATION',
       googleId: googleId || undefined,
       avatarUrl: avatarUrl || undefined,
-      isEmailVerified: Boolean(googleId),
+      isEmailVerified: Boolean(googleId || emailVerifiedViaOtp),
       isPhoneVerified: false,
       // Create role profile with provided attributes
       farmerProfile:
@@ -428,6 +482,9 @@ async function register(data) {
   });
 
   logger.info('User registered with enriched profile', { userId: user.id, role });
+  if (googleId) {
+    return issueTokens(user, meta);
+  }
   return user;
 }
 
@@ -534,6 +591,13 @@ async function requestOtp(identifierOrPhone, purpose = 'LOGIN') {
       : { phone: identifier.trim() },
     select: { id: true, name: true, email: true, phone: true }
   });
+
+  if (purpose === 'EMAIL_VERIFY' && isEmail && user) {
+    throw new ConflictError('Email is already registered. Please sign in instead.');
+  }
+  if (purpose === 'LOGIN' && isEmail && !user) {
+    throw new NotFoundError('No account found with this email address. Please create an account first.');
+  }
 
   return await otpService.sendOtp({
     identifier,
@@ -676,10 +740,15 @@ async function googleLogin(idToken, intendedRole = null, meta = {}) {
   return { user, accessToken, refreshToken };
 }
 
-async function loginWithOtp(phone, code, meta = {}) {
-  const normalizedPhone = normalizePhone(phone);
-  const user = await prisma.user.findUnique({
-    where: { phone: normalizedPhone },
+async function loginWithOtp(identifierOrPhone, code, meta = {}) {
+  const rawId = String(identifierOrPhone || '').trim();
+  const isEmail = rawId.includes('@');
+  const cleanId = isEmail ? rawId.toLowerCase() : normalizePhone(rawId);
+
+  const user = await prisma.user.findFirst({
+    where: isEmail
+      ? { email: { equals: cleanId, mode: 'insensitive' } }
+      : { phone: cleanId },
     select: {
       id: true,
       name: true,
@@ -695,7 +764,14 @@ async function loginWithOtp(phone, code, meta = {}) {
     throw new AuthenticationError('Your account has been suspended. Contact support.');
   }
 
-  await verifyOtp(normalizedPhone, code, 'LOGIN');
+  const verifyResult = await otpService.verifyOtp({
+    identifier: cleanId,
+    otp: code,
+    purpose: 'LOGIN',
+  });
+  if (!verifyResult.success) {
+    throw new AuthenticationError(verifyResult.message || 'Invalid OTP');
+  }
   logger.info('User logged in with OTP', { userId: user.id, role: user.role });
   return issueTokens(user, meta);
 }

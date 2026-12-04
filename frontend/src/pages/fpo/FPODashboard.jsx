@@ -20,7 +20,6 @@ import FpoProduceLotsTab from '../../components/fpo/FpoProduceLotsTab';
 import FpoBulkRequirementsTab from '../../components/fpo/FpoBulkRequirementsTab';
 import FpoDeliveryManagementTab from '../../components/fpo/FpoDeliveryManagementTab';
 import FpoSettlementsTab from '../../components/fpo/FpoSettlementsTab';
-import FpoCreditEndorsementTab from '../../components/fpo/FpoCreditEndorsementTab';
 import LanguageSelector from '../../components/LanguageSelector';
 import VoiceAssistant from '../../components/VoiceAssistant';
 import VoiceInput from '../../components/VoiceInput';
@@ -409,8 +408,7 @@ const FpoDashboard = () => {
           { key: 'LOTS', label: '📦 ' + t('fpo.tabProduceLots', 'Produce Lots Directory') },
           { key: 'PROPOSALS', label: '📋 ' + t('fpo.institutionalProposalsTab', 'Bulk Procurement & Quotations') },
           { key: 'ORDERS', label: '🚚 ' + t('fpo.ordersDeliveryTab', 'Orders & Logistics Tracking') + ` (${orders.length})` },
-          { key: 'SETTLEMENTS', label: '💰 ' + t('fpo.tabSettlements', 'Farmer Settlements & Payouts') },
-          { key: 'CREDIT_ENDORSEMENTS', label: '🛡️ ' + t('fpo.tabCreditEndorsements', 'Loan Endorsements') }
+          { key: 'SETTLEMENTS', label: '💰 ' + t('fpo.tabSettlements', 'Farmer Settlements & Payouts') }
         ].map((tab) => (
           <button
             key={tab.key}
@@ -1106,11 +1104,6 @@ const FpoDashboard = () => {
             {/* TAB: MEMBER PRODUCE & CONTRIBUTIONS */}
       {activeTab === 'MEMBER_PRODUCE' && (
         <FpoMemberProduceTab fpoProfile={fpoData?.fpoProfile} />
-      )}
-
-      {/* TAB: FARMER LOAN ENDORSEMENTS */}
-      {activeTab === 'CREDIT_ENDORSEMENTS' && (
-        <FpoCreditEndorsementTab />
       )}
 
       {/* MODALS */}

@@ -26,6 +26,7 @@ import VoiceAssistant from '../components/VoiceAssistant';
 import GoogleLoginButton from '../components/GoogleLoginButton';
 import OtpVerificationModal from '../components/OtpVerificationModal';
 import BuyerTypeSelector from '../components/buyer/BuyerTypeSelector';
+import api from '../services/api';
 import '../styles/buyer-auth.css';
 
 export default function RegisterPage() {
@@ -148,11 +149,13 @@ export default function RegisterPage() {
     taxDocUrl: '',
   });
 
-  // Mobile OTP verification state
-  const [otpSent, setOtpSent] = useState(false);
-  const [otpCode, setOtpCode] = useState('');
-  const [otpVerified, setOtpVerified] = useState(false);
-  const [otpError, setOtpError] = useState('');
+  // Email OTP verification state (required before creating standard accounts)
+  const [emailOtpVerified, setEmailOtpVerified] = useState(Boolean(presetGoogleId));
+  const [verifiedEmailCode, setVerifiedEmailCode] = useState('');
+  const [verifiedEmailAddr, setVerifiedEmailAddr] = useState(presetEmail ? presetEmail.trim().toLowerCase() : '');
+  const [emailOtpModalOpen, setEmailOtpModalOpen] = useState(false);
+  const [pendingSubmitAfterOtp, setPendingSubmitAfterOtp] = useState(false);
+  const [sendingEmailOtp, setSendingEmailOtp] = useState(false);
 
   const [errors, setErrors] = useState({});
   const [buyerSubtype, setBuyerSubtype] = useState('consumer');
@@ -181,56 +184,38 @@ export default function RegisterPage() {
     });
   };
 
-  const [smsUnconfigured, setSmsUnconfigured] = useState(false);
-  const [otpLoading, setOtpLoading] = useState(false);
-
-  const handleSendOtp = async () => {
-    if (!form.phone || form.phone.length < 10) {
-      setOtpError('Please enter a valid mobile number first.');
+  const handleSendEmailOtp = async ({ submitAfterVerify = false } = {}) => {
+    const cleanEmail = (form.email || '').trim().toLowerCase();
+    if (!cleanEmail || !/\S+@\S+\.\S+/.test(cleanEmail)) {
+      setErrors((prev) => ({ ...prev, email: t('auth.invalidEmail', 'Please enter a valid email address') }));
       return;
     }
-    setOtpLoading(true);
-    setOtpError('');
-    setSmsUnconfigured(false);
+    setSendingEmailOtp(true);
+    setApiError('');
     try {
-      const res = await api.post('/auth/otp/request', {
-        phone: form.phone.trim(),
-        purpose: 'PHONE_VERIFY',
+      await api.post('/auth/otp/request', {
+        identifier: cleanEmail,
+        purpose: 'EMAIL_VERIFY',
       });
-      if (res.data?.data?.delivered) {
-        setOtpSent(true);
-        setOtpError('');
-      } else {
-        setOtpSent(false);
-        setSmsUnconfigured(true);
-        setOtpError(res.data?.data?.message || 'SMS provider is not configured. Mobile OTP delivery is temporarily disabled.');
-      }
+      setPendingSubmitAfterOtp(submitAfterVerify);
+      setEmailOtpModalOpen(true);
     } catch (err) {
-      setOtpError(err?.response?.data?.message || err.message || 'Failed to send OTP.');
+      setPendingSubmitAfterOtp(false);
+      setApiError(err.response?.data?.error?.message || err.response?.data?.message || err.message || 'Failed to send verification OTP to email.');
     } finally {
-      setOtpLoading(false);
+      setSendingEmailOtp(false);
     }
   };
 
-  const handleVerifyOtp = async () => {
-    if (!otpCode || otpCode.length < 6) {
-      setOtpError('Please enter the 6-digit verification code');
-      return;
-    }
-    try {
-      const res = await api.post('/auth/otp/verify', {
-        phone: form.phone.trim(),
-        code: otpCode.trim(),
-        purpose: 'PHONE_VERIFY',
-      });
-      if (res.data?.data?.verified || res.data?.success) {
-        setOtpVerified(true);
-        setOtpError('');
-      } else {
-        setOtpError(res.data?.message || 'Invalid OTP');
-      }
-    } catch (err) {
-      setOtpError(err?.response?.data?.message || err.message || 'Invalid OTP');
+  const handleEmailOtpVerified = async (_data, verifiedCode) => {
+    const cleanEmail = (form.email || '').trim().toLowerCase();
+    setEmailOtpVerified(true);
+    setVerifiedEmailCode(verifiedCode || '');
+    setVerifiedEmailAddr(cleanEmail);
+    setEmailOtpModalOpen(false);
+    if (pendingSubmitAfterOtp) {
+      setPendingSubmitAfterOtp(false);
+      await submitRegistration(verifiedCode);
     }
   };
 
@@ -241,10 +226,12 @@ export default function RegisterPage() {
     else if (!/\S+@\S+\.\S+/.test(form.email)) errs.email = t('auth.invalidEmail', 'Invalid email');
     if (!form.phone) errs.phone = t('auth.phoneRequired', 'Phone number is required');
     else if (!/^\+?[0-9]{10,15}$/.test(form.phone)) errs.phone = t('auth.phoneInvalid', 'Enter a valid 10-15 digit phone number');
-    if (!form.password) errs.password = t('auth.passwordRequired', 'Password is required');
-    else if (form.password.length < 8) errs.password = t('auth.passwordLength', 'At least 8 characters');
-    else if (!/[A-Z]/.test(form.password)) errs.password = t('auth.passwordUpper', 'Must contain an uppercase letter');
-    else if (!/[0-9]/.test(form.password)) errs.password = t('auth.passwordNumber', 'Must contain a number');
+    if (!form.googleId) {
+      if (!form.password) errs.password = t('auth.passwordRequired', 'Password is required');
+      else if (form.password.length < 8) errs.password = t('auth.passwordLength', 'At least 8 characters');
+      else if (!/[A-Z]/.test(form.password)) errs.password = t('auth.passwordUpper', 'Must contain an uppercase letter');
+      else if (!/[0-9]/.test(form.password)) errs.password = t('auth.passwordNumber', 'Must contain a number');
+    }
     if (!form.role) errs.role = t('auth.selectRole', 'Please select a role');
 
     // Role-specific validation
@@ -269,6 +256,11 @@ export default function RegisterPage() {
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
     setForm((f) => ({ ...f, [name]: type === 'checkbox' ? checked : value }));
+    if (name === 'email' && !form.googleId) {
+      setEmailOtpVerified(false);
+      setVerifiedEmailCode('');
+      setVerifiedEmailAddr('');
+    }
     if (errors[name]) setErrors((e2) => ({ ...e2, [name]: '' }));
     setApiError('');
   };
@@ -278,17 +270,7 @@ export default function RegisterPage() {
     if (errors.role) setErrors((e2) => ({ ...e2, role: '' }));
   };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    const errs = validate();
-    if (Object.keys(errs).length) {
-      setErrors(errs);
-      const firstKey = Object.keys(errs)[0];
-      const el = document.getElementById(`reg-${firstKey}`);
-      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      return;
-    }
-
+  const submitRegistration = async (emailCodeOverride = null) => {
     setLoading(true);
     setApiError('');
     try {
@@ -345,11 +327,16 @@ export default function RegisterPage() {
 
       const photoList = [form.photoFrontUrl, form.photoRearUrl, form.photoSideUrl].filter(Boolean);
 
+      const activeEmailOtp = emailCodeOverride || verifiedEmailCode || undefined;
+
       const payload = {
         name: form.name.trim(),
         email: form.email.trim().toLowerCase(),
         phone: form.phone.trim(),
-        password: form.password,
+        password: form.googleId ? undefined : form.password,
+        googleId: form.googleId || undefined,
+        emailOtpCode: form.googleId ? undefined : activeEmailOtp,
+        requireEmailVerification: form.googleId ? false : true,
         role: form.role,
         district: form.district.trim(),
         state: form.state.trim(),
@@ -419,6 +406,26 @@ export default function RegisterPage() {
     }
   };
 
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    const errs = validate();
+    if (Object.keys(errs).length) {
+      setErrors(errs);
+      const firstKey = Object.keys(errs)[0];
+      const el = document.getElementById(`reg-${firstKey}`);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+
+    const cleanEmail = form.email.trim().toLowerCase();
+    if (!form.googleId && (!emailOtpVerified || !verifiedEmailCode || verifiedEmailAddr !== cleanEmail)) {
+      await handleSendEmailOtp({ submitAfterVerify: true });
+      return;
+    }
+
+    await submitRegistration(verifiedEmailCode);
+  };
+
   if (success) {
     return (
       <div className="auth-page">
@@ -452,12 +459,25 @@ export default function RegisterPage() {
               variant="primary"
               fullWidth
               onClick={() => {
-                if (form.role === 'BUYER') navigate('/buyer/login');
-                else if (form.role === 'LOGISTICS') navigate('/logistics/login');
-                else navigate('/login');
+                if (form.googleId) {
+                  if (form.role === 'BUYER') navigate('/buyer');
+                  else if (form.role === 'LOGISTICS') navigate('/logistics');
+                  else if (form.role === 'FPO') navigate('/fpo');
+                  else navigate('/farmer');
+                } else {
+                  if (form.role === 'BUYER') navigate('/buyer/login');
+                  else if (form.role === 'LOGISTICS') navigate('/logistics/login');
+                  else navigate(`/login?role=${form.role}`);
+                }
               }}
             >
-              {form.role === 'BUYER' ? 'Sign In to Buyer Portal' : form.role === 'LOGISTICS' ? 'Sign In to Fleet Center' : t('auth.goToLogin', 'Go to Sign In')}
+              {form.googleId
+                ? `Go to ${form.role === 'FPO' ? 'FPO' : form.role === 'BUYER' ? 'Buyer' : form.role === 'LOGISTICS' ? 'Logistics' : 'Farmer'} Dashboard`
+                : form.role === 'BUYER'
+                ? 'Sign In to Buyer Portal'
+                : form.role === 'LOGISTICS'
+                ? 'Sign In to Fleet Center'
+                : t('auth.goToLogin', 'Go to Sign In')}
             </Button>
           </div>
         </div>
@@ -644,27 +664,49 @@ export default function RegisterPage() {
                 </div>
               </div>
 
-              <FormField
-                id="reg-email"
-                label={t('auth.email', 'Email address *')}
-                name="email"
-                type="email"
-                autoComplete="email"
-                required
-                value={form.email}
-                onChange={handleChange}
-                error={errors.email}
-                placeholder="partner@sasyavahini.in"
-              />
+              <div className="space-y-1.5">
+                <FormField
+                  id="reg-email"
+                  label={t('auth.email', 'Email address *')}
+                  name="email"
+                  type="email"
+                  autoComplete="email"
+                  required
+                  disabled={Boolean(form.googleId)}
+                  value={form.email}
+                  onChange={handleChange}
+                  error={errors.email}
+                  placeholder="partner@sasyavahini.in"
+                  hint={form.googleId ? 'Verified automatically via Google Sign-In' : '6-digit email OTP verification is required before account creation'}
+                />
+                {form.googleId ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-emerald-800 bg-emerald-100 rounded-lg">
+                    <CheckCircle size={14} /> Verified via Google ✓
+                  </span>
+                ) : emailOtpVerified && verifiedEmailAddr === form.email.trim().toLowerCase() ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-emerald-800 bg-emerald-100 rounded-lg">
+                    <CheckCircle size={14} /> Email Verified ✓
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleSendEmailOtp({ submitAfterVerify: false })}
+                    disabled={sendingEmailOtp || !form.email.trim()}
+                    className="px-3 py-1.5 text-xs font-bold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60"
+                  >
+                    {sendingEmailOtp ? 'Sending Email OTP...' : 'Verify Email with OTP'}
+                  </button>
+                )}
+              </div>
             </div>
 
-            {/* Mobile Number & OTP Verification with Voice Support */}
-            <div className="p-3.5 rounded-xl border border-gray-200 bg-gray-50/50 space-y-2">
+            {/* Mobile Number (Required Contact — No SMS OTP required) */}
+            <div className="p-3.5 rounded-xl border border-gray-200 bg-gray-50/50">
               <div className="flex flex-col sm:flex-row sm:items-end gap-2.5">
                 <div className="flex-1">
                   <FormField
                     id="reg-phone"
-                    label={t('auth.phone', 'Mobile Number for OTP Verification *')}
+                    label={t('auth.phone', 'Mobile Number *')}
                     name="phone"
                     type="tel"
                     required
@@ -672,7 +714,7 @@ export default function RegisterPage() {
                     onChange={handleChange}
                     error={errors.phone}
                     placeholder="+919876543210"
-                    hint="Active mobile number used for driver dispatch alerts & SMS OTP"
+                    hint="Required contact number for buyer orders & delivery driver updates"
                   />
                 </div>
                 <div className="flex items-center gap-2 pb-1">
@@ -683,69 +725,29 @@ export default function RegisterPage() {
                     }}
                     title={t('auth.speakPhoneNumber', 'Speak your phone number')}
                   />
-                  {!otpVerified ? (
-                    <button
-                      type="button"
-                      onClick={handleSendOtp}
-                      disabled={otpLoading}
-                      className="px-3.5 py-2 text-xs font-bold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 whitespace-nowrap disabled:opacity-60"
-                    >
-                      {otpLoading ? 'Checking...' : otpSent ? 'Resend OTP' : 'Send SMS OTP'}
-                    </button>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 px-3 py-2 text-xs font-bold text-emerald-800 bg-emerald-100 rounded-lg whitespace-nowrap">
-                      <CheckCircle size={14} /> Mobile Verified
-                    </span>
-                  )}
                 </div>
               </div>
-
-              {smsUnconfigured && (
-                <div className="p-3 bg-amber-50 rounded-lg border border-amber-200 text-xs text-amber-900 space-y-1">
-                  <p className="font-semibold flex items-center gap-1">
-                    ⚠️ SMS Gateway Temporarily Unconfigured
-                  </p>
-                  <p className="text-[11px] text-amber-800">
-                    Paid SMS services are currently disabled. Mobile OTP cannot be dispatched via SMS right now. Mobile number remains unverified; you may continue registration with password authentication.
-                  </p>
-                </div>
-              )}
-
-              {otpSent && !otpVerified && (
-                <div className="p-2.5 bg-emerald-50 rounded-lg border border-emerald-200 flex items-center gap-2 text-xs">
-                  <span className="text-emerald-800 font-medium">Enter 6-digit OTP:</span>
-                  <input
-                    type="text"
-                    value={otpCode}
-                    onChange={(e) => setOtpCode(e.target.value)}
-                    maxLength={6}
-                    className="w-28 px-2 py-1 text-center font-mono font-bold tracking-widest text-sm bg-white border rounded"
-                    placeholder="123456"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleVerifyOtp}
-                    className="px-3 py-1 bg-emerald-700 text-white font-bold rounded text-xs hover:bg-emerald-800"
-                  >
-                    Verify
-                  </button>
-                </div>
-              )}
-              {otpError && !smsUnconfigured && <p className="text-xs text-red-600 font-medium">{otpError}</p>}
             </div>
 
-            <FormField
-              id="reg-password"
-              label={t('auth.password', 'Password *')}
-              name="password"
-              type="password"
-              autoComplete="new-password"
-              required
-              value={form.password}
-              onChange={handleChange}
-              error={errors.password}
-              hint={t('auth.passwordHint', 'Min 8 chars, one uppercase, one number')}
-            />
+            {form.googleId ? (
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-medium flex items-center gap-2">
+                <CheckCircle size={16} className="text-emerald-600 flex-shrink-0" />
+                <span>Google account linked ({form.email}). Complete the remaining profile details to finish signing in.</span>
+              </div>
+            ) : (
+              <FormField
+                id="reg-password"
+                label={t('auth.password', 'Password *')}
+                name="password"
+                type="password"
+                autoComplete="new-password"
+                required
+                value={form.password}
+                onChange={handleChange}
+                error={errors.password}
+                hint={t('auth.passwordHint', 'Min 8 chars, one uppercase, one number')}
+              />
+            )}
 
             {/* ═════════════════════════════════════════════════════════════════ */}
             {/* FARMER SECTION (Preserved)                                        */}
@@ -969,14 +971,31 @@ export default function RegisterPage() {
             type="submit"
             variant="primary"
             fullWidth
-            loading={loading}
-            disabled={loading}
+            loading={loading || sendingEmailOtp}
+            disabled={loading || sendingEmailOtp}
             className="mt-6"
             id="register-submit-btn"
           >
-            {isLogistics ? 'Complete Transport Partner Registration' : t('auth.createAccount', 'Create Account')}
+            {sendingEmailOtp
+              ? 'Sending Email OTP...'
+              : !form.googleId && !emailOtpVerified
+              ? t('auth.verifyEmailAndCreate', 'Verify Email & Create Account')
+              : isLogistics
+              ? 'Complete Transport Partner Registration'
+              : t('auth.createAccount', 'Create Account')}
           </Button>
         </form>
+
+        <OtpVerificationModal
+          isOpen={emailOtpModalOpen}
+          onClose={() => {
+            setEmailOtpModalOpen(false);
+            setPendingSubmitAfterOtp(false);
+          }}
+          identifier={form.email.trim().toLowerCase()}
+          purpose="EMAIL_VERIFY"
+          onVerified={handleEmailOtpVerified}
+        />
 
         <p style={{ textAlign: 'center', marginTop: 'var(--space-6)', fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)' }}>
           {t('auth.alreadyHaveAccount', 'Already have an account?')}{' '}

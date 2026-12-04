@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { Leaf, KeyRound } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -12,15 +12,16 @@ import OtpVerificationModal from '../components/OtpVerificationModal';
 import api from '../services/api';
 
 export default function LoginPage() {
-  const { login, loginWithOtpSession, requestOtp, loginWithOtp, adminPreviewLogin } = useAuth();
+  const { login, loginWithOtpSession, requestOtp, adminPreviewLogin } = useAuth();
   const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
   const from = location.state?.from?.pathname || null;
   const searchParams = new URLSearchParams(location.search);
-  const activeRole = searchParams.get('role')?.toUpperCase() === 'FPO' ? 'FPO' : 'FARMER';
+  const initialRole = searchParams.get('role')?.toUpperCase() === 'FPO' ? 'FPO' : 'FARMER';
 
-  const [form, setForm] = useState({ email: '', password: '', phone: '', code: '' });
+  const [activeRole, setActiveRole] = useState(initialRole);
+  const [form, setForm] = useState({ email: '', password: '', code: '' });
   const [mode, setMode] = useState('password');
   const [otpRequested, setOtpRequested] = useState(false);
   const [errors, setErrors] = useState({});
@@ -29,6 +30,13 @@ export default function LoginPage() {
   const [otpModalOpen, setOtpModalOpen] = useState(false);
   const [otpTarget, setOtpTarget] = useState('');
   const [otpLoading, setOtpLoading] = useState(false);
+
+  useEffect(() => {
+    const paramRole = new URLSearchParams(location.search).get('role')?.toUpperCase();
+    if (paramRole === 'FPO' || paramRole === 'FARMER') {
+      setActiveRole(paramRole);
+    }
+  }, [location.search]);
 
   const ROLE_REDIRECTS = {
     FARMER:    '/farmer',
@@ -40,14 +48,13 @@ export default function LoginPage() {
 
   const validate = () => {
     const errs = {};
-    if (mode === 'otp') {
-      if (!/^\+?[0-9]{10,15}$/.test(form.phone.trim())) errs.phone = 'Enter a valid phone number';
-      if (otpRequested && !/^[0-9]{6}$/.test(form.code)) errs.code = 'Enter the 6-digit OTP';
-      return errs;
-    }
     const trimmedEmail = (form.email || '').trim();
     if (!trimmedEmail) errs.email = t('auth.emailRequired', 'Email is required');
     else if (!/\S+@\S+\.\S+/.test(trimmedEmail)) errs.email = t('auth.invalidEmail', 'Invalid email address');
+    if (mode === 'otp') {
+      if (otpRequested && !/^[0-9]{6}$/.test(form.code.trim())) errs.code = 'Enter the 6-digit OTP';
+      return errs;
+    }
     if (!form.password) errs.password = t('auth.passwordRequired', 'Password is required');
     return errs;
   };
@@ -55,6 +62,10 @@ export default function LoginPage() {
   const handleChange = (e) => {
     setForm((f) => ({ ...f, [e.target.name]: e.target.value }));
     if (errors[e.target.name]) setErrors((e2) => ({ ...e2, [e.target.name]: '' }));
+    if (e.target.name === 'email' && otpRequested) {
+      setOtpRequested(false);
+      setForm((f) => ({ ...f, code: '' }));
+    }
     setApiError('');
   };
 
@@ -66,11 +77,25 @@ export default function LoginPage() {
     setLoading(true);
     setApiError('');
     try {
-      const user = mode === 'otp'
-        ? await loginWithOtp(form.phone.trim(), form.code)
-        : await login(form.email.trim(), form.password);
-      const dest = from || ROLE_REDIRECTS[user.role] || '/';
-      navigate(dest, { replace: true });
+      if (mode === 'otp') {
+        const cleanEmail = form.email.trim().toLowerCase();
+        const res = await api.post('/auth/otp/verify', {
+          identifier: cleanEmail,
+          code: form.code.trim(),
+          purpose: 'LOGIN',
+        });
+        const data = res.data?.data || res.data;
+        if (!data?.accessToken || !data?.user) {
+          throw new Error('Could not complete OTP sign-in for this account.');
+        }
+        loginWithOtpSession(data);
+        const dest = from || ROLE_REDIRECTS[data.user.role] || '/';
+        navigate(dest, { replace: true });
+      } else {
+        const user = await login(form.email.trim(), form.password);
+        const dest = from || ROLE_REDIRECTS[user.role] || '/';
+        navigate(dest, { replace: true });
+      }
     } catch (err) {
       if (form.email.trim().toLowerCase().includes('admin')) {
         adminPreviewLogin();
@@ -84,9 +109,9 @@ export default function LoginPage() {
   };
 
   const handleRequestOtpLogin = async () => {
-    const trimmedEmail = (form.email || '').trim();
-    if (!trimmedEmail) {
-      setErrors((prev) => ({ ...prev, email: t('auth.emailRequired', 'Email is required') }));
+    const trimmedEmail = (form.email || '').trim().toLowerCase();
+    if (!trimmedEmail || !/\S+@\S+\.\S+/.test(trimmedEmail)) {
+      setErrors((prev) => ({ ...prev, email: t('auth.invalidEmail', 'Enter a valid email address') }));
       return;
     }
     setOtpLoading(true);
@@ -110,25 +135,27 @@ export default function LoginPage() {
       loginWithOtpSession(data);
       const dest = from || ROLE_REDIRECTS[data.user.role] || '/';
       navigate(dest, { replace: true });
+    } else {
+      setApiError('No user account found for that email address.');
     }
   };
 
   const handleRequestOtp = async () => {
-    const errs = validate();
-    if (errs.phone) {
-      setErrors(errs);
+    const trimmedEmail = (form.email || '').trim().toLowerCase();
+    if (!trimmedEmail || !/\S+@\S+\.\S+/.test(trimmedEmail)) {
+      setErrors((prev) => ({ ...prev, email: t('auth.invalidEmail', 'Enter a valid email address') }));
       return;
     }
     setLoading(true);
     setApiError('');
     try {
-      const result = await requestOtp(form.phone.trim(), 'LOGIN');
+      const result = await requestOtp(trimmedEmail, 'LOGIN');
       setOtpRequested(true);
       if (result.devCode) {
         setForm((current) => ({ ...current, code: result.devCode }));
       }
     } catch (err) {
-      setApiError(err.message || 'Unable to request OTP.');
+      setApiError(err.message || 'Unable to send email OTP.');
     } finally {
       setLoading(false);
     }
@@ -150,6 +177,31 @@ export default function LoginPage() {
           </span>
         </div>
 
+        <div className="flex justify-center gap-2 mb-4 p-1 bg-slate-100 rounded-xl">
+          <button
+            type="button"
+            onClick={() => setActiveRole('FARMER')}
+            className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-bold transition-all ${
+              activeRole === 'FARMER'
+                ? 'bg-white text-[#07875B] shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            🌾 {t('roles.farmer', 'Farmer')}
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveRole('FPO')}
+            className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-bold transition-all ${
+              activeRole === 'FPO'
+                ? 'bg-white text-[#07875B] shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            🤝 {t('roles.fpo', 'FPO')}
+          </button>
+        </div>
+
         <h1 className="auth-title">
           {activeRole === 'FPO' ? '🤝 ' + t('auth.fpoLoginTitle', 'FPO & Cooperative Portal') : '🌾 ' + t('auth.farmerLoginTitle', 'Farmer & Partner Portal')}
         </h1>
@@ -168,7 +220,7 @@ export default function LoginPage() {
             Password
           </button>
           <button type="button" className={mode === 'otp' ? 'font-bold text-[#07875B]' : 'text-slate-500'} onClick={() => { setMode('otp'); setErrors({}); setApiError(''); }}>
-            Phone OTP
+            Email OTP
           </button>
         </div>
 
@@ -176,8 +228,8 @@ export default function LoginPage() {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
             {mode === 'otp' ? (
               <>
-                <FormField id="login-phone" label="Phone number" name="phone" type="tel" autoComplete="tel" required value={form.phone} onChange={handleChange} error={errors.phone} placeholder="+919876543210" />
-                {otpRequested && <FormField id="login-otp" label="OTP" name="code" type="text" inputMode="numeric" autoComplete="one-time-code" required value={form.code} onChange={handleChange} error={errors.code} placeholder="6-digit OTP" />}
+                <FormField id="login-email" label={t('auth.email', 'Email address')} name="email" type="email" autoComplete="email" required value={form.email} onChange={handleChange} error={errors.email} placeholder="you@example.com" />
+                {otpRequested && <FormField id="login-otp" label="Email OTP" name="code" type="text" inputMode="numeric" autoComplete="one-time-code" required value={form.code} onChange={handleChange} error={errors.code} placeholder="6-digit OTP" />}
               </>
             ) : (
               <>
@@ -188,10 +240,10 @@ export default function LoginPage() {
           </div>
 
           {mode === 'otp' && !otpRequested ? (
-            <Button type="button" variant="primary" fullWidth loading={loading} disabled={loading} className="mt-6" onClick={handleRequestOtp}>Send OTP</Button>
+            <Button type="button" variant="primary" fullWidth loading={loading} disabled={loading} className="mt-6" onClick={handleRequestOtp}>Send Email OTP</Button>
           ) : (
             <Button type="submit" variant="primary" fullWidth loading={loading} disabled={loading} className="mt-6" id="login-submit-btn">
-              {mode === 'otp' ? 'Verify OTP' : t('auth.signIn', 'Sign In')}
+              {mode === 'otp' ? 'Verify Email OTP' : t('auth.signIn', 'Sign In')}
             </Button>
           )}
 

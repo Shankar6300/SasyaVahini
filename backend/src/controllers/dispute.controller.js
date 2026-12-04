@@ -7,10 +7,17 @@
  * Owner: Member 1 Upgrades
  */
 
+const crypto = require('crypto');
 const prisma = require('../lib/prisma');
 const { sendSuccess } = require('../utils/apiResponse');
 const { ValidationError, NotFoundError, AuthorizationError } = require('../utils/errors');
 const logger = require('../utils/logger');
+
+function generateTicketNumber() {
+  const ts = Date.now().toString(36).toUpperCase().slice(-4);
+  const rand = crypto.randomBytes(2).toString('hex').toUpperCase();
+  return `SV-DSP-${ts}${rand}`;
+}
 
 /**
  * POST /api/disputes
@@ -28,12 +35,36 @@ const createDispute = async (req, res, next) => {
       throw new ValidationError('Category and detailed description are required to raise a dispute.');
     }
 
+    let resolvedDirectOrder = null;
+    let resolvedStandardOrder = null;
+    let derivedAgainstUserId = againstUserId || null;
+
     // Verify order or lot exists
     if (orderId) {
-      const order = await prisma.directOrder.findUnique({ where: { id: orderId } });
-      const standardOrder = !order ? await prisma.order.findUnique({ where: { id: orderId } }) : null;
-      if (!order && !standardOrder) {
+      resolvedDirectOrder = await prisma.directOrder.findUnique({
+        where: { id: orderId },
+        include: {
+          farmer: { select: { userId: true } },
+          buyer: { select: { userId: true } }
+        }
+      });
+      if (!resolvedDirectOrder) {
+        resolvedStandardOrder = await prisma.order.findUnique({
+          where: { id: orderId },
+          include: { buyer: { select: { userId: true } } }
+        });
+      }
+      if (!resolvedDirectOrder && !resolvedStandardOrder) {
         throw new NotFoundError('Referenced order not found.');
+      }
+      if (!derivedAgainstUserId && resolvedDirectOrder) {
+        derivedAgainstUserId = resolvedDirectOrder.farmer?.userId === req.user.id
+          ? resolvedDirectOrder.buyer?.userId || null
+          : resolvedDirectOrder.farmer?.userId || null;
+      } else if (!derivedAgainstUserId && resolvedStandardOrder) {
+        derivedAgainstUserId = resolvedStandardOrder.buyer?.userId !== req.user.id
+          ? resolvedStandardOrder.buyer?.userId || null
+          : null;
       }
     }
 
@@ -46,11 +77,15 @@ const createDispute = async (req, res, next) => {
 
     const dispute = await prisma.disputeTicket.create({
       data: {
-        orderId: orderId || null,
-        directOrderId: orderId || null,
+        ticketNumber: generateTicketNumber(),
+        orderId: resolvedDirectOrder ? resolvedDirectOrder.id : null,
+        directOrderId: resolvedDirectOrder ? resolvedDirectOrder.id : null,
+        legacyOrderId: resolvedStandardOrder ? resolvedStandardOrder.id : null,
         lotId: lotId || null,
+        qualityAssayId: resolvedDirectOrder?.qualityReportId || null,
+        escrowSnapshotStatus: resolvedDirectOrder?.escrowStatus || null,
         raisedByUserId: req.user.id,
-        againstUserId: againstUserId || null,
+        againstUserId: derivedAgainstUserId,
         category,
         description,
         status: 'OPEN'

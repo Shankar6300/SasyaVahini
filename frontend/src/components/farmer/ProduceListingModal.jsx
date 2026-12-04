@@ -70,6 +70,28 @@ const ProduceListingModal = ({
   const [serverError, setServerError] = useState(null);
   const [successMessage, setSuccessMessage] = useState(null);
 
+  const [tiersCustomized, setTiersCustomized] = useState(Boolean(initialData?.gradeAPrice || initialData?.gradeBPrice || initialData?.gradeCPrice));
+
+  // Helper to keep 3-tier prices aligned with asking rate until manually customized
+  const syncAskingRate = (rawPrice, prevState) => {
+    const p = parseFloat(rawPrice);
+    if (!Number.isFinite(p) || p <= 0) {
+      return { ...prevState, askingPricePerKg: rawPrice };
+    }
+    const minPrice = (p * 0.9).toFixed(1);
+    if (tiersCustomized) {
+      return { ...prevState, askingPricePerKg: rawPrice, minPricePerKg: minPrice };
+    }
+    return {
+      ...prevState,
+      askingPricePerKg: rawPrice,
+      minPricePerKg: minPrice,
+      gradeAPrice: String(Math.round(p * 10) / 10),
+      gradeBPrice: (p * 0.9).toFixed(1),
+      gradeCPrice: (p * 0.78).toFixed(1)
+    };
+  };
+
   // Market price guidance state (genuine API-driven)
   const [marketBenchmark, setMarketBenchmark] = useState(null);
   const [benchmarkLoading, setBenchmarkLoading] = useState(false);
@@ -157,15 +179,11 @@ const ProduceListingModal = ({
       const nextPrice = (!prev.askingPricePerKg || prev.askingPricePerKg === '24')
         ? crop.defaultPrice.toString()
         : prev.askingPricePerKg;
-      const nextMinPrice = (parseFloat(nextPrice) * 0.9).toFixed(1);
-
-      return {
+      return syncAskingRate(nextPrice, {
         ...prev,
         cropName: nextCropName,
-        category: nextCategory,
-        askingPricePerKg: nextPrice,
-        minPricePerKg: nextMinPrice
-      };
+        category: nextCategory
+      });
     });
   };
 
@@ -556,8 +574,7 @@ const ProduceListingModal = ({
                   value={Math.min(150, parseFloat(formData.askingPricePerKg) || 10)}
                   onChange={(e) => {
                     const price = e.target.value;
-                    const minPrice = (parseFloat(price) * 0.9).toFixed(1);
-                    setFormData({ ...formData, askingPricePerKg: price, minPricePerKg: minPrice });
+                    setFormData((prev) => syncAskingRate(price, prev));
                   }}
                   className="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-[#07875B]"
                 />
@@ -582,8 +599,7 @@ const ProduceListingModal = ({
                     value={formData.askingPricePerKg}
                     onChange={(e) => {
                       const price = e.target.value;
-                      const minPrice = (parseFloat(price) * 0.9).toFixed(1);
-                      setFormData({ ...formData, askingPricePerKg: price, minPricePerKg: minPrice });
+                      setFormData((prev) => syncAskingRate(price, prev));
                     }}
                     className="w-28 pl-7 pr-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-black text-slate-900 outline-none focus:border-[#07875B]"
                   />
@@ -594,7 +610,7 @@ const ProduceListingModal = ({
                     if (num) {
                       const p = parseFloat(num);
                       if (!isNaN(p)) {
-                        setFormData(f => ({ ...f, askingPricePerKg: String(p), minPricePerKg: (p * 0.9).toFixed(1) }));
+                        setFormData((f) => syncAskingRate(String(p), f));
                       }
                     }
                   }}
@@ -606,6 +622,75 @@ const ProduceListingModal = ({
               {validationErrors.askingPricePerKg && (
                 <p className="text-rose-600 text-[11px] font-semibold">{validationErrors.askingPricePerKg}</p>
               )}
+
+              {/* 3-Tier Quality Grade Pricing in Quick Mode */}
+              <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-2.5">
+                <div className="flex items-center justify-between flex-wrap gap-1">
+                  <span className="text-[11px] font-extrabold text-emerald-900 uppercase tracking-wider flex items-center gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
+                    {t('farmer.threeTierPricingTitle', '3-Tier Quality Grade Pricing')}
+                  </span>
+                  <span className="text-[10px] text-emerald-700 font-semibold">Auto-locks on farm-gate quality assay</span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-700 mb-1">
+                      {t('farmer.assumedGrade', 'Assumed Grade')}
+                    </label>
+                    <select
+                      value={formData.assumedGrade}
+                      onChange={(e) => setFormData({ ...formData, assumedGrade: e.target.value, qualityGrade: e.target.value })}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 outline-none focus:border-[#07875B]"
+                    >
+                      <option value="GRADE_A">Grade A (Premium)</option>
+                      <option value="GRADE_B">Grade B (Standard)</option>
+                      <option value="GRADE_C">Grade C (Processing)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-700 mb-1">Grade A (₹/kg)</label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="1"
+                      value={formData.gradeAPrice}
+                      onChange={(e) => {
+                        setTiersCustomized(true);
+                        setFormData({ ...formData, gradeAPrice: e.target.value });
+                      }}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-800 outline-none focus:border-[#07875B]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-700 mb-1">Grade B (₹/kg)</label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="1"
+                      value={formData.gradeBPrice}
+                      onChange={(e) => {
+                        setTiersCustomized(true);
+                        setFormData({ ...formData, gradeBPrice: e.target.value });
+                      }}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-800 outline-none focus:border-[#07875B]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-700 mb-1">Grade C (₹/kg)</label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="1"
+                      value={formData.gradeCPrice}
+                      onChange={(e) => {
+                        setTiersCustomized(true);
+                        setFormData({ ...formData, gradeCPrice: e.target.value });
+                      }}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-800 outline-none focus:border-[#07875B]"
+                    />
+                  </div>
+                </div>
+              </div>
 
               {/* Genuine Market Price Guidance Box */}
               <div className="p-3.5 bg-white rounded-xl border border-slate-200 text-xs space-y-2">
@@ -633,12 +718,7 @@ const ProduceListingModal = ({
                       type="button"
                       onClick={() => {
                         const rec = marketBenchmark.recommended_price.toString();
-                        const min = (marketBenchmark.recommended_price * 0.9).toFixed(1);
-                        setFormData(prev => ({
-                          ...prev,
-                          askingPricePerKg: rec,
-                          minPricePerKg: min
-                        }));
+                        setFormData(prev => syncAskingRate(rec, prev));
                       }}
                       className="px-3 py-1.5 bg-[#07875B] text-white font-extrabold text-[11px] rounded-lg shadow-sm hover:bg-[#056b48] transition-all whitespace-nowrap"
                     >

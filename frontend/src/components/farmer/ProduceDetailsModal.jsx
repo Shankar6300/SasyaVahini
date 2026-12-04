@@ -77,13 +77,35 @@ const ProduceDetailsModal = ({ isOpen, onClose, listing, onEdit, onDelete }) => 
 
           <div className="bg-white p-3.5 rounded-xl border border-slate-200 space-y-1">
             <span className="text-slate-400 block font-medium">{t('farmer.qualityGradeLabel', 'Quality Grade')}</span>
-            <span className="font-extrabold text-slate-800 text-sm">{t('grade.' + listing.qualityGrade, listing.qualityGrade)}</span>
+            <span className="font-extrabold text-slate-800 text-sm">{t('grade.' + (listing.assumedGrade || listing.qualityGrade), listing.assumedGrade || listing.qualityGrade)}</span>
           </div>
 
           <div className="bg-white p-3.5 rounded-xl border border-slate-200 space-y-1">
             <span className="text-slate-400 block font-medium">{t('farmer.minAcceptablePrice', 'Min Acceptable Price')}</span>
             <span className="font-extrabold text-slate-800 text-sm">₹{listing.minPricePerKg || (listing.askingPricePerKg * 0.9).toFixed(1)}/kg</span>
           </div>
+
+          {(listing.gradeAPrice != null || listing.gradeBPrice != null || listing.gradeCPrice != null) && (
+            <div className="col-span-2 bg-emerald-50/60 p-3.5 rounded-xl border border-emerald-200">
+              <span className="text-emerald-900 font-bold block mb-2 text-[11px] uppercase tracking-wider">
+                {t('farmer.threeTierPricingTitle', '3-Tier Quality Grade Pricing')}
+              </span>
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="bg-white p-2 rounded-lg border border-emerald-200">
+                  <span className="block text-[10px] text-slate-500 font-semibold">Grade A</span>
+                  <span className="font-black text-emerald-700">₹{listing.gradeAPrice ?? listing.askingPricePerKg}/kg</span>
+                </div>
+                <div className="bg-white p-2 rounded-lg border border-blue-200">
+                  <span className="block text-[10px] text-slate-500 font-semibold">Grade B</span>
+                  <span className="font-black text-blue-700">₹{listing.gradeBPrice ?? Math.round(listing.askingPricePerKg * 0.9 * 10) / 10}/kg</span>
+                </div>
+                <div className="bg-white p-2 rounded-lg border border-amber-200">
+                  <span className="block text-[10px] text-slate-500 font-semibold">Grade C</span>
+                  <span className="font-black text-amber-700">₹{listing.gradeCPrice ?? Math.round(listing.askingPricePerKg * 0.78 * 10) / 10}/kg</span>
+                </div>
+              </div>
+            </div>
+          )}
 
           <div className="bg-white p-3.5 rounded-xl border border-slate-200 space-y-1">
             <span className="text-slate-400 block font-medium">{t('farmer.harvestDate', 'Harvest Date')}</span>

@@ -12,7 +12,7 @@
  */
 
 import axios from 'axios';
-import { getAccessToken, setTokens, clearSession, isPreviewSession } from './auth.storage';
+import { getAccessToken, getRefreshToken, setTokens, clearSession, isPreviewSession } from './auth.storage';
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
 
@@ -54,7 +54,7 @@ api.interceptors.response.use(
 
     const errCode = error.response?.data?.error?.code;
     const errMsg = String(error.response?.data?.error?.message || '');
-    const hasRefreshToken = Boolean(localStorage.getItem('sv_refresh_token'));
+    const hasRefreshToken = Boolean(getRefreshToken());
 
     // Strictly detect if the HTTP 401 was caused by token expiration
     const isTokenExpired =
@@ -83,7 +83,7 @@ api.interceptors.response.use(
       isRefreshing = true;
 
       try {
-        const refreshToken = localStorage.getItem('sv_refresh_token');
+        const refreshToken = getRefreshToken();
         if (!refreshToken) throw new Error('No refresh token available');
 
         const { data } = await axios.post(`${BASE_URL}/auth/refresh`, { refreshToken });

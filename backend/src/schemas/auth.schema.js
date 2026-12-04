@@ -9,11 +9,11 @@ const registerSchema = z.object({
   name: z.string().trim().min(2).max(100),
   email: z.string().trim().toLowerCase().email(),
   phone: z.string().trim().regex(/^\+?[0-9]{10,15}$/, 'Invalid phone number'),
-  password: z
-    .string()
-    .min(8, 'Password must be at least 8 characters')
-    .regex(/[A-Z]/, 'Must contain an uppercase letter')
-    .regex(/[0-9]/, 'Must contain a number'),
+  password: z.string().optional().or(z.literal('')),
+  googleId: z.string().trim().min(5).optional(),
+  avatarUrl: z.string().optional(),
+  emailOtpCode: z.string().trim().regex(/^[0-9]{6}$/, 'Email verification OTP must be 6 digits').optional(),
+  requireEmailVerification: z.boolean().optional(),
   role: z.enum(['FARMER', 'FPO', 'BUYER', 'LOGISTICS']), // ADMIN created separately
   preferredLocale: z.enum(['en', 'hi', 'mr', 'te']).optional().default('en'),
 
@@ -112,6 +112,28 @@ const registerSchema = z.object({
   taxDocUrl: z.string().optional(),
   taxExpiry: z.string().optional(),
 }).passthrough().superRefine((data, ctx) => {
+  if (!data.googleId) {
+    const pwd = typeof data.password === 'string' ? data.password : '';
+    if (pwd.length < 8) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Password must be at least 8 characters',
+        path: ['password'],
+      });
+    } else if (!/[A-Z]/.test(pwd)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Must contain an uppercase letter',
+        path: ['password'],
+      });
+    } else if (!/[0-9]/.test(pwd)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Must contain a number',
+        path: ['password'],
+      });
+    }
+  }
   if (data.role === 'FARMER') {
     if (!data.district || !String(data.district).trim()) {
       ctx.addIssue({
@@ -173,8 +195,12 @@ const googleLoginSchema = z.object({
 });
 
 const otpLoginSchema = z.object({
-  phone: z.string().regex(/^\+?[0-9]{10,15}$/),
+  identifier: z.string().min(3).optional(),
+  phone: z.string().regex(/^\+?[0-9]{10,15}$/).optional(),
+  email: z.string().email().optional(),
   code: z.string().length(6),
+}).refine(data => data.identifier || data.phone || data.email, {
+  message: 'Either email or phone is required',
 });
 
 module.exports = {

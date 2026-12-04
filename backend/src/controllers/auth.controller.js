@@ -10,8 +10,14 @@ const { sendSuccess } = require('../utils/apiResponse');
 
 const register = async (req, res, next) => {
   try {
-    const user = await authService.register(req.body);
-    return sendSuccess(res, { user }, 201);
+    const result = await authService.register(req.body, {
+      userAgent: req.headers['user-agent'],
+      ipAddress: req.ip,
+    });
+    if (result && result.accessToken && result.user) {
+      return sendSuccess(res, result, 201);
+    }
+    return sendSuccess(res, { user: result }, 201);
   } catch (err) {
     next(err);
   }
@@ -87,8 +93,8 @@ const googleLogin = async (req, res, next) => {
 
 const loginWithOtp = async (req, res, next) => {
   try {
-    const { phone, code } = req.body;
-    const result = await authService.loginWithOtp(phone, code, {
+    const { identifier, email, phone, code } = req.body;
+    const result = await authService.loginWithOtp(identifier || email || phone, code, {
       userAgent: req.headers['user-agent'],
       ipAddress: req.ip,
     });

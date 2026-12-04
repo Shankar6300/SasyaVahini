@@ -424,7 +424,21 @@
     "assumedGrade": "Assumed Grade",
     "verifiedByAdmin": "Verified by Admin",
     "accountSuspendedTitle": "Account Action Required — Account Suspended",
-    "accountSuspendedNotice": "Your account has been suspended by platform administration. Produce listing creations and direct order fulfillment actions are currently restricted. Contact support or administration for compliance review."
+    "accountSuspendedNotice": "Your account has been suspended by platform administration. Produce listing creations and direct order fulfillment actions are currently restricted. Contact support or administration for compliance review.",
+    "filterNeedsAction": "Pending Action",
+    "filterNegotiation": "In Discussion",
+    "filterQualityEscrow": "Quality & Escrow",
+    "filterDispatch": "Dispatch & Transit",
+    "filterClosed": "Completed / Closed",
+    "stepHintAccept": "Next: Review buyer request and click Accept to open the Discussion Room.",
+    "stepHintDiscussion": "Next: Open Discussion Room and confirm final commercial terms with buyer.",
+    "stepHintReassay": "Buyer requested revised quality proof. Open Quality Check to submit an updated report or discuss.",
+    "stepHintAssay": "Next: Submit Farm-Gate Quality Check (moisture %, defects & photos) to lock grade price.",
+    "stepHintWaitEscrow": "Quality report submitted! Waiting for buyer approval & escrow funding.",
+    "stepHintDispatch": "Escrow is funded! Click Request Delivery Partner to generate your 4-digit Pickup OTP.",
+    "acceptOrderPrompt": "Accept buyer order and open the Discussion Room?",
+    "rejectReasonPrompt": "Optional reason for declining this order:",
+    "requestDeliveryConfirm": "Request delivery driver dispatch for this order? Buyer quality sign-off and escrow hold are verified."
   },
   "proposals": {
     "title": "Proposed Procurement Allocations & Supplier Consent",
@@ -1186,6 +1200,9 @@
     "noMessagesYet": "No discussion messages yet.",
     "startPrompt": "Discuss pickup dates, quality benchmarks, packaging, or price adjustments directly with the buyer.",
     "inputPlaceholder": "Type a negotiation message or terms update...",
-    "agreedSuccess": "Your agreement confirmation has been recorded!"
+    "lockedPlaceholder": "Discussion room is locked after agreement / closure.",
+    "agreedSuccess": "Your agreement confirmation has been recorded!",
+    "mutuallyAgreedSuccess": "Both parties confirmed! Proceed to Farm-Gate Quality Check.",
+    "termsProposedSuccess": "Revised commercial terms proposed. Counterparty confirmation requested."
   }
 }

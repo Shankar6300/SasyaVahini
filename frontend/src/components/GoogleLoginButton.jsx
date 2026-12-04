@@ -24,6 +24,11 @@ export default function GoogleLoginButton({
   const [loading, setLoading] = useState(false);
   const [gisReady, setGisReady] = useState(false);
   const buttonRef = useRef(null);
+  const roleRef = useRef(role);
+
+  useEffect(() => {
+    roleRef.current = role;
+  }, [role]);
 
   const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
 
@@ -53,10 +58,11 @@ export default function GoogleLoginButton({
           callback: handleCredentialResponse,
         });
 
+        const buttonWidth = Math.min(400, Math.max(240, buttonRef.current.clientWidth || 340));
         window.google.accounts.id.renderButton(buttonRef.current, {
           theme: 'outline',
           size: 'large',
-          width: '100%',
+          width: buttonWidth,
           text: 'continue_with',
           shape: 'rectangular',
           logo_alignment: 'left',
@@ -70,15 +76,16 @@ export default function GoogleLoginButton({
 
   const handleCredentialResponse = async (response) => {
     if (!response?.credential) return;
+    const selectedRole = roleRef.current || role;
     setLoading(true);
     setError('');
 
     try {
-      const result = await googleLogin(response.credential, role);
+      const result = await googleLogin(response.credential, selectedRole);
       if (result?.requiresRegistration) {
         // Redirect to register with prefilled details
         const params = new URLSearchParams({
-          role: result.role || role,
+          role: result.role || selectedRole,
           email: result.email || '',
           name: result.name || '',
           googleId: result.googleId || '',
@@ -90,11 +97,11 @@ export default function GoogleLoginButton({
       if (onSuccess) {
         onSuccess(result?.user);
       } else {
-        const userRole = result?.user?.role || role;
-        if (userRole === 'FARMER') navigate('/farmer/dashboard');
-        else if (userRole === 'FPO') navigate('/fpo/dashboard');
-        else if (userRole === 'BUYER') navigate('/buyer/dashboard');
-        else if (userRole === 'LOGISTICS') navigate('/logistics/dashboard');
+        const userRole = result?.user?.role || selectedRole;
+        if (userRole === 'FARMER') navigate('/farmer');
+        else if (userRole === 'FPO') navigate('/fpo');
+        else if (userRole === 'BUYER') navigate('/buyer');
+        else if (userRole === 'LOGISTICS') navigate('/logistics');
         else navigate('/');
       }
     } catch (err) {
@@ -118,7 +125,7 @@ export default function GoogleLoginButton({
 
   return (
     <div className={`w-full space-y-2 ${className}`}>
-      {error && <Alert type="error" message={error} onClose={() => setError('')} />}
+      {error && <Alert variant="error">{error}</Alert>}
 
       {/* Official GIS container */}
       {googleClientId && (

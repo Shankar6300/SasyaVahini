@@ -206,6 +206,12 @@ export function AuthProvider({ children }) {
     dispatch({ type: AUTH_ACTIONS.CLEAR_ERROR });
     try {
       const { data } = await api.post('/auth/register', formData);
+      if (data.data?.accessToken && data.data?.user) {
+        const { user, accessToken, refreshToken } = data.data;
+        setTokens(accessToken, refreshToken);
+        setStoredUser(user);
+        dispatch({ type: AUTH_ACTIONS.LOGIN_SUCCESS, payload: user });
+      }
       return data.data.user;
     } catch (err) {
       dispatch({ type: AUTH_ACTIONS.SET_ERROR, payload: err.message });

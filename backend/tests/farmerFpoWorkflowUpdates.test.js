@@ -118,6 +118,9 @@ describe('Member 1 Upgrades: Farmer & FPO End-to-End Workflow', () => {
         await prisma.qualityAssay.deleteMany({ where: { id: { in: createdAssayIds } } });
       }
       if (createdOrderIds.length > 0) {
+        await prisma.shipmentStop.deleteMany({ where: { shipment: { directOrderId: { in: createdOrderIds } } } });
+        await prisma.shipment.deleteMany({ where: { directOrderId: { in: createdOrderIds } } });
+        await prisma.paymentTransaction.deleteMany({ where: { directOrderId: { in: createdOrderIds } } });
         await prisma.orderDiscussionMessage.deleteMany({ where: { orderId: { in: createdOrderIds } } });
         await prisma.directOrder.deleteMany({ where: { id: { in: createdOrderIds } } });
       }
@@ -444,6 +447,140 @@ describe('Member 1 Upgrades: Farmer & FPO End-to-End Workflow', () => {
 
       // Must be rejected (either 400 validation error on commission exceeding max or 404 order not found)
       expect([400, 404]).toContain(res.status);
+    });
+  });
+
+  // ===========================================================================
+  // TEST 6: BUYER V2 SOFT-LOCK ORDER LIFECYCLE END-TO-END HANDSHAKE
+  // ===========================================================================
+  describe('6. Buyer v2 Direct Order -> Farmer Accept -> Discussion -> Quality Assay -> Escrow -> Dispatch', () => {
+    let v2OrderId;
+
+    it('creates Buyer v2 order via /api/buyer/order-requests, accepts as farmer, confirms v2 terms, assays quality, funds escrow, and dispatches delivery', async () => {
+      // 1. Buyer places direct order request (15-min soft lock, status = PENDING_FARMER_RESPONSE)
+      const createRes = await request(app)
+        .post('/api/buyer/order-requests')
+        .set('Authorization', `Bearer ${buyerToken}`)
+        .send({
+          listingId: testListing.id,
+          quantity: 120,
+          unit: 'kg',
+          preferredGrade: 'GRADE_A',
+          packagingRequirements: '20kg ventilated crates',
+          schedulingPreference: 'Morning 7 AM - 10 AM'
+        });
+
+      expect(createRes.status).toBe(201);
+      const createdV2 = createRes.body.data.order;
+      v2OrderId = createdV2.id;
+      createdOrderIds.push(v2OrderId);
+      expect(createdV2.status).toBe('PENDING_FARMER_RESPONSE');
+      expect(createdV2.negotiatedGrade ?? null).toBeNull();
+
+      // 2. Farmer inbox includes normalized requestNumber & null-safe grade
+      const inboxRes = await request(app)
+        .get('/api/farmer/direct-orders')
+        .set('Authorization', `Bearer ${farmerToken}`);
+      expect(inboxRes.status).toBe(200);
+      const inboxItem = inboxRes.body.data.find((o) => o.id === v2OrderId);
+      expect(inboxItem).toBeDefined();
+      expect(inboxItem.status).toBe('PENDING_FARMER_RESPONSE');
+      expect(inboxItem.directOrderNumber).toBeTruthy();
+      expect(inboxItem.negotiatedGrade).toBe('GRADE_A');
+      expect(inboxItem.estimatedLogisticsFee).toBeGreaterThan(0);
+      expect(inboxItem.logisticsDistanceKm).toBeGreaterThan(0);
+
+      // 3. Farmer accepts PENDING_FARMER_RESPONSE order
+      const acceptRes = await request(app)
+        .patch(`/api/farmer/direct-orders/${v2OrderId}/respond`)
+        .set('Authorization', `Bearer ${farmerToken}`)
+        .send({ action: 'ACCEPT', note: 'Harvest scheduled for tomorrow morning' });
+      expect(acceptRes.status).toBe(200);
+      expect(acceptRes.body.data.status).toBe('ACCEPTED');
+
+      // 4. Farmer & Buyer chat and Farmer proposes terms v2 including fair logisticsCharges; both confirm -> AGREEMENT_CONFIRMED
+      const msgRes = await request(app)
+        .post(`/api/orders/${v2OrderId}/discussion`)
+        .set('Authorization', `Bearer ${farmerToken}`)
+        .send({ message: 'Can pack in 20kg ventilated crates by 7 AM.' });
+      expect(msgRes.status).toBe(201);
+
+      const propRes = await request(app)
+        .post(`/api/orders/${v2OrderId}/discussion/propose`)
+        .set('Authorization', `Bearer ${farmerToken}`)
+        .send({ expectedTermsVersion: 1, grade: 'GRADE_A', unitPrice: 36, quantity: 120, logisticsCharges: 580, pickupWindow: 'Tomorrow 7 AM' });
+      expect(propRes.status).toBe(200);
+      expect(propRes.body.data.termsVersion).toBe(2);
+      expect(Number(propRes.body.data.logisticsCharges)).toBe(580);
+      expect(Number(propRes.body.data.latestTermsJson?.logisticsCharges)).toBe(580);
+
+      const fConfirm = await request(app)
+        .post(`/api/orders/${v2OrderId}/discussion/confirm`)
+        .set('Authorization', `Bearer ${farmerToken}`)
+        .send({ termsVersion: 2 });
+      expect(fConfirm.status).toBe(200);
+      expect(fConfirm.body.data.hasFarmerAgreed).toBe(true);
+      expect(fConfirm.body.data.isMutuallyAgreed).toBe(false);
+
+      const bConfirm = await request(app)
+        .post(`/api/orders/${v2OrderId}/discussion/confirm`)
+        .set('Authorization', `Bearer ${buyerToken}`)
+        .send({ termsVersion: 2 });
+      expect(bConfirm.status).toBe(200);
+      expect(bConfirm.body.data.isMutuallyAgreed).toBe(true);
+      expect(bConfirm.body.data.status).toBe('AGREEMENT_CONFIRMED');
+
+      // 5. Farmer submits farm-gate quality assay -> QUALITY_REPORT_SUBMITTED & locked Grade B rate (32/kg)
+      const assayRes = await request(app)
+        .post(`/api/farmer/direct-orders/${v2OrderId}/assay`)
+        .set('Authorization', `Bearer ${farmerToken}`)
+        .send({
+          moisturePercent: 14.0,
+          foreignMatterPercent: 2.0,
+          defectRatePercent: 4.0,
+          sizeUniformityScore: 72,
+          colorMaturityScore: 76,
+          assayerRole: 'SELF_FPO',
+          photoUrls: ['https://example.com/v2_assay.jpg'],
+          inspectorNotes: 'Commercial Grade B batch Verified'
+        });
+      expect(assayRes.status).toBe(201);
+      createdAssayIds.push(assayRes.body.data.assay.id);
+      expect(assayRes.body.data.directOrder.status).toBe('QUALITY_REPORT_SUBMITTED');
+      expect(Number(assayRes.body.data.assay.verifiedUnitPrice)).toBe(32);
+      expect(Number(assayRes.body.data.directOrder.lockedTotalAmount)).toBe(120 * 32);
+
+      // 6. Buyer reviews & funds escrow via Buyer v2 endpoints
+      const initPayRes = await request(app)
+        .post(`/api/buyer/order-requests/${v2OrderId}/quality-approve`)
+        .set('Authorization', `Bearer ${buyerToken}`)
+        .send({ paymentMethod: 'UPI', confirmApproval: true });
+      expect(initPayRes.status).toBe(201);
+
+      const txId = initPayRes.body.data.transactionId;
+      const sandboxRes = await request(app)
+        .post(`/api/buyer/order-requests/${v2OrderId}/escrow/sandbox-authorize`)
+        .set('Authorization', `Bearer ${buyerToken}`)
+        .send({ transactionId: txId, action: 'SUCCESS' });
+      expect(sandboxRes.status).toBe(200);
+      expect(sandboxRes.body.data.orderStatus).toBe('ESCROW_FUNDED');
+      expect(sandboxRes.body.data.escrowStatus).toBe('ESCROW_HELD');
+
+      // 7. Farmer requests delivery partner -> DELIVERY_PARTNER_REQUESTED, 4-digit OTP, and UNASSIGNED Shipment created
+      const dispatchRes = await request(app)
+        .post(`/api/farmer/direct-orders/${v2OrderId}/request-delivery`)
+        .set('Authorization', `Bearer ${farmerToken}`)
+        .send({});
+      expect(dispatchRes.status).toBe(200);
+      expect(dispatchRes.body.data.status).toBe('DELIVERY_PARTNER_REQUESTED');
+      expect(dispatchRes.body.data.deliveryDispatchStatus).toBe('SEARCHING_DRIVER');
+      expect(dispatchRes.body.data.pickupOtp).toMatch(/^\d{4}$/);
+      expect(dispatchRes.body.data.shipmentId).toBeTruthy();
+
+      const bridgedShipment = await prisma.shipment.findUnique({
+        where: { id: dispatchRes.body.data.shipmentId }
+      });
+      expect(Number(bridgedShipment?.driverPayoutRs)).toBe(580);
     });
   });
 });

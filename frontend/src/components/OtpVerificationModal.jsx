@@ -131,7 +131,7 @@ export default function OtpVerificationModal({
       });
 
       if (data?.data?.verified || data?.success) {
-        if (onVerified) onVerified(data.data);
+        if (onVerified) onVerified(data.data, code);
         onClose();
       } else {
         setError(data?.message || t('otp.verificationFailed', 'Verification failed'));

@@ -6,6 +6,7 @@
  * Owner: Member 2 (Farmer & FPO Portals)
  */
 
+const crypto = require('crypto');
 const prisma = require('../lib/prisma');
 const { sendSuccess } = require('../utils/apiResponse');
 const { ValidationError, NotFoundError, AuthorizationError, ConflictError } = require('../utils/errors');
@@ -14,6 +15,14 @@ const proposalExpiryService = require('../services/proposalExpiry.service');
 const notificationService = require('../services/notification.service');
 const qualityAssayService = require('../services/qualityAssay.service');
 const farmerCreditService = require('../services/farmerCredit.service');
+const directOrderService = require('../services/directOrder.service');
+const directDeliveryService = require('../services/directDelivery.service');
+const {
+  loadFreightRateContext,
+  estimateDirectOrderFreight,
+  loadVehicleLookupMap,
+  resolveLiveShipmentOverlay
+} = require('../utils/farmerFreight');
 
 /**
  * Helper to ensure the authenticated user has a FarmerProfile
@@ -145,8 +154,22 @@ const addProduce = async (req, res, next) => {
 
     const harvest = harvestDate ? new Date(harvestDate) : new Date();
 
-    const parsedLat = latitude !== undefined && latitude !== null && latitude !== '' ? parseFloat(latitude) : null;
-    const parsedLng = longitude !== undefined && longitude !== null && longitude !== '' ? parseFloat(longitude) : null;
+    const parsedLat = latitude !== undefined && latitude !== null && latitude !== ''
+      ? parseFloat(latitude)
+      : (farmer.latitude ?? null);
+    const parsedLng = longitude !== undefined && longitude !== null && longitude !== ''
+      ? parseFloat(longitude)
+      : (farmer.longitude ?? null);
+
+    const parsedGradeA = gradeAPrice !== undefined && gradeAPrice !== null && gradeAPrice !== '' && !isNaN(parseFloat(gradeAPrice))
+      ? parseFloat(gradeAPrice)
+      : askingPrice;
+    const parsedGradeB = gradeBPrice !== undefined && gradeBPrice !== null && gradeBPrice !== '' && !isNaN(parseFloat(gradeBPrice))
+      ? parseFloat(gradeBPrice)
+      : Math.round(askingPrice * 0.9 * 100) / 100;
+    const parsedGradeC = gradeCPrice !== undefined && gradeCPrice !== null && gradeCPrice !== '' && !isNaN(parseFloat(gradeCPrice))
+      ? parseFloat(gradeCPrice)
+      : Math.round(askingPrice * 0.78 * 100) / 100;
 
     const listing = await prisma.produceListing.create({
       data: {
@@ -156,9 +179,9 @@ const addProduce = async (req, res, next) => {
         category: category || 'Vegetables',
         qualityGrade: qualityGrade || assumedGrade || 'GRADE_A',
         assumedGrade: assumedGrade || qualityGrade || 'GRADE_A',
-        gradeAPrice: gradeAPrice !== undefined && gradeAPrice !== null ? parseFloat(gradeAPrice) : askingPrice,
-        gradeBPrice: gradeBPrice !== undefined && gradeBPrice !== null ? parseFloat(gradeBPrice) : Math.round(askingPrice * 0.9 * 100) / 100,
-        gradeCPrice: gradeCPrice !== undefined && gradeCPrice !== null ? parseFloat(gradeCPrice) : Math.round(askingPrice * 0.78 * 100) / 100,
+        gradeAPrice: parsedGradeA,
+        gradeBPrice: parsedGradeB,
+        gradeCPrice: parsedGradeC,
         isOrganic: isOrganic === true || isOrganic === 'true',
         totalQuantityKg: qty,
         reservedQty: 0,
@@ -242,9 +265,15 @@ const updateProduce = async (req, res, next) => {
     }
     if (req.body.qualityGrade !== undefined) updateData.qualityGrade = req.body.qualityGrade;
     if (req.body.assumedGrade !== undefined) updateData.assumedGrade = req.body.assumedGrade;
-    if (req.body.gradeAPrice !== undefined) updateData.gradeAPrice = parseFloat(req.body.gradeAPrice);
-    if (req.body.gradeBPrice !== undefined) updateData.gradeBPrice = parseFloat(req.body.gradeBPrice);
-    if (req.body.gradeCPrice !== undefined) updateData.gradeCPrice = parseFloat(req.body.gradeCPrice);
+    if (req.body.gradeAPrice !== undefined && req.body.gradeAPrice !== null && req.body.gradeAPrice !== '' && !isNaN(parseFloat(req.body.gradeAPrice))) {
+      updateData.gradeAPrice = parseFloat(req.body.gradeAPrice);
+    }
+    if (req.body.gradeBPrice !== undefined && req.body.gradeBPrice !== null && req.body.gradeBPrice !== '' && !isNaN(parseFloat(req.body.gradeBPrice))) {
+      updateData.gradeBPrice = parseFloat(req.body.gradeBPrice);
+    }
+    if (req.body.gradeCPrice !== undefined && req.body.gradeCPrice !== null && req.body.gradeCPrice !== '' && !isNaN(parseFloat(req.body.gradeCPrice))) {
+      updateData.gradeCPrice = parseFloat(req.body.gradeCPrice);
+    }
     if (req.body.isOrganic !== undefined) updateData.isOrganic = Boolean(req.body.isOrganic);
     if (req.body.harvestDate !== undefined) updateData.harvestDate = new Date(req.body.harvestDate);
     if (req.body.description !== undefined) updateData.description = req.body.description;
@@ -1943,6 +1972,8 @@ const submitCreditApplication = async (req, res, next) => {
 const getFarmerDirectOrders = async (req, res, next) => {
   try {
     const farmer = await getFarmerProfileOrThrow(req.user.id);
+    await directOrderService.sweepExpiredDirectOrders().catch(() => {});
+
     const directOrders = await prisma.directOrder.findMany({
       where: { farmerId: farmer.id },
       include: {
@@ -1953,38 +1984,138 @@ const getFarmerDirectOrders = async (req, res, next) => {
           }
         },
         qualityReport: true,
+        shipment: {
+          select: {
+            id: true,
+            trackingNumber: true,
+            status: true,
+            vehicleId: true,
+            logisticsId: true,
+            driverPayoutRs: true,
+            totalDistanceKm: true,
+            scheduledPickupAt: true,
+            deliveredAt: true
+          }
+        },
         messages: {
           orderBy: { createdAt: 'desc' },
           take: 5
+        },
+        disputeTickets: {
+          select: { id: true, status: true }
+        },
+        farmerDisputes: {
+          select: { id: true, status: true }
         }
       },
       orderBy: { createdAt: 'desc' }
     });
 
-    const formatted = directOrders.map(o => ({
-      id: o.id,
-      directOrderNumber: o.directOrderNumber,
-      listingId: o.listingId,
-      cropName: o.listing ? o.listing.cropName : 'Produce',
-      quantityKg: o.quantityKg,
-      agreedPriceTotal: Number(o.agreedPriceTotal),
-      negotiatedGrade: o.negotiatedGrade,
-      lockedUnitPrice: o.lockedUnitPrice ? Number(o.lockedUnitPrice) : null,
-      status: o.status,
-      escrowStatus: o.escrowStatus,
-      pickupOtp: o.pickupOtp,
-      deliveryOtp: o.deliveryOtp,
-      deliveryDispatchStatus: o.deliveryDispatchStatus,
-      qualityReportId: o.qualityReportId,
-      qualityReport: o.qualityReport,
-      buyer: {
-        id: o.buyer.id,
-        name: o.buyer.user.name,
-        organizationName: o.buyer.organizationName,
-        phone: o.buyer.user.phone
-      },
-      createdAt: o.createdAt
-    }));
+    const [rateContext, vehicleMap] = await Promise.all([
+      loadFreightRateContext(),
+      loadVehicleLookupMap(directOrders)
+    ]);
+
+    const formatted = directOrders.map(o => {
+      const effectiveQty = Number(o.agreedQuantityKg ?? o.quantityKg ?? o.requestedQtyKg ?? o.requestedQty ?? 0);
+      const effectiveTotal = o.lockedTotalAmount != null
+        ? Number(o.lockedTotalAmount)
+        : (o.agreedPriceTotal != null
+          ? Number(o.agreedPriceTotal)
+          : (o.estimatedProduceAmount != null ? Number(o.estimatedProduceAmount) : 0));
+      const effectiveGrade = o.negotiatedGrade
+        || o.latestTermsJson?.grade
+        || o.preferredGrade
+        || o.listing?.assumedGrade
+        || 'GRADE_A';
+      const disputeSet = new Set([
+        ...(o.disputeTickets || []).map(d => d.id),
+        ...(o.farmerDisputes || []).map(d => d.id)
+      ]);
+      const freight = estimateDirectOrderFreight({ ...o, farmer }, rateContext);
+      const shipOverlay = resolveLiveShipmentOverlay(o, vehicleMap);
+
+      return {
+        id: o.id,
+        requestNumber: o.requestNumber || null,
+        directOrderNumber: o.directOrderNumber || o.requestNumber || null,
+        listingId: o.listingId,
+        cropName: o.cropName || o.listing?.cropName || 'Produce',
+        unit: o.unit || o.listing?.unit || 'kg',
+        quantityKg: effectiveQty,
+        requestedQty: o.requestedQty ?? effectiveQty,
+        requestedQtyKg: o.requestedQtyKg ?? effectiveQty,
+        agreedQuantityKg: o.agreedQuantityKg ?? null,
+        agreedPriceTotal: effectiveTotal,
+        lockedTotalAmount: o.lockedTotalAmount != null ? Number(o.lockedTotalAmount) : null,
+        estimatedProduceAmount: o.estimatedProduceAmount != null ? Number(o.estimatedProduceAmount) : effectiveTotal,
+        proposedUnitPrice: o.proposedUnitPrice != null
+          ? Number(o.proposedUnitPrice)
+          : (o.latestTermsJson?.unitPrice != null ? Number(o.latestTermsJson.unitPrice) : null),
+        negotiatedGrade: effectiveGrade,
+        preferredGrade: o.preferredGrade || o.listing?.assumedGrade || 'GRADE_A',
+        hasLockedGrade: Boolean(o.negotiatedGrade),
+        lockedUnitPrice: o.lockedUnitPrice != null ? Number(o.lockedUnitPrice) : null,
+        status: shipOverlay.effectiveStatus,
+        escrowStatus: o.escrowStatus || 'UNFUNDED',
+        pickupOtp: o.pickupOtp || null,
+        deliveryOtp: o.deliveryOtp || null,
+        deliveryDispatchStatus: shipOverlay.effectiveDispatchStatus,
+        qualityReportId: o.qualityReportId || null,
+        qualityReport: o.qualityReport || null,
+        buyerQualityDecision: o.buyerQualityDecision || null,
+        isAgreedByBuyer: Boolean(o.isAgreedByBuyer),
+        isAgreedByFarmer: Boolean(o.isAgreedByFarmer),
+        termsVersion: o.termsVersion || 1,
+        latestTermsJson: o.latestTermsJson || null,
+        reservationExpiresAt: o.reservationExpiresAt || null,
+        reservationStatus: o.reservationStatus || null,
+        deliveryAddressText: o.deliveryAddressText || o.deliveryAddress || null,
+        schedulingPreference: o.schedulingPreference || null,
+        packagingRequirements: o.packagingRequirements || null,
+        loadingExpectations: o.loadingExpectations || null,
+        additionalInstructions: o.additionalInstructions || null,
+        assignedDriverName: shipOverlay.assignedDriverName,
+        assignedDriverPhone: shipOverlay.assignedDriverPhone,
+        assignedVehicleNumber: shipOverlay.assignedVehicleNumber,
+        assignedVehicleType: shipOverlay.assignedVehicleType,
+        shipment: shipOverlay.shipment,
+        estimatedLogisticsFee: freight.estimatedLogisticsFee,
+        logisticsCharges: freight.logisticsCharges,
+        effectiveLogisticsFee: freight.effectiveLogisticsFee,
+        logisticsDistanceKm: freight.distanceKm,
+        logisticsVehicleType: freight.vehicleType,
+        estimatedTimeWindow: freight.estimatedTimeWindow,
+        platformFeeAmount: freight.platformFeeAmount,
+        totalLandedEstimate: freight.totalLandedEstimate,
+        disputeCount: disputeSet.size,
+        listing: o.listing
+          ? {
+              id: o.listing.id,
+              cropName: o.listing.cropName,
+              unit: o.listing.unit || 'kg',
+              assumedGrade: o.listing.assumedGrade || o.listing.qualityGrade || 'GRADE_A',
+              askingPricePerKg: Number(o.listing.askingPricePerKg),
+              minPricePerKg: Number(o.listing.minPricePerKg),
+              gradeAPrice: o.listing.gradeAPrice != null ? Number(o.listing.gradeAPrice) : Number(o.listing.askingPricePerKg),
+              gradeBPrice: o.listing.gradeBPrice != null ? Number(o.listing.gradeBPrice) : Math.round(Number(o.listing.askingPricePerKg) * 0.9 * 100) / 100,
+              gradeCPrice: o.listing.gradeCPrice != null ? Number(o.listing.gradeCPrice) : Math.round(Number(o.listing.askingPricePerKg) * 0.78 * 100) / 100,
+              district: o.listing.district,
+              state: o.listing.state,
+              village: o.listing.village
+            }
+          : null,
+        buyer: o.buyer
+          ? {
+              id: o.buyer.id,
+              name: o.buyer.user?.name || 'Buyer',
+              organizationName: o.buyer.organizationName || 'Verified Buyer',
+              phone: o.buyer.user?.phone || null
+            }
+          : { id: null, name: 'Buyer', organizationName: 'Verified Buyer', phone: null },
+        createdAt: o.createdAt
+      };
+    });
 
     return sendSuccess(res, formatted);
   } catch (err) {
@@ -1998,17 +2129,26 @@ const getFarmerDirectOrders = async (req, res, next) => {
 const getFarmerDirectOrderById = async (req, res, next) => {
   try {
     const { orderId } = req.params;
-    const order = await prisma.directOrder.findUnique({
+    const include = {
+      listing: true,
+      farmer: { include: { user: true } },
+      buyer: { include: { user: true } },
+      qualityReport: true,
+      shipment: true,
+      messages: { orderBy: { createdAt: 'asc' } },
+      disputeTickets: true,
+      farmerDisputes: true
+    };
+    let order = await prisma.directOrder.findUnique({
       where: { id: orderId },
-      include: {
-        listing: true,
-        farmer: { include: { user: true } },
-        buyer: { include: { user: true } },
-        qualityReport: true,
-        messages: { orderBy: { createdAt: 'asc' } },
-        disputeTickets: true
-      }
+      include
     });
+    if (!order) {
+      order = await prisma.directOrder.findFirst({
+        where: { OR: [{ directOrderNumber: orderId }, { requestNumber: orderId }] },
+        include
+      });
+    }
 
     if (!order) throw new NotFoundError('Direct order not found');
 
@@ -2020,7 +2160,31 @@ const getFarmerDirectOrderById = async (req, res, next) => {
       throw new AuthorizationError('You are not authorized to view this direct order');
     }
 
-    return sendSuccess(res, order);
+    const [rateContext, vehicleMap] = await Promise.all([
+      loadFreightRateContext(),
+      loadVehicleLookupMap([order])
+    ]);
+    const freight = estimateDirectOrderFreight(order, rateContext);
+    const shipOverlay = resolveLiveShipmentOverlay(order, vehicleMap);
+
+    return sendSuccess(res, {
+      ...order,
+      status: shipOverlay.effectiveStatus,
+      deliveryDispatchStatus: shipOverlay.effectiveDispatchStatus,
+      assignedDriverName: shipOverlay.assignedDriverName,
+      assignedDriverPhone: shipOverlay.assignedDriverPhone,
+      assignedVehicleNumber: shipOverlay.assignedVehicleNumber,
+      assignedVehicleType: shipOverlay.assignedVehicleType,
+      shipment: shipOverlay.shipment,
+      estimatedLogisticsFee: freight.estimatedLogisticsFee,
+      logisticsCharges: freight.logisticsCharges,
+      effectiveLogisticsFee: freight.effectiveLogisticsFee,
+      logisticsDistanceKm: freight.distanceKm,
+      logisticsVehicleType: freight.vehicleType,
+      estimatedTimeWindow: freight.estimatedTimeWindow,
+      platformFeeAmount: freight.platformFeeAmount,
+      totalLandedEstimate: freight.totalLandedEstimate
+    });
   } catch (err) {
     next(err);
   }
@@ -2034,7 +2198,9 @@ const respondDirectOrder = async (req, res, next) => {
   try {
     const farmer = await getFarmerProfileOrThrow(req.user.id);
     const { orderId } = req.params;
-    const { action, rejectionReason } = req.body;
+    const rawAction = req.body.action || req.body.decision;
+    const normalizedAction = String(rawAction || '').toUpperCase();
+    const { rejectionReason, note } = req.body;
 
     const order = await prisma.directOrder.findUnique({
       where: { id: orderId },
@@ -2046,30 +2212,54 @@ const respondDirectOrder = async (req, res, next) => {
       throw new AuthorizationError('You do not own the produce listing for this direct order');
     }
 
+    // Buyer v2 Soft-Lock Request Lifecycle
+    if (order.status === 'PENDING_FARMER_RESPONSE') {
+      const updated = await directOrderService.respondToDirectOrderAsFarmer(req.user.id, order.id, {
+        decision: normalizedAction,
+        note,
+        rejectionReason
+      });
+      return sendSuccess(res, {
+        orderId: updated.id,
+        orderNumber: updated.directOrderNumber || updated.requestNumber,
+        requestNumber: updated.requestNumber,
+        status: updated.status,
+        order: updated,
+        message: `Direct order ${updated.status.toLowerCase()} successfully.`
+      });
+    }
+
+    // Legacy direct-order flow compatibility
     if (order.status !== 'PENDING' && order.status !== 'NEGOTIATING') {
       throw new ConflictError(`Cannot respond to order that is already ${order.status}`);
     }
 
-    const newStatus = action === 'ACCEPT' ? 'ACCEPTED' : 'REJECTED';
+    const newStatus = normalizedAction === 'ACCEPT' ? 'ACCEPTED' : 'REJECTED';
 
     const updated = await prisma.directOrder.update({
       where: { id: order.id },
-      data: { status: newStatus }
+      data: {
+        status: newStatus,
+        farmerRespondedAt: new Date(),
+        ...(newStatus === 'REJECTED' && (rejectionReason || note) ? { rejectionReason: rejectionReason || note } : {})
+      }
     });
 
     // Notify buyer
+    const orderRef = order.directOrderNumber || order.requestNumber || order.id.slice(0, 8);
     await prisma.notification.create({
       data: {
         userId: order.buyer.userId,
         type: 'ORDER_UPDATE',
         title: `Direct Order ${newStatus}`,
-        body: `Farmer has ${newStatus.toLowerCase()} order ${order.directOrderNumber}.${rejectionReason ? ` Reason: ${rejectionReason}` : ''}`
+        body: `Farmer has ${newStatus.toLowerCase()} order ${orderRef}.${rejectionReason ? ` Reason: ${rejectionReason}` : ''}`
       }
     }).catch(e => logger.warn('Notification error', { error: e.message }));
 
     return sendSuccess(res, {
       orderId: updated.id,
-      orderNumber: updated.directOrderNumber,
+      orderNumber: updated.directOrderNumber || updated.requestNumber,
+      requestNumber: updated.requestNumber,
       status: updated.status,
       message: `Direct order ${newStatus.toLowerCase()} successfully.`
     });
@@ -2114,6 +2304,7 @@ const requestDirectOrderDelivery = async (req, res, next) => {
       where: { id: orderId },
       include: {
         listing: true,
+        farmer: { include: { user: true } },
         buyer: { include: { user: true } },
         qualityReport: true,
         messages: true
@@ -2125,43 +2316,142 @@ const requestDirectOrderDelivery = async (req, res, next) => {
       throw new AuthorizationError('You do not own this order');
     }
 
+    if (['CANCELLED', 'REJECTED', 'DISPUTED', 'RESERVATION_EXPIRED'].includes(order.status)) {
+      throw new ConflictError(`Cannot request delivery when order is ${order.status}.`);
+    }
+
     // 1. Invariant Guard: Mutual terms confirmation
     const messages = order.messages || [];
-    const farmerAgreed = messages.some(m => m.isAgreedByFarmer);
-    const buyerAgreed = messages.some(m => m.isAgreedByBuyer);
-    if (!farmerAgreed || !buyerAgreed) {
+    const postAgreementStatuses = [
+      'AGREEMENT_CONFIRMED',
+      'QUALITY_REPORT_SUBMITTED',
+      'QUALITY_UNDER_REVIEW',
+      'ESCROW_PAYMENT_PENDING',
+      'ESCROW_FUNDED',
+      'DELIVERY_PARTNER_REQUESTED'
+    ];
+    const farmerAgreed = Boolean(order.isAgreedByFarmer) || messages.some(m => m.isAgreedByFarmer);
+    const buyerAgreed = Boolean(order.isAgreedByBuyer) || messages.some(m => m.isAgreedByBuyer);
+    if (!postAgreementStatuses.includes(order.status) && (!farmerAgreed || !buyerAgreed)) {
       throw new ConflictError('Cannot request delivery before mutual final terms agreement in discussion room.');
     }
 
-    // 2. Invariant Guard: Quality Report approved
+    // 2. Invariant Guard: Quality Report uploaded and not rejected
     if (!order.qualityReportId) {
       throw new ConflictError('Cannot request delivery before farm-gate quality inspection and grade locking.');
     }
+    if (order.status === 'QUALITY_REJECTED' || order.buyerQualityDecision === 'REJECTED') {
+      throw new ConflictError('Cannot request delivery: buyer rejected the quality report. Re-assay produce first.');
+    }
 
     // 3. Invariant Guard: Escrow held
-    if (order.escrowStatus !== 'ESCROW_HELD') {
+    if (!['ESCROW_HELD', 'PICKUP_RELEASED'].includes(order.escrowStatus || '')) {
       throw new ConflictError(`Cannot request delivery until buyer escrow is funded (current escrow status: ${order.escrowStatus}).`);
     }
 
-    // Generate 4-digit numeric pickup and delivery OTPs
-    const pickupOtp = Math.floor(1000 + Math.random() * 9000).toString();
-    const deliveryOtp = Math.floor(1000 + Math.random() * 9000).toString();
+    const rateContext = await loadFreightRateContext();
+    const freight = estimateDirectOrderFreight(order, rateContext);
+    const reqFreight = req.body?.estimatedLogisticsCharges != null ? Number(req.body.estimatedLogisticsCharges) : null;
+    const resolvedFreight = order.logisticsCharges != null
+      ? Number(order.logisticsCharges)
+      : (Number.isFinite(reqFreight) && reqFreight >= 0 ? reqFreight : freight.estimatedLogisticsFee);
+
+    // Generate cryptographically random 4-digit OTPs (reuse if re-invoked cleanly)
+    const pickupOtp = order.pickupOtp || crypto.randomInt(1000, 10000).toString();
+    const deliveryOtp = order.deliveryOtp || crypto.randomInt(1000, 10000).toString();
+    const now = new Date();
+
+    if (order.status === 'ESCROW_FUNDED') {
+      await directDeliveryService.markDeliveryPartnerRequested(order.id, req.user.id, {
+        estimatedLogisticsCharges: resolvedFreight,
+        note: req.body?.note
+      });
+    }
 
     const updated = await prisma.directOrder.update({
       where: { id: order.id },
       data: {
         pickupOtp,
         deliveryOtp,
-        deliveryDispatchStatus: 'SEARCHING_DRIVER'
+        logisticsCharges: order.logisticsCharges != null ? order.logisticsCharges : resolvedFreight,
+        deliveryDispatchStatus: 'SEARCHING_DRIVER',
+        deliveryPartnerRequestedAt: order.deliveryPartnerRequestedAt || now
       }
     });
 
+    // Bridge DirectOrder dispatch into Logistics Shipment pool when coordinates allow (idempotent)
+    let shipment = null;
+    try {
+      shipment = await prisma.shipment.findUnique({ where: { directOrderId: order.id } });
+      if (!shipment) {
+        const orderRef = order.directOrderNumber || order.requestNumber || order.id.slice(0, 8);
+        const trackingNumber = `SHP-DIR-${orderRef.replace(/[^A-Z0-9]/gi, '').slice(-8)}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+        const pickupLat = Number(order.listing?.latitude ?? order.farmer?.latitude ?? 18.7606);
+        const pickupLng = Number(order.listing?.longitude ?? order.farmer?.longitude ?? 73.8636);
+        const deliveryJson = order.deliveryAddressJson && typeof order.deliveryAddressJson === 'object' ? order.deliveryAddressJson : {};
+        const dropLat = Number(deliveryJson.latitude ?? order.buyer?.latitude ?? 18.5204);
+        const dropLng = Number(deliveryJson.longitude ?? order.buyer?.longitude ?? 73.8567);
+        const weightKg = Number(order.agreedQuantityKg ?? order.quantityKg ?? order.requestedQtyKg ?? 100);
+
+        shipment = await prisma.shipment.create({
+          data: {
+            trackingNumber,
+            directOrderId: order.id,
+            status: 'UNASSIGNED',
+            pickupOtp,
+            deliveryOtp,
+            escrowStatus: order.escrowStatus || 'ESCROW_HELD',
+            paymentCleared: true,
+            cropName: order.cropName || order.listing?.cropName || 'Produce',
+            verifiedGrade: order.negotiatedGrade || order.preferredGrade || 'GRADE_A',
+            driverPayoutRs: resolvedFreight,
+            totalDistanceKm: freight.distanceKm > 0 ? freight.distanceKm : null,
+            totalWeightKg: weightKg > 0 ? weightKg : 100,
+            stops: {
+              create: [
+                {
+                  stopType: 'PICKUP',
+                  sequence: 1,
+                  farmerId: order.farmerId,
+                  farmerPhone: order.farmer?.user?.phone || null,
+                  listingId: order.listingId,
+                  stopName: `${order.farmer?.user?.name || 'Farmer'} (${order.listing?.village || order.listing?.district || 'Farm Gate'})`,
+                  address: order.listing?.pickupAddress || `${order.listing?.village || ''}, ${order.listing?.district || ''}`.trim() || 'Farm Gate',
+                  latitude: Number.isFinite(pickupLat) ? pickupLat : 18.7606,
+                  longitude: Number.isFinite(pickupLng) ? pickupLng : 73.8636,
+                  quantityKg: weightKg > 0 ? weightKg : 100
+                },
+                {
+                  stopType: 'DELIVERY',
+                  sequence: 2,
+                  stopName: order.buyer?.organizationName || order.buyer?.user?.name || 'Buyer Drop-off',
+                  address: order.deliveryAddressText || order.deliveryAddress || 'Buyer Delivery Address',
+                  latitude: Number.isFinite(dropLat) ? dropLat : 18.5204,
+                  longitude: Number.isFinite(dropLng) ? dropLng : 73.8567,
+                  quantityKg: weightKg > 0 ? weightKg : 100
+                }
+              ]
+            }
+          }
+        });
+      }
+    } catch (shipErr) {
+      logger.warn('Non-blocking Shipment bridge creation warning on DirectOrder dispatch', {
+        orderId: order.id,
+        error: shipErr.message
+      });
+    }
+
     return sendSuccess(res, {
       orderId: updated.id,
-      orderNumber: updated.directOrderNumber,
+      orderNumber: updated.directOrderNumber || updated.requestNumber,
+      requestNumber: updated.requestNumber,
+      status: updated.status,
       deliveryDispatchStatus: updated.deliveryDispatchStatus,
       pickupOtp: updated.pickupOtp,
       deliveryOtp: updated.deliveryOtp,
+      shipmentId: shipment?.id || null,
+      trackingNumber: shipment?.trackingNumber || null,
       message: 'Delivery driver search initiated. Pickup OTP generated for verification.'
     });
   } catch (err) {
