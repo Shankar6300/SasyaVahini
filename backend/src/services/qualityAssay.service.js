@@ -515,13 +515,42 @@ async function recordDirectOrderQualityAssay({ orderId, assayedByUserId, userRol
 
   // Invariant Guard: Block re-assay once escrow is held or pickup released
   const postEscrowStatuses = ['ESCROW_HELD', 'PICKUP_RELEASED', 'COMPLETED'];
-  if (postEscrowStatuses.includes(order.escrowStatus)) {
+  const postEscrowOrderStatuses = [
+    'ESCROW_FUNDED',
+    'DELIVERY_PARTNER_REQUESTED',
+    'DRIVER_ASSIGNED',
+    'PICKUP_SCHEDULED',
+    'PICKED_UP',
+    'IN_TRANSIT',
+    'REACHED_DELIVERY_LOCATION',
+    'DELIVERED',
+    'COMPLETED'
+  ];
+  if (postEscrowStatuses.includes(order.escrowStatus) || postEscrowOrderStatuses.includes(order.status)) {
     throw new ConflictError('Cannot re-assay produce once escrow is held or order is released.');
+  }
+
+  const isBuyerV2Flow = Boolean(
+    order.reservationExpiresAt ||
+    order.latestTermsJson ||
+    ['AGREEMENT_CONFIRMED', 'QUALITY_REPORT_SUBMITTED', 'QUALITY_UNDER_REVIEW', 'QUALITY_REJECTED'].includes(order.status)
+  );
+  const assayAllowedStatuses = [
+    'ACCEPTED',
+    'AGREEMENT_CONFIRMED',
+    'QUALITY_REPORT_SUBMITTED',
+    'QUALITY_UNDER_REVIEW',
+    'QUALITY_REJECTED'
+  ];
+  if (isBuyerV2Flow && (!assayAllowedStatuses.includes(order.status) || !(order.isAgreedByFarmer && order.isAgreedByBuyer))) {
+    throw new ConflictError(
+      'Both Farmer and Buyer must confirm final terms in the Discussion Room before submitting the farm-gate quality assay.'
+    );
   }
 
   // Scientific calculation
   const { assignedGrade, priceAdjustmentFactor, reason } = calculateQualityGrade(assayData);
-  const previousGrade = order.negotiatedGrade;
+  const previousGrade = order.negotiatedGrade || order.preferredGrade || null;
 
   // Determine locked unit price from produce listing's 3-tier grade prices
   const listing = order.listing;
@@ -541,27 +570,59 @@ async function recordDirectOrderQualityAssay({ orderId, assayedByUserId, userRol
       : Math.round(Number(listing.askingPricePerKg) * 0.78 * 100) / 100;
   }
 
+  const effectiveQtyKg = Number(order.agreedQuantityKg ?? order.quantityKg ?? order.requestedQtyKg ?? order.requestedQty ?? 0);
+  const lockedTotalAmount = Math.round(lockedUnitPrice * effectiveQtyKg * 100) / 100;
   const certificateCode = generateCertificateCode();
+  const effectiveAssayerRole = assayData.assayerRole || (userRole === 'INSPECTOR' ? 'CERTIFIED_INSPECTOR' : 'SELF_FPO');
+  const isInspectorVerified = effectiveAssayerRole === 'CERTIFIED_INSPECTOR' || userRole === 'INSPECTOR' || userRole === 'ADMIN';
+  const assayerUser = assayedByUserId === order.farmer.userId
+    ? order.farmer.user
+    : assayedByUserId === order.buyer.userId
+      ? order.buyer.user
+      : await prisma.user.findUnique({ where: { id: assayedByUserId }, select: { id: true, name: true, role: true } });
+  const inspectorName = assayData.inspectorName
+    || assayerUser?.name
+    || (isInspectorVerified ? 'Certified Field Grader' : 'Farmer Self-Assay');
+  const sizeUniformityScoreInt = parseInt(assayData.sizeUniformityScore, 10);
+  const colorMaturityScoreInt = parseInt(assayData.colorMaturityScore, 10);
+  const photoUrlsList = Array.isArray(assayData.photoUrls) ? assayData.photoUrls.filter(Boolean) : [];
+  const now = new Date();
 
   const [createdAssay, updatedOrder] = await prisma.$transaction(async (tx) => {
+    const priorActive = await tx.qualityAssay.findMany({
+      where: { directOrderId: order.id, isSuperseded: false },
+      select: { id: true }
+    });
+
     // 1. Create QualityAssay
     const assay = await tx.qualityAssay.create({
       data: {
         directOrderId: order.id,
         assayedByUserId,
-        assayerRole: assayData.assayerRole || (userRole === 'INSPECTOR' ? 'CERTIFIED_INSPECTOR' : 'SELF_FPO'),
-        moisturePercent: assayData.moisturePercent,
-        foreignMatterPercent: assayData.foreignMatterPercent,
-        sizeUniformityScore: parseInt(assayData.sizeUniformityScore, 10),
-        colorMaturityScore: parseInt(assayData.colorMaturityScore, 10),
-        defectRatePercent: assayData.defectRatePercent,
+        assayerRole: effectiveAssayerRole,
+        moisturePercent: Number(assayData.moisturePercent),
+        foreignMatterPercent: Number(assayData.foreignMatterPercent),
+        sizeUniformityScore: sizeUniformityScoreInt,
+        colorMaturityScore: colorMaturityScoreInt,
+        defectRatePercent: Number(assayData.defectRatePercent),
+        sizeUniformity: assayData.sizeUniformity || `${sizeUniformityScoreInt}/100 uniformity (${colorMaturityScoreInt}/100 maturity)`,
+        visualDefects: assayData.visualDefects || `${Number(assayData.defectRatePercent).toFixed(1)}% visual defects observed`,
         assignedGrade,
         previousGrade,
         priceAdjustmentFactor,
+        verifiedUnitPrice: lockedUnitPrice,
         certificateCode,
-        photoUrls: Array.isArray(assayData.photoUrls) ? assayData.photoUrls : [],
+        photoUrls: photoUrlsList,
+        evidenceAttachments: photoUrlsList.map((url, idx) => ({ url, label: `Farm-Gate Photo ${idx + 1}` })),
         inspectorNotes: assayData.inspectorNotes || null,
-        assayedAt: new Date()
+        inspectorId: assayedByUserId,
+        inspectorName,
+        inspectorRole: effectiveAssayerRole,
+        isInspectorVerified,
+        inspectorVerificationSource: isInspectorVerified ? 'CERTIFIED_INSPECTOR' : 'FARM_GATE_SELF_ASSAY',
+        isSuperseded: false,
+        inspectedAt: now,
+        assayedAt: now
       },
       include: {
         assayedByUser: {
@@ -570,24 +631,41 @@ async function recordDirectOrderQualityAssay({ orderId, assayedByUserId, userRol
       }
     });
 
+    if (priorActive.length > 0) {
+      await tx.qualityAssay.updateMany({
+        where: { id: { in: priorActive.map(r => r.id) } },
+        data: { isSuperseded: true, supersededById: assay.id }
+      });
+    }
+
     // 2. Update DirectOrder
+    const orderUpdateData = {
+      negotiatedGrade: assignedGrade,
+      lockedUnitPrice,
+      agreedQuantityKg: effectiveQtyKg,
+      lockedTotalAmount,
+      agreedPriceTotal: lockedTotalAmount,
+      qualityReportId: assay.id,
+      buyerQualityDecision: null,
+      buyerQualityDecisionAt: null
+    };
+    if (isBuyerV2Flow) {
+      orderUpdateData.status = 'QUALITY_REPORT_SUBMITTED';
+    }
+
     const updated = await tx.directOrder.update({
       where: { id: order.id },
-      data: {
-        negotiatedGrade: assignedGrade,
-        lockedUnitPrice,
-        agreedPriceTotal: Math.round(lockedUnitPrice * order.quantityKg * 100) / 100,
-        qualityReportId: assay.id
-      }
+      data: orderUpdateData
     });
 
     // 3. Notify Buyer
+    const orderRef = order.directOrderNumber || order.requestNumber || order.id.slice(0, 8);
     await tx.notification.create({
       data: {
         userId: order.buyer.userId,
         type: 'ORDER_UPDATE',
-        title: 'Farm-Gate Quality Assay Recorded',
-        body: `Order ${order.directOrderNumber} has been assayed at ${assignedGrade}. Unit price locked at ₹${lockedUnitPrice}/kg.`
+        title: `Farm-Gate Quality Report Uploaded (${orderRef})`,
+        body: `Order ${orderRef} was assayed at ${assignedGrade.replace('_', ' ')} (${certificateCode}). Unit price locked at ₹${lockedUnitPrice}/kg (Total ₹${lockedTotalAmount}). Please review and approve.`
       }
     }).catch(e => logger.warn('Notification create error', { error: e.message }));
 
@@ -601,13 +679,14 @@ async function recordDirectOrderQualityAssay({ orderId, assayedByUserId, userRol
       assignedGrade,
       priceAdjustmentFactor,
       lockedUnitPrice,
+      lockedTotalAmount,
       reason
     }
   };
 }
 
 async function getDirectOrderQualityAssay(orderId, userId) {
-  const order = await prisma.directOrder.findUnique({
+  let order = await prisma.directOrder.findUnique({
     where: { id: orderId },
     include: {
       qualityReport: {
@@ -623,6 +702,23 @@ async function getDirectOrderQualityAssay(orderId, userId) {
   });
 
   if (!order) {
+    order = await prisma.directOrder.findFirst({
+      where: { OR: [{ directOrderNumber: orderId }, { requestNumber: orderId }] },
+      include: {
+        qualityReport: {
+          include: {
+            assayedByUser: {
+              select: { id: true, name: true, email: true, phone: true, role: true }
+            }
+          }
+        },
+        farmer: true,
+        buyer: true
+      }
+    });
+  }
+
+  if (!order) {
     throw new NotFoundError('Direct order not found.');
   }
 
@@ -631,7 +727,7 @@ async function getDirectOrderQualityAssay(orderId, userId) {
   }
 
   return {
-    orderNumber: order.directOrderNumber,
+    orderNumber: order.directOrderNumber || order.requestNumber,
     lockedUnitPrice: order.lockedUnitPrice,
     negotiatedGrade: order.negotiatedGrade,
     assay: order.qualityReport

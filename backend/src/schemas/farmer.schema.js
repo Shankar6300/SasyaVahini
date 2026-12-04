@@ -212,16 +212,37 @@ const updateProduceListingSchema = updateProduceSchema;
 const respondDirectOrderSchema = z.object({
   action: z.enum(['ACCEPT', 'REJECT'], {
     errorMap: () => ({ message: "Action must be 'ACCEPT' or 'REJECT'" })
-  }),
+  }).optional(),
+  decision: z.enum(['ACCEPT', 'REJECT']).optional(),
+  note: z.string().trim().max(500).optional(),
   rejectionReason: z.string().trim().max(500).optional()
+}).refine(data => Boolean(data.action || data.decision), {
+  message: "Either action or decision ('ACCEPT' | 'REJECT') is required",
+  path: ['action']
 });
 
 const createDiscussionMessageSchema = z.object({
-  message: z.string().trim().min(1, 'Message cannot be empty').max(2000, 'Message cannot exceed 2000 characters')
+  message: z.string().trim().min(1, 'Message cannot be empty').max(2000, 'Message cannot exceed 2000 characters'),
+  clientMessageId: z.string().trim().max(100).optional()
+});
+
+const proposeDiscussionTermsSchema = z.object({
+  expectedTermsVersion: z.coerce.number().int().positive().optional(),
+  grade: z.enum(['GRADE_A', 'GRADE_B', 'GRADE_C']).optional(),
+  unitPrice: z.coerce.number().positive('Unit price must be greater than zero').optional(),
+  quantity: z.coerce.number().positive('Quantity must be greater than zero').optional(),
+  logisticsCharges: z.coerce.number().min(0, 'Logistics fee cannot be negative').optional(),
+  packaging: z.string().trim().max(300).optional(),
+  loadingArrangements: z.string().trim().max(300).optional(),
+  pickupWindow: z.string().trim().max(200).optional(),
+  logisticsCoordination: z.string().trim().max(300).optional(),
+  notes: z.string().trim().max(500).optional(),
+  summaryNote: z.string().trim().max(500).optional()
 });
 
 const confirmDiscussionSchema = z.object({
-  termsSummary: z.string().trim().max(1000).optional()
+  termsSummary: z.string().trim().max(1000).optional(),
+  termsVersion: z.coerce.number().int().positive().optional()
 });
 
 const directOrderQualityAssaySchema = z.object({
@@ -231,6 +252,9 @@ const directOrderQualityAssaySchema = z.object({
   colorMaturityScore: z.coerce.number().int().min(1, 'Color maturity score must be 1-100').max(100, 'Color maturity score must be 1-100'),
   defectRatePercent: z.coerce.number().min(0, 'Defect rate percentage cannot be negative').max(100, 'Defect rate percentage cannot exceed 100%'),
   assayerRole: z.enum(['SELF_FPO', 'CERTIFIED_INSPECTOR']).optional().default('SELF_FPO'),
+  sizeUniformity: z.string().trim().max(200).optional(),
+  visualDefects: z.string().trim().max(300).optional(),
+  inspectorName: z.string().trim().max(120).optional(),
   photoUrls: z.array(z.string()).optional().default([]),
   inspectorNotes: z.string().trim().max(1000).optional()
 });
@@ -272,6 +296,7 @@ module.exports = {
   updateProduceListingSchema,
   respondDirectOrderSchema,
   createDiscussionMessageSchema,
+  proposeDiscussionTermsSchema,
   confirmDiscussionSchema,
   directOrderQualityAssaySchema,
   createDisputeSchema

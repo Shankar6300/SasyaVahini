@@ -23,7 +23,6 @@ import FarmerContributionsSection from '../../components/farmer/FarmerContributi
 import FarmerPickupsSection from '../../components/farmer/FarmerPickupsSection';
 import FarmerSettlementsSection from '../../components/farmer/FarmerSettlementsSection';
 import FarmerBuyerOrdersSection from '../../components/farmer/FarmerBuyerOrdersSection';
-import FarmerCreditSection from '../../components/farmer/FarmerCreditSection';
 import LanguageSelector from '../../components/LanguageSelector';
 import VoiceAssistant from '../../components/VoiceAssistant';
 import NotificationBell from '../../components/NotificationBell';
@@ -266,7 +265,6 @@ const FarmerDashboard = () => {
     { key: 'PROPOSALS',    label: t('farmer.proposals', 'Allocation Requests'),       icon: HandCoins, badge: proposalsCount },
     { key: 'EARNINGS',     label: t('farmer.earnings', 'Earnings'),                  icon: TrendingUp },
     { key: 'SETTLEMENTS',  label: t('farmer.settlementsNav', 'FPO Settlements'),       icon: Receipt },
-    { key: 'CREDIT',       label: t('farmer.creditScoreNav', 'Credit Score & Loans'), icon: ShieldCheck },
     { key: 'CONTRIBUTIONS', label: t('farmer.fpoContributions', 'FPO Contributions'), icon: Handshake, badge: pendingContributionsCount },
     { key: 'PICKUPS',      label: t('farmer.pickups', 'Produce Pickups'),             icon: Truck,     badge: pickupsCount },
     { key: 'FPO_DIRECTORY', label: t('farmer.fpoDirectory', 'FPO Directory / Join'), icon: Building, badge: membershipInvites.length },
@@ -791,7 +789,6 @@ const FarmerDashboard = () => {
           {activeSection === 'PROPOSALS'  && <AllocationConsentSection onAllocationStatusChanged={fetchFarmerData} />}
           {activeSection === 'EARNINGS'   && <FarmerEarningsSection />}
           {activeSection === 'SETTLEMENTS' && <FarmerSettlementsSection />}
-          {activeSection === 'CREDIT'      && <FarmerCreditSection />}
           {activeSection === 'CONTRIBUTIONS' && (
             <FarmerContributionsSection
               user={user}

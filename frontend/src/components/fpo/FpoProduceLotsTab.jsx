@@ -392,6 +392,18 @@ const FpoProduceLotsTab = ({ fpoProfile, onNavigateToAggregation }) => {
         lotId={selectedLotIdForCert}
       />
 
+      {/* Lot Governance Dispute Modal */}
+      <DisputeModal
+        isOpen={disputeModalOpen}
+        onClose={() => {
+          setDisputeModalOpen(false);
+          setSelectedLotForDispute(null);
+        }}
+        lotId={selectedLotForDispute?.id}
+        title={`Raise Dispute on Lot ${selectedLotForDispute?.lotNumber || selectedLotForDispute?.cropName || ''}`}
+        onDisputeCreated={fetchLots}
+      />
+
     </div>
   );
 };

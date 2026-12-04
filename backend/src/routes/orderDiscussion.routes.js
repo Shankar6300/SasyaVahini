@@ -11,11 +11,13 @@ const { authenticate } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
 const {
   createDiscussionMessageSchema,
+  proposeDiscussionTermsSchema,
   confirmDiscussionSchema
 } = require('../schemas/farmer.schema');
 
 router.get('/:orderId/discussion', authenticate, discussionController.getDiscussion);
 router.post('/:orderId/discussion', authenticate, validate(createDiscussionMessageSchema), discussionController.postDiscussionMessage);
+router.post('/:orderId/discussion/propose', authenticate, validate(proposeDiscussionTermsSchema), discussionController.proposeDiscussionTerms);
 router.post('/:orderId/discussion/confirm', authenticate, validate(confirmDiscussionSchema), discussionController.confirmDiscussion);
 
 module.exports = router;

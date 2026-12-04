@@ -61,7 +61,10 @@ const FarmerQualityAssayModal = ({ isOpen, onClose, order, onAssayRecorded }) =>
     lockedPrice = listing.gradeCPrice ? Number(listing.gradeCPrice) : Math.round(basePrice * 0.78 * 100) / 100;
   }
 
-  const isEscrowLocked = ['ESCROW_HELD', 'PICKUP_RELEASED', 'COMPLETED'].includes(order.escrowStatus);
+  const isEscrowLocked = ['ESCROW_HELD', 'PICKUP_RELEASED', 'COMPLETED'].includes(order.escrowStatus)
+    || ['ESCROW_FUNDED', 'DELIVERY_PARTNER_REQUESTED', 'DRIVER_ASSIGNED', 'PICKUP_SCHEDULED', 'PICKED_UP', 'IN_TRANSIT', 'REACHED_DELIVERY_LOCATION', 'DELIVERED', 'COMPLETED'].includes(order.status);
+  const orderQtyKg = Number(order.quantityKg ?? order.requestedQtyKg ?? order.agreedQuantityKg ?? 0);
+  const displayOrderRef = order.directOrderNumber || order.requestNumber || `#${(order.id || '').slice(0, 8)}`;
 
   const handleAddPhoto = () => {
     if (photoInput.trim() && photoUrls.length < 4) {
@@ -101,7 +104,12 @@ const FarmerQualityAssayModal = ({ isOpen, onClose, order, onAssayRecorded }) =>
         setSuccess('');
       }, 1600);
     } catch (err) {
-      setError(err.response?.data?.error?.message || err.response?.data?.message || err.message || 'Failed to record quality assay');
+      const rawMsg = err.response?.data?.error?.message || err.response?.data?.message || err.message || 'Failed to record quality assay';
+      if (err.status === 403 || /requires role:\s*FARMER/i.test(rawMsg)) {
+        setError('Session role changed to another portal (Buyer/Logistics/FPO) from another tab in this browser. Open Buyer/Logistics in an Incognito window or separate Chrome profile, and log back in as Farmer.');
+      } else {
+        setError(rawMsg);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -121,7 +129,7 @@ const FarmerQualityAssayModal = ({ isOpen, onClose, order, onAssayRecorded }) =>
                 {t('assay.farmGateTitle', 'Farm-Gate Quality Check & Certification')}
               </h3>
               <p className="text-white/80 text-xs">
-                {order.directOrderNumber || `#${order.id.slice(0, 8)}`} • {order.cropName || listing.cropName} ({order.quantityKg} kg)
+                {displayOrderRef} • {order.cropName || listing.cropName || 'Produce'} ({orderQtyKg} {order.unit || 'kg'})
               </p>
             </div>
           </div>
@@ -148,9 +156,19 @@ const FarmerQualityAssayModal = ({ isOpen, onClose, order, onAssayRecorded }) =>
           )}
 
           {error && (
-            <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-2 text-rose-800 text-xs">
-              <AlertCircle className="w-4 h-4 text-rose-600 flex-shrink-0 mt-0.5" />
-              <span>{error}</span>
+            <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl flex items-start justify-between gap-2 text-rose-800 text-xs">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-600 flex-shrink-0 mt-0.5" />
+                <span>{error}</span>
+              </div>
+              {error.includes('Session role changed') && (
+                <a
+                  href="/login"
+                  className="px-2.5 py-1 bg-rose-700 text-white rounded-lg font-bold whitespace-nowrap hover:bg-rose-800"
+                >
+                  Login as Farmer
+                </a>
+              )}
             </div>
           )}
 
@@ -302,7 +320,7 @@ const FarmerQualityAssayModal = ({ isOpen, onClose, order, onAssayRecorded }) =>
               <div className="text-right">
                 <p className="text-[11px] text-slate-500 font-semibold">Updated Total Value</p>
                 <p className="text-base font-black text-slate-800">
-                  ₹{(lockedPrice * (order.quantityKg || 0)).toLocaleString('en-IN')}
+                  ₹{Math.round(lockedPrice * orderQtyKg).toLocaleString('en-IN')}
                 </p>
               </div>
             </div>
