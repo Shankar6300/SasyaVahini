@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { useAuth } from './context/AuthContext';
 import Navbar from './components/Navbar';
@@ -38,9 +38,15 @@ function HomeRedirect() {
 }
 
 export default function App() {
+  const [logisticsNavOpen, setLogisticsNavOpen] = useState(false);
+
   return (
     <>
-      <Navbar />
+      <Navbar
+        logisticsNavOpen={logisticsNavOpen}
+        onToggleLogisticsNav={() => setLogisticsNavOpen((open) => !open)}
+        onCloseLogisticsNav={() => setLogisticsNavOpen(false)}
+      />
       <Routes>
         {/* Public Auth & Marketing */}
         <Route path="/"            element={<HomeRedirect />} />
@@ -111,7 +117,10 @@ export default function App() {
           path="/logistics/*"
           element={
             <ProtectedRoute roles={['LOGISTICS', 'ADMIN']}>
-              <LogisticsDashboard />
+              <LogisticsDashboard
+                navOpen={logisticsNavOpen}
+                onCloseNav={() => setLogisticsNavOpen(false)}
+              />
             </ProtectedRoute>
           }
         />

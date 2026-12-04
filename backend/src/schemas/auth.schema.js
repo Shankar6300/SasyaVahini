@@ -127,6 +127,15 @@ const otpRequestSchema = z.object({
   purpose: z.enum(['LOGIN', 'PHONE_VERIFY', 'PASSWORD_RESET']),
 });
 
+const emailOtpRequestSchema = z.object({
+  email: z.string().trim().toLowerCase().email(),
+});
+
+const emailOtpVerifySchema = z.object({
+  email: z.string().trim().toLowerCase().email(),
+  code: z.string().regex(/^\d{6}$/, 'Email verification code must be 6 digits'),
+});
+
 const otpVerifySchema = z.object({
   phone: z.string().regex(/^\+?[0-9]{10,15}$/),
   code: z.string().length(6),
@@ -143,6 +152,8 @@ module.exports = {
   loginSchema,
   refreshSchema,
   otpRequestSchema,
+  emailOtpRequestSchema,
+  emailOtpVerifySchema,
   otpVerifySchema,
   otpLoginSchema,
 };

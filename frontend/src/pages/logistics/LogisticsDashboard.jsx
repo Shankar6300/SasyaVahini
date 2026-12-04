@@ -6,7 +6,6 @@ import {
   RotateCw,
   Navigation,
   CheckCircle,
-  Layers,
   MapPin,
   ExternalLink,
   Thermometer,
@@ -51,20 +50,27 @@ import RouteMap from './RouteMap';
  *
  * Owner: Member 4
  */
-export default function LogisticsDashboard() {
+export default function LogisticsDashboard({ navOpen, onCloseNav }) {
   const location = useLocation();
-  const navigate = useNavigate();
 
   // Child view routing based on pathname
   const path = location.pathname;
   if (path.includes('/payments')) {
-    return <MainOperationsDashboard initialTab="payments" />;
+    return <MainOperationsDashboard initialTab="payments" navOpen={navOpen} onCloseNav={onCloseNav} />;
   }
   if (path.includes('/shipments')) {
-    return <ShipmentList />;
+    return (
+      <LogisticsShell activePage="shipments" navOpen={navOpen} onCloseNav={onCloseNav}>
+        <ShipmentList />
+      </LogisticsShell>
+    );
   }
   if (path.includes('/map')) {
-    return <RouteMap />;
+    return (
+      <LogisticsShell activePage="map" navOpen={navOpen} onCloseNav={onCloseNav}>
+        <RouteMap />
+      </LogisticsShell>
+    );
   }
   if (path.includes('/milestones')) {
     return <Navigate to={`/logistics/map${location.search}`} replace />;
@@ -72,10 +78,25 @@ export default function LogisticsDashboard() {
 
   // Otherwise, render main Logistics Operations Dashboard
   const tab = new URLSearchParams(location.search).get('tab');
-  return <MainOperationsDashboard initialTab={['operations', 'profile', 'payments'].includes(tab) ? tab : 'operations'} />;
+  return (
+    <MainOperationsDashboard
+      initialTab={['operations', 'profile', 'payments'].includes(tab) ? tab : 'operations'}
+      navOpen={navOpen}
+      onCloseNav={onCloseNav}
+    />
+  );
 }
 
-function MainOperationsDashboard({ initialTab = 'operations' }) {
+function LogisticsShell({ activePage, navOpen, onCloseNav, children }) {
+  return (
+    <div className="logistics-shell">
+      <LogisticsSubnav activePage={activePage} open={navOpen} onClose={onCloseNav} />
+      {children}
+    </div>
+  );
+}
+
+function MainOperationsDashboard({ initialTab = 'operations', navOpen, onCloseNav }) {
   const navigate = useNavigate();
   const { user } = useAuth();
 
@@ -463,8 +484,12 @@ function MainOperationsDashboard({ initialTab = 'operations' }) {
   };
 
   return (
-    <div className="main-content space-y-6">
-      {activeTab !== 'profile' && <LogisticsSubnav activePage={activeTab} />}
+    <LogisticsShell
+      activePage={activeTab === 'profile' ? 'operations' : activeTab}
+      navOpen={navOpen}
+      onCloseNav={onCloseNav}
+    >
+      <div className="main-content space-y-6">
 
       {activeTab === 'profile' && (
         <LogisticsProfileView
@@ -601,25 +626,6 @@ function MainOperationsDashboard({ initialTab = 'operations' }) {
                     Manage Documents
                   </button>
                 </div>
-              </div>
-            )}
-
-            {isVerified && (
-              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-950 flex items-center justify-between shadow-sm">
-                <div className="flex items-center gap-2.5">
-                  <div className="p-1.5 bg-emerald-100 text-emerald-800 rounded-lg">
-                    <CheckCircle size={18} />
-                  </div>
-                  <div>
-                    <span className="font-bold text-xs block">DoCA Verified Commercial Logistics Partner</span>
-                    <span className="text-[11px] text-emerald-800">
-                      Full statutory compliance active. You are authorized to accept farmer pickups across Maharashtra corridors.
-                    </span>
-                  </div>
-                </div>
-                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-200 text-emerald-900">
-                  ACTIVE PARTNER
-                </span>
               </div>
             )}
 
@@ -805,11 +811,6 @@ function MainOperationsDashboard({ initialTab = 'operations' }) {
               Visible to Buyer Compare & Farmer Dispatch
             </p>
           </div>
-          <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold ${
-            profile?.verificationStatus === 'VERIFIED' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
-          }`}>
-            {profile?.verificationStatus === 'VERIFIED' ? 'KYC VERIFIED' : 'KYC GATED'}
-          </span>
         </div>
 
         <div className="card p-4 rounded-xl bg-white border flex items-center justify-between" style={{ borderColor: 'var(--color-border)' }}>
@@ -848,7 +849,7 @@ function MainOperationsDashboard({ initialTab = 'operations' }) {
         </div>
       </div>
 
-      {/* ─── Dark Header with CVRP Badge ───────────────────────────────────── */}
+      {/* ─── Logistics dashboard heading ───────────────────────────────────── */}
       <div
         className="logistics-header rounded-xl text-white shadow-lg"
         style={{
@@ -859,15 +860,15 @@ function MainOperationsDashboard({ initialTab = 'operations' }) {
         <div className="logistics-header-content">
           <div className="logistics-header-meta">
             <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-500 text-gray-950 flex items-center gap-1">
-              <Layers size={13} /> CVRP v2.0
+              <Truck size={13} /> Fleet Operations
             </span>
-            <span className="text-xs" style={{ color: '#D1D5DB' }}>OR-Tools + OSRM Multi-Stop Fleet Engine</span>
+            <span className="text-xs" style={{ color: '#D1D5DB' }}>Your deliveries, all in one place</span>
           </div>
           <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight" style={{ color: '#FFFFFF' }}>
-            Logistics & Fleet Operations Control
+            Logistics Dashboard
           </h1>
           <p className="text-sm mt-1" style={{ color: '#D1D5DB' }}>
-            Real-time multi-farmer pickup aggregation, capacity optimization, and cold-chain monitoring.
+            Manage pickup requests, assign vehicles, and track deliveries from farm to buyer.
           </p>
         </div>
 
@@ -2133,6 +2134,7 @@ function MainOperationsDashboard({ initialTab = 'operations' }) {
           setTimeout(() => setSuccessMessage(null), 5000);
         }}
       />
-    </div>
+      </div>
+    </LogisticsShell>
   );
 }

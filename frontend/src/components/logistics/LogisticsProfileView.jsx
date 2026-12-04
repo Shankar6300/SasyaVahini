@@ -197,29 +197,7 @@ export default function LogisticsProfileView({
   const getStatusBanner = () => {
     const status = profile?.verificationStatus || 'PENDING';
     if (status === 'VERIFIED') {
-      return (
-        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-emerald-100 rounded-lg text-emerald-800">
-              <CheckCircle size={22} />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h4 className="font-bold text-sm text-emerald-950">DoCA Verified Logistics Partner</h4>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-200 text-emerald-900">
-                  STATUTORY COMPLIANT
-                </span>
-              </div>
-              <p className="text-xs text-emerald-800 mt-0.5">
-                Authorized for interstate and district-level agricultural freight transit under Indian Motor Vehicle Rules.
-              </p>
-            </div>
-          </div>
-          <span className="text-xs font-semibold text-emerald-900 bg-white px-3 py-1.5 rounded-lg border border-emerald-300 shadow-sm">
-            Audit ID: {profile?.id?.slice(0, 8).toUpperCase() || 'DOCA-7701'}
-          </span>
-        </div>
-      );
+      return null;
     }
 
     if (status === 'REJECTED') {
@@ -303,6 +281,11 @@ export default function LogisticsProfileView({
                 }`}>
                   {isOrganization ? '🏢 FLEET OPERATOR (ORGANIZATION)' : isDriver ? '🪪 INDIVIDUAL DRIVER' : '🚚 VEHICLE OWNER'}
                 </span>
+                {profile?.verificationStatus === 'VERIFIED' && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                    <CheckCircle size={12} /> Verified
+                  </span>
+                )}
               </div>
               <p className="text-xs text-secondary mt-1 flex flex-wrap items-center gap-3">
                 <span className="flex items-center gap-1"><Mail size={12} /> {user?.email}</span>

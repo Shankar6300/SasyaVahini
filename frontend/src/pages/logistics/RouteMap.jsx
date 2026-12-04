@@ -1,9 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { useSearchParams, Link } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import {
   MapPin,
   Truck,
-  Package,
   Thermometer,
   Clock,
   Navigation,
@@ -25,7 +24,6 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import logisticsApi from '../../services/logisticsApi';
 import LiveMap from '../../components/logistics/LiveMap';
-import LogisticsSubnav from '../../components/logistics/LogisticsSubnav';
 import DisputeModal from '../../components/logistics/DisputeModal';
 
 const DEVIATION_REASONS = [
@@ -50,7 +48,6 @@ export default function RouteMap() {
   const isBuyer = user?.role === 'BUYER';
   const isDriverOrAdmin = !user || user?.role === 'LOGISTICS' || user?.role === 'ADMIN' || user?.role === 'TRANSPORTER';
 
-  const [loading, setLoading] = useState(true);
   const [trackingData, setTrackingData] = useState(null);
   const [fleetVehicles, setFleetVehicles] = useState([]);
   const [shipmentId, setShipmentId] = useState(queryShipmentId || '');
@@ -92,7 +89,6 @@ export default function RouteMap() {
 
   const fetchTracking = async () => {
     try {
-      setLoading(true);
       try {
         const vehicles = await logisticsApi.getVehicles();
         setFleetVehicles(Array.isArray(vehicles) ? vehicles : []);
@@ -167,8 +163,6 @@ export default function RouteMap() {
       if (logisticsApi.PREVIEW_ROUTES && logisticsApi.PREVIEW_ROUTES.length > 0) {
         setRoutes(logisticsApi.PREVIEW_ROUTES);
       }
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -410,47 +404,6 @@ export default function RouteMap() {
 
   return (
     <div className="main-content space-y-6">
-      <LogisticsSubnav activePage="map" />
-      {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h1 className="heading-2 flex items-center gap-2">
-            <Navigation size={24} style={{ color: 'var(--color-primary)' }} />
-            Multi-Route Navigation & Live Tracking
-          </h1>
-          <p className="text-secondary text-sm">
-            Tracking {trackingData?.trackingNumber || shipmentId} — Google Maps-style live navigation, route comparison & telemetry.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          <Link
-            to="/logistics/shipments"
-            className="btn btn-secondary text-xs flex items-center gap-1.5 font-bold text-emerald-800 bg-emerald-50 border-emerald-300 hover:bg-emerald-100"
-          >
-            <Package size={13} /> Shipment Dispatch Center
-          </Link>
-          <button
-            type="button"
-            onClick={() => setShowDisputeModal(true)}
-            className="btn btn-secondary text-xs text-rose-700 border-rose-300 hover:bg-rose-50 flex items-center gap-1.5 font-bold"
-          >
-            <ShieldAlert size={13} /> Report Gate / Delivery Issue
-          </button>
-          <span className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-            <span className="w-2 h-2 rounded-full bg-emerald-500" /> Live Tracking Active
-          </span>
-          <button
-            type="button"
-            onClick={fetchTracking}
-            className="btn btn-secondary text-xs flex items-center gap-1"
-            title="Refresh route telemetry"
-          >
-            <RotateCw size={13} className={loading ? 'animate-spin' : ''} /> Refresh
-          </button>
-        </div>
-      </div>
-
       {/* Buyer Delivery OTP Banner (Visible to buyer only) */}
       {isBuyer && (
         <div className="card p-4 rounded-xl bg-gradient-to-r from-emerald-50 via-teal-50 to-blue-50 border border-emerald-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">

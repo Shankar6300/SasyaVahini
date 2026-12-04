@@ -15,6 +15,7 @@
 const config = require('../config/logistics.config');
 const { haversineKm, estimatedRoadKm, validateCoordinates } = require('../utils/geo');
 const logger = require('../utils/logger');
+const { ValidationError } = require('../utils/errors');
 
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24-hour TTL for real road geometries
 const MAX_CACHE_SIZE = 500;
@@ -596,11 +597,34 @@ class RoutingService {
    * Fast quote querying the Python microservice /routes/quick-quote (2 s timeout)
    * with fallback to OSRM and Haversine.
    */
-  async getQuickQuote({ originLat, originLng, destLat, destLng, weightKg = 10, isPerishable = false, vehicleType = 'PARCEL_SHARED' }) {
-    const lat1 = Number(originLat);
-    const lon1 = Number(originLng);
-    const lat2 = Number(destLat);
-    const lon2 = Number(destLng);
+  async getQuickQuote({
+    originLat,
+    originLng,
+    destLat,
+    destLng,
+    originPincode,
+    originDistrict,
+    destPincode,
+    destDistrict,
+    weightKg = 10,
+    isPerishable = false,
+    vehicleType = 'PARCEL_SHARED',
+  }) {
+    const toOptionalNumber = (value) => (
+      value === null || value === undefined || value === '' ? null : Number(value)
+    );
+    const lat1 = toOptionalNumber(originLat);
+    const lon1 = toOptionalNumber(originLng);
+    const lat2 = toOptionalNumber(destLat);
+    const lon2 = toOptionalNumber(destLng);
+    const hasOriginCoordinates = Number.isFinite(lat1) && Number.isFinite(lon1);
+    const hasDestinationCoordinates = Number.isFinite(lat2) && Number.isFinite(lon2);
+    const hasOriginLocation = Boolean(originPincode || originDistrict);
+    const hasDestinationLocation = Boolean(destPincode || destDistrict);
+
+    if ((!hasOriginCoordinates && !hasOriginLocation) || (!hasDestinationCoordinates && !hasDestinationLocation)) {
+      throw new ValidationError('Provide GPS coordinates or a pincode/district for both route endpoints.');
+    }
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 2000);
@@ -614,6 +638,10 @@ class RoutingService {
           originLng: lon1,
           destLat: lat2,
           destLng: lon2,
+          originPincode,
+          originDistrict,
+          destPincode,
+          destDistrict,
           weightKg,
           isPerishable,
           vehicleType,
@@ -630,6 +658,12 @@ class RoutingService {
       });
     } finally {
       clearTimeout(timer);
+    }
+
+    if (!hasOriginCoordinates || !hasDestinationCoordinates) {
+      throw new ValidationError(
+        'The routing service could not resolve the supplied pincode/district. Provide GPS coordinates or retry when routing is available.',
+      );
     }
 
     // Local fallback: try OSRM multi-route or Haversine

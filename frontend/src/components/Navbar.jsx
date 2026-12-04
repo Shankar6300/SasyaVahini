@@ -1,5 +1,5 @@
 import React from 'react';
-import { Link, NavLink } from 'react-router-dom';
+import { Link, NavLink, useLocation } from 'react-router-dom';
 import { Leaf, LogOut, Menu, X, UserCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../context/AuthContext';
@@ -8,9 +8,14 @@ import LanguageSelector from './LanguageSelector';
 import NotificationBell from './NotificationBell';
 import { useState } from 'react';
 
-export default function Navbar() {
+export default function Navbar({
+  logisticsNavOpen = false,
+  onToggleLogisticsNav,
+  onCloseLogisticsNav,
+}) {
   const { user, isAuthenticated, logout } = useAuth();
   const { t } = useTranslation();
+  const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
   const ROLE_NAV = {
     FARMER: [
@@ -28,12 +33,7 @@ export default function Navbar() {
       { label: t('nav.priceDiscovery', 'AI Price Intelligence'), to: '/market-intelligence' },
       { label: t('buyer.browse', 'Marketplace'), to: '/buyer' },
     ],
-    LOGISTICS: [
-      { label: t('nav.dashboard', 'Operations'), to: '/logistics' },
-      { label: 'Dispatch Center', to: '/logistics/shipments' },
-      { label: 'Route Map', to: '/logistics/map' },
-      { label: 'Payments', to: '/logistics/payments' },
-    ],
+    LOGISTICS: [],
     ADMIN: [
       { label: t('nav.dashboard', 'Admin Center'), to: '/admin' },
       { label: t('nav.marketIntelligence', 'Market Intelligence'), to: '/market-intelligence' },
@@ -42,6 +42,8 @@ export default function Navbar() {
   };
 
   const navItems = isAuthenticated && user?.role ? ROLE_NAV[user.role] ?? [] : [];
+  const isLogisticsPortal = isAuthenticated && location.pathname.startsWith('/logistics');
+  const showPrimaryNav = !isAuthenticated || (!isLogisticsPortal && navItems.length > 0);
 
   return (
     <nav className="nav shadow-sm" role="navigation" aria-label="Main navigation">
@@ -53,34 +55,35 @@ export default function Navbar() {
         </Link>
 
         {/* Desktop nav links */}
-        <ul
+        {showPrimaryNav && (
+          <ul
             className={`nav-links${mobileOpen ? ' mobile-open' : ''}`}
             aria-label="Navigation links"
             onClick={() => setMobileOpen(false)}
           >
             {!isAuthenticated ? (
-            <>
-              <li>
-                <NavLink to="/" className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`} end>
-                  {t('nav.home', 'Home')}
-                </NavLink>
-              </li>
-              <li>
-                <NavLink to="/login" className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}>
-                  🌾 {t('nav.farmerPortal', 'Farmer Portal')}
-                </NavLink>
-              </li>
-              <li>
-                <NavLink to="/buyer/login" className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}>
-                  🛒 {t('nav.buyerPortal', 'Buyer Portal')}
-                </NavLink>
-              </li>
-              <li>
-                <NavLink to="/logistics/login" className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}>
-                  🚚 {t('nav.logisticsPortal', 'Logistics Portal')}
-                </NavLink>
-              </li>
-            </>
+              <>
+                <li>
+                  <NavLink to="/" className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`} end>
+                    {t('nav.home', 'Home')}
+                  </NavLink>
+                </li>
+                <li>
+                  <NavLink to="/login" className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}>
+                    🌾 {t('nav.farmerPortal', 'Farmer Portal')}
+                  </NavLink>
+                </li>
+                <li>
+                  <NavLink to="/buyer/login" className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}>
+                    🛒 {t('nav.buyerPortal', 'Buyer Portal')}
+                  </NavLink>
+                </li>
+                <li>
+                  <NavLink to="/logistics/login" className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}>
+                    🚚 {t('nav.logisticsPortal', 'Logistics Portal')}
+                  </NavLink>
+                </li>
+              </>
             ) : (
               navItems.map((item) => (
                 <li key={item.to + item.label}>
@@ -91,6 +94,7 @@ export default function Navbar() {
               ))
             )}
           </ul>
+        )}
 
         {/* Actions */}
         <div className="nav-actions">
@@ -100,7 +104,12 @@ export default function Navbar() {
           {isAuthenticated && user?.role === 'LOGISTICS' && (
             <>
               <NotificationBell />
-              <Link to="/logistics?tab=profile" className="nav-logistics-profile" aria-label="Open logistics profile">
+              <Link
+                to="/logistics?tab=profile"
+                className="nav-logistics-profile"
+                aria-label="Open logistics profile"
+                onClick={onCloseLogisticsNav}
+              >
                 <UserCircle size={30} />
                 <span className="nav-logistics-identity">
                   <strong>{user?.name || 'Logistics Partner'}</strong>
@@ -144,14 +153,24 @@ export default function Navbar() {
           )}
 
           {/* Mobile hamburger */}
-          <button
-            className="btn btn-ghost btn-sm btn-icon md:hidden"
-            id="mobile-menu-btn"
-            aria-label="Toggle mobile menu"
-            onClick={() => setMobileOpen((o) => !o)}
-          >
-            {mobileOpen ? <X size={20} /> : <Menu size={20} />}
-          </button>
+          {(showPrimaryNav || isLogisticsPortal) && (
+            <button
+              className="btn btn-ghost btn-sm btn-icon md:hidden"
+              id="mobile-menu-btn"
+              aria-label={
+                isLogisticsPortal
+                  ? logisticsNavOpen ? 'Close logistics navigation' : 'Open logistics navigation'
+                  : 'Toggle mobile menu'
+              }
+              aria-expanded={isLogisticsPortal ? logisticsNavOpen : mobileOpen}
+              onClick={() => {
+                if (isLogisticsPortal) onToggleLogisticsNav?.();
+                else setMobileOpen((open) => !open);
+              }}
+            >
+              {(isLogisticsPortal ? logisticsNavOpen : mobileOpen) ? <X size={20} /> : <Menu size={20} />}
+            </button>
+          )}
         </div>
       </div>
     </nav>

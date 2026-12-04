@@ -110,7 +110,7 @@ function toDriverView(shipment) {
     ),
     estimatedMinutes: shipment.estimatedMinutes,
     scheduledPickupAt: shipment.scheduledPickupAt || null,
-    driverPayoutRs: shipment.driverPayoutRs || shipment.payout?.legPayoutRs || null,
+    driverPayoutRs: shipment.driverPayoutRs ?? shipment.payout?.legPayoutRs ?? null,
     rateSource: shipment.rateSource || 'ADMIN_PLATFORM_CONFIG',
     coordinatesShielded: isMaskedOffer,
     currentLocation: shipment.currentLocation || null,
@@ -145,7 +145,7 @@ function toDriverView(shipment) {
       driverPhone: shipment.driverPhone,
     },
     payout: {
-      legPayoutRs: shipment.driverPayoutRs || shipment.legPayoutRs || null,
+      legPayoutRs: shipment.driverPayoutRs ?? shipment.legPayoutRs ?? null,
       plannedFuelLitres: shipment.plannedFuelLitres || null,
       fuelCostRs: shipment.plannedCostRs || null,
     },

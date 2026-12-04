@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Leaf,
   Truck,
@@ -10,7 +10,6 @@ import {
   FileText,
   ShieldCheck,
   Thermometer,
-  Phone,
   CreditCard,
   Camera,
   AlertCircle,
@@ -23,14 +22,17 @@ import Alert from '../components/Alert';
 import LanguageSelector from '../components/LanguageSelector';
 import VoiceInput from '../components/VoiceInput';
 import BuyerTypeSelector from '../components/buyer/BuyerTypeSelector';
+import AuthLayout from '../components/buyer/AuthLayout';
 import '../styles/buyer-auth.css';
 
 export default function RegisterPage() {
-  const { register } = useAuth();
+  const { register, requestEmailOtp, verifyEmailOtp } = useAuth();
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
-  const presetRole = searchParams.get('role');
+  const presetRole = searchParams.get('role')
+    || (location.pathname === '/logistics/register' ? 'LOGISTICS' : null);
 
   const ROLES = [
     { value: 'FARMER',    label: t('roles.farmer', 'Farmer'),    emoji: '🌾', desc: t('roles.farmerDesc', 'I grow and sell produce') },
@@ -141,17 +143,16 @@ export default function RegisterPage() {
     taxDocUrl: '',
   });
 
-  // Mobile OTP verification state
-  const [otpSent, setOtpSent] = useState(false);
-  const [otpCode, setOtpCode] = useState('');
-  const [otpVerified, setOtpVerified] = useState(false);
-  const [otpError, setOtpError] = useState('');
-
   const [errors, setErrors] = useState({});
   const [buyerSubtype, setBuyerSubtype] = useState('consumer');
   const [apiError, setApiError] = useState('');
   const [success, setSuccess] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [emailRegistrationStarted, setEmailRegistrationStarted] = useState(false);
+  const [emailOtpSent, setEmailOtpSent] = useState(false);
+  const [emailOtp, setEmailOtp] = useState('');
+  const [emailOtpLoading, setEmailOtpLoading] = useState(false);
+  const [emailOtpError, setEmailOtpError] = useState('');
 
   // File upload simulation / Base64 converter
   const handleFileUpload = (fieldName, file) => {
@@ -174,22 +175,40 @@ export default function RegisterPage() {
     });
   };
 
-  const handleSendOtp = () => {
-    if (!form.phone || form.phone.length < 10) {
-      setOtpError('Please enter a valid mobile number first.');
-      return;
+  const handleSendEmailOtp = async () => {
+    setEmailOtpLoading(true);
+    setEmailOtpError('');
+    try {
+      const result = await requestEmailOtp(form.email.trim().toLowerCase());
+      if (result.verified) {
+        setEmailRegistrationStarted(false);
+        setSuccess(true);
+        return;
+      }
+      setEmailOtpSent(true);
+      setEmailOtp(result.devCode || '');
+    } catch (err) {
+      setEmailOtpError(err.message || 'Unable to send email verification code.');
+    } finally {
+      setEmailOtpLoading(false);
     }
-    setOtpSent(true);
-    setOtpCode('492810'); // Auto-fill sample test OTP for frictionless experience
-    setOtpError('');
   };
 
-  const handleVerifyOtp = () => {
-    if (otpCode === '492810' || otpCode.length === 6) {
-      setOtpVerified(true);
-      setOtpError('');
-    } else {
-      setOtpError('Invalid OTP. Please enter 492810');
+  const handleVerifyEmailOtp = async () => {
+    if (!/^\d{6}$/.test(emailOtp)) {
+      setEmailOtpError('Enter the 6-digit code sent to your email.');
+      return;
+    }
+    setEmailOtpLoading(true);
+    setEmailOtpError('');
+    try {
+      await verifyEmailOtp(form.email.trim().toLowerCase(), emailOtp);
+      setEmailRegistrationStarted(false);
+      setSuccess(true);
+    } catch (err) {
+      setEmailOtpError(err.message || 'Email verification failed.');
+    } finally {
+      setEmailOtpLoading(false);
     }
   };
 
@@ -225,6 +244,7 @@ export default function RegisterPage() {
   };
 
   const handleChange = (e) => {
+    if (emailRegistrationStarted) return;
     const { name, value, type, checked } = e.target;
     setForm((f) => ({ ...f, [name]: type === 'checkbox' ? checked : value }));
     if (errors[name]) setErrors((e2) => ({ ...e2, [name]: '' }));
@@ -232,12 +252,14 @@ export default function RegisterPage() {
   };
 
   const handleRoleSelect = (role) => {
+    if (emailRegistrationStarted) return;
     setForm((f) => ({ ...f, role }));
     if (errors.role) setErrors((e2) => ({ ...e2, role: '' }));
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (emailRegistrationStarted) return;
     const errs = validate();
     if (Object.keys(errs).length) {
       setErrors(errs);
@@ -369,7 +391,12 @@ export default function RegisterPage() {
       }
 
       await register(payload);
-      setSuccess(true);
+      if (form.role === 'LOGISTICS') {
+        setEmailRegistrationStarted(true);
+        await handleSendEmailOtp();
+      } else {
+        setSuccess(true);
+      }
     } catch (err) {
       setApiError(err.message || t('auth.registerFailed', 'Registration failed. Please try again.'));
     } finally {
@@ -377,10 +404,11 @@ export default function RegisterPage() {
     }
   };
 
+  const isLogistics = form.role === 'LOGISTICS';
+
   if (success) {
-    return (
-      <div className="auth-page">
-        <div className="auth-card" style={{ textAlign: 'center', maxWidth: 560 }}>
+    const successCard = (
+      <div className={isLogistics ? 'buyer-form-card logistics-register-card' : 'auth-card'} style={{ textAlign: 'center', maxWidth: 560 }}>
           <div style={{ fontSize: 52, marginBottom: 'var(--space-4)' }}>🎉</div>
           <h1 className="auth-title">
             {form.role === 'LOGISTICS' ? 'Transport Partner Onboarding Submitted!' : t('auth.accountCreated', 'Account Created!')}
@@ -418,37 +446,100 @@ export default function RegisterPage() {
               {form.role === 'BUYER' ? 'Sign In to Buyer Portal' : form.role === 'LOGISTICS' ? 'Sign In to Fleet Center' : t('auth.goToLogin', 'Go to Sign In')}
             </Button>
           </div>
-        </div>
       </div>
+    );
+    if (isLogistics) {
+      return (
+        <AuthLayout
+          brandVariant="logistics"
+          title="Registration submitted"
+          subtitle="Your transport partner account is ready for verification."
+          className="logistics-auth-layout logistics-register-layout"
+        >
+          {successCard}
+        </AuthLayout>
+      );
+    }
+    return <div className="auth-page">{successCard}</div>;
+  }
+
+  if (emailRegistrationStarted) {
+    return (
+      <AuthLayout
+        brandVariant="logistics"
+        title="Verify your email"
+        subtitle="Enter the code sent to your email to finish logistics registration."
+        className="logistics-auth-layout"
+      >
+        <div className="buyer-form-card logistics-register-card">
+          <div className="flex justify-end mb-4">
+            <LanguageSelector />
+          </div>
+          <p className="buyer-form-subtitle logistics-email-destination">
+            A 6-digit code was sent to <strong>{form.email}</strong>. Logistics sign-in is unavailable until your email is verified.
+          </p>
+          {emailOtpError && <Alert variant="error" className="mb-4">{emailOtpError}</Alert>}
+          {emailOtpSent && (
+            <div className="space-y-3">
+              <FormField
+                id="reg-email-otp"
+                label="Email verification code"
+                name="emailOtp"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                required
+                value={emailOtp}
+                onChange={(e) => setEmailOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="6-digit code"
+              />
+              <Button
+                type="button"
+                variant="primary"
+                fullWidth
+                loading={emailOtpLoading}
+                disabled={emailOtpLoading}
+                onClick={handleVerifyEmailOtp}
+              >
+                Verify email
+              </Button>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={handleSendEmailOtp}
+            disabled={emailOtpLoading}
+            className="mt-4 w-full text-sm font-bold text-emerald-800 underline disabled:opacity-60"
+          >
+            {emailOtpLoading ? 'Please wait...' : emailOtpSent ? 'Resend code' : 'Send verification code'}
+          </button>
+        </div>
+      </AuthLayout>
     );
   }
 
-  const isLogistics = form.role === 'LOGISTICS';
-
-  return (
-    <div className="auth-page" style={{ alignItems: 'flex-start', paddingTop: 'var(--space-8)', paddingBottom: 'var(--space-12)' }}>
-      <div className="auth-card relative" style={{ maxWidth: isLogistics ? 560 : 520, width: '100%', transition: 'all 0.3s ease' }}>
+  const registrationCard = (
+    <div
+      className={isLogistics ? 'buyer-form-card logistics-register-card' : 'auth-card relative'}
+      style={isLogistics ? undefined : { maxWidth: 520, width: '100%', transition: 'all 0.3s ease' }}
+    >
         {/* Language selector in top-right */}
         <div className="flex justify-end mb-3">
           <LanguageSelector />
         </div>
 
-        {/* Logo */}
-        <div className="auth-logo">
-          <Leaf size={28} color="#07875B" strokeWidth={2.5} />
-          <span style={{ fontFamily: 'var(--font-display)', fontSize: 'var(--text-xl)', fontWeight: 700, color: 'var(--color-primary)' }}>
-            SasyaVahini
-          </span>
-        </div>
-
-        <h1 className="auth-title">
-          {isLogistics ? 'Transport Partner & Fleet Registration' : t('auth.registerTitle', 'Create your account')}
-        </h1>
-        <p className="auth-subtitle">
-          {isLogistics
-            ? 'Register as an individual driver, vehicle owner, or transport fleet company.'
-            : t('auth.registerSubtitle', 'Join the platform and start trading fairly')}
-        </p>
+        {!isLogistics && (
+          <>
+            <div className="auth-logo">
+              <Leaf size={28} color="#07875B" strokeWidth={2.5} />
+              <span style={{ fontFamily: 'var(--font-display)', fontSize: 'var(--text-xl)', fontWeight: 700, color: 'var(--color-primary)' }}>
+                SasyaVahini
+              </span>
+            </div>
+            <h1 className="auth-title">{t('auth.registerTitle', 'Create your account')}</h1>
+            <p className="auth-subtitle">{t('auth.registerSubtitle', 'Join the platform and start trading fairly')}</p>
+          </>
+        )}
 
         {apiError && <Alert variant="error" className="mb-6">{apiError}</Alert>}
 
@@ -605,69 +696,30 @@ export default function RegisterPage() {
               />
             </div>
 
-            {/* Mobile Number & OTP Verification with Voice Support */}
-            <div className="p-3.5 rounded-xl border border-gray-200 bg-gray-50/50 space-y-2">
-              <div className="flex flex-col sm:flex-row sm:items-end gap-2.5">
-                <div className="flex-1">
-                  <FormField
-                    id="reg-phone"
-                    label={t('auth.phone', 'Mobile Number for OTP Verification *')}
-                    name="phone"
-                    type="tel"
-                    required
-                    value={form.phone}
-                    onChange={handleChange}
-                    error={errors.phone}
-                    placeholder="+919876543210"
-                    hint="Active mobile number used for driver dispatch alerts & SMS OTP"
-                  />
-                </div>
-                <div className="flex items-center gap-2 pb-1">
-                  <VoiceInput
-                    onResult={(transcript) => {
-                      const cleaned = transcript.replace(/[^0-9+]/g, '');
-                      setForm(f => ({ ...f, phone: cleaned || transcript }));
-                    }}
-                    title={t('auth.speakPhoneNumber', 'Speak your phone number')}
-                  />
-                  {!otpVerified ? (
-                    <button
-                      type="button"
-                      onClick={handleSendOtp}
-                      className="px-3.5 py-2 text-xs font-bold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 whitespace-nowrap"
-                    >
-                      {otpSent ? 'Resend OTP' : 'Send OTP'}
-                    </button>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 px-3 py-2 text-xs font-bold text-emerald-800 bg-emerald-100 rounded-lg whitespace-nowrap">
-                      <CheckCircle size={14} /> Mobile Verified
-                    </span>
-                  )}
-                </div>
+            <div className="flex items-end gap-2">
+              <div className="flex-1">
+                <FormField
+                  id="reg-phone"
+                  label={t('auth.phone', 'Mobile number *')}
+                  name="phone"
+                  type="tel"
+                  autoComplete="tel"
+                  required
+                  value={form.phone}
+                  onChange={handleChange}
+                  error={errors.phone}
+                  placeholder="+919876543210"
+                  hint={isLogistics ? 'Required for driver dispatch and operational contact.' : undefined}
+                />
               </div>
-
-              {otpSent && !otpVerified && (
-                <div className="p-2.5 bg-emerald-50 rounded-lg border border-emerald-200 flex items-center gap-2 text-xs">
-                  <span className="text-emerald-800 font-medium">Enter 6-digit OTP:</span>
-                  <input
-                    type="text"
-                    value={otpCode}
-                    onChange={(e) => setOtpCode(e.target.value)}
-                    maxLength={6}
-                    className="w-28 px-2 py-1 text-center font-mono font-bold tracking-widest text-sm bg-white border rounded"
-                    placeholder="492810"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleVerifyOtp}
-                    className="px-3 py-1 bg-emerald-700 text-white font-bold rounded text-xs hover:bg-emerald-800"
-                  >
-                    Verify
-                  </button>
-                  <span className="text-secondary text-[11px]">(Demo code: 492810)</span>
-                </div>
-              )}
-              {otpError && <p className="text-xs text-red-600 font-medium">{otpError}</p>}
+              <VoiceInput
+                onResult={(transcript) => {
+                  if (emailRegistrationStarted) return;
+                  const cleaned = transcript.replace(/[^0-9+]/g, '');
+                  setForm((f) => ({ ...f, phone: cleaned || transcript }));
+                }}
+                title={t('auth.speakPhoneNumber', 'Speak your phone number')}
+              />
             </div>
 
             <FormField
@@ -886,21 +938,46 @@ export default function RegisterPage() {
             variant="primary"
             fullWidth
             loading={loading}
-            disabled={loading}
+            disabled={loading || emailRegistrationStarted}
             className="mt-6"
             id="register-submit-btn"
           >
-            {isLogistics ? 'Complete Transport Partner Registration' : t('auth.createAccount', 'Create Account')}
+            {emailRegistrationStarted
+              ? 'Verify email to continue'
+              : isLogistics
+                ? 'Complete Transport Partner Registration'
+                : t('auth.createAccount', 'Create Account')}
           </Button>
         </form>
 
         <p style={{ textAlign: 'center', marginTop: 'var(--space-6)', fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)' }}>
           {t('auth.alreadyHaveAccount', 'Already have an account?')}{' '}
-          <Link to="/login" style={{ color: 'var(--color-primary)', fontWeight: 600 }}>
+          <Link
+            to={isLogistics ? '/logistics/login' : form.role === 'BUYER' ? '/buyer/login' : '/login'}
+            style={{ color: 'var(--color-primary)', fontWeight: 600 }}
+          >
             {t('auth.signIn', 'Sign In')}
           </Link>
         </p>
-      </div>
+    </div>
+  );
+
+  if (isLogistics) {
+    return (
+      <AuthLayout
+        brandVariant="logistics"
+        title="Transport partner registration"
+        subtitle="Create an account for an individual driver, vehicle owner, or fleet operator."
+        className="logistics-auth-layout logistics-register-layout"
+      >
+        {registrationCard}
+      </AuthLayout>
+    );
+  }
+
+  return (
+    <div className="auth-page" style={{ alignItems: 'flex-start', paddingTop: 'var(--space-8)', paddingBottom: 'var(--space-12)' }}>
+      {registrationCard}
     </div>
   );
 }
