@@ -19,6 +19,8 @@ const {
   loginSchema,
   refreshSchema,
   otpRequestSchema,
+  emailOtpRequestSchema,
+  emailOtpVerifySchema,
   otpVerifySchema,
   googleLoginSchema,
   otpLoginSchema,
@@ -36,5 +38,7 @@ router.get('/me', authenticate, controller.me);
 router.post('/otp/request', validate(otpRequestSchema), controller.requestOtp);
 router.post('/otp/verify', validate(otpVerifySchema), controller.verifyOtp);
 router.post('/otp/login', validate(otpLoginSchema), controller.loginWithOtp);
+router.post('/email-otp/request', validate(emailOtpRequestSchema), controller.requestEmailOtp);
+router.post('/email-otp/verify', validate(emailOtpVerifySchema), controller.verifyEmailOtp);
 
 module.exports = router;

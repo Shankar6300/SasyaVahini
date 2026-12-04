@@ -40,6 +40,8 @@ services:
       dockerfile: routing-service/Dockerfile
     container_name: sasyavahini-routing
     restart: unless-stopped
+    environment:
+      NOMINATIM_USER_AGENT: "${NOMINATIM_USER_AGENT:-SasyaVahiniRoutingService/2.0}"
     ports:
       - "8001:8001"
     volumes:
@@ -88,6 +90,8 @@ services:
       JWT_REFRESH_EXPIRES_IN: "7d"
       ENABLE_REAL_OTP: "false"
       OTP_EXPIRY_SECONDS: "300"
+      SENDGRID_API_KEY: "${SENDGRID_API_KEY:-}"
+      SENDGRID_FROM_EMAIL: "${SENDGRID_FROM_EMAIL:-}"
       ML_SERVICE_URL: "http://ml-service:8000"
       ML_SERVICE_TIMEOUT_MS: "5000"
       ROUTING_SERVICE_URL: "http://routing-service:8001"

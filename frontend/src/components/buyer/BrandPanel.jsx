@@ -1,7 +1,22 @@
 import React from 'react';
 import { Leaf, ShieldCheck, TrendingUp, Truck, Users } from 'lucide-react';
 
-export default function BrandPanel() {
+export default function BrandPanel({ variant = 'buyer' }) {
+  const isLogistics = variant === 'logistics';
+  const features = isLogistics
+    ? [
+        { icon: <ShieldCheck size={18} />, text: 'Verified drivers and vehicles for trusted deliveries' },
+        { icon: <TrendingUp size={18} />, text: 'Clear trip distance, ETA, and agreed driver payouts' },
+        { icon: <Truck size={18} />, text: 'Live route tracking from farm pickup to buyer delivery' },
+        { icon: <Users size={18} />, text: 'One portal for independent drivers and fleet operators' },
+      ]
+    : [
+        { icon: <ShieldCheck size={18} />, text: 'Verified farmers and FPOs with quality-graded produce' },
+        { icon: <TrendingUp size={18} />, text: 'Transparent, fair pricing without unnecessary intermediaries' },
+        { icon: <Truck size={18} />, text: 'Route-optimized delivery with real-time tracking' },
+        { icon: <Users size={18} />, text: 'Direct connections to Farmer Producer Organizations' },
+      ];
+
   return (
     <div className="buyer-auth-left">
       <div className="buyer-brand-decoration" />
@@ -14,30 +29,22 @@ export default function BrandPanel() {
         </div>
         
         <h1 className="buyer-brand-heading">
-          Fresh produce.<br />Fair connections.
+          {isLogistics ? <>Reliable routes.<br />Fresh deliveries.</> : <>Fresh produce.<br />Fair connections.</>}
         </h1>
         
         <p className="buyer-brand-tagline">
-          Discover agricultural produce directly from farmers and FPOs, with transparent pricing and convenient delivery.
+          {isLogistics
+            ? 'Move produce from farm gate to buyer with dependable dispatch, clear trip details, and live tracking.'
+            : 'Discover agricultural produce directly from farmers and FPOs, with transparent pricing and convenient delivery.'}
         </p>
         
         <ul className="buyer-brand-features">
-          <li className="buyer-brand-feature">
-            <span className="buyer-brand-feature-icon"><ShieldCheck size={18} /></span>
-            <span>Verified farmers and FPOs with quality-graded produce</span>
-          </li>
-          <li className="buyer-brand-feature">
-            <span className="buyer-brand-feature-icon"><TrendingUp size={18} /></span>
-            <span>Transparent, fair pricing without unnecessary intermediaries</span>
-          </li>
-          <li className="buyer-brand-feature">
-            <span className="buyer-brand-feature-icon"><Truck size={18} /></span>
-            <span>Route-optimized delivery with real-time tracking</span>
-          </li>
-          <li className="buyer-brand-feature">
-            <span className="buyer-brand-feature-icon"><Users size={18} /></span>
-            <span>Direct connections to Farmer Producer Organizations</span>
-          </li>
+          {features.map((feature) => (
+            <li className="buyer-brand-feature" key={feature.text}>
+              <span className="buyer-brand-feature-icon">{feature.icon}</span>
+              <span>{feature.text}</span>
+            </li>
+          ))}
         </ul>
       </div>
     </div>

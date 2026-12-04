@@ -71,6 +71,8 @@ describe('Member 3: Logistics Fleet Portal Spec', () => {
       driverNotes: 'Accepting tomato pickup',
     });
     expect(accepted.status).toBe('ASSIGNED');
+    expect(accepted.totalDistanceKm).toBe(bulkOffer.totalDistanceKm);
+    expect(accepted.driverPayoutRs).toBe(bulkOffer.driverPayoutRs);
     expect(accepted.coordinatesShielded).toBe(false);
     const unlockedStop = accepted.stops.find((s) => s.stopType === 'PICKUP');
     expect(unlockedStop.exactCoordinatesLocked).toBe(false);

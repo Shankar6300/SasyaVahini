@@ -616,6 +616,13 @@ class LogisticsService {
     const shipment = await shipmentRepo.findById(shipmentId);
     if (!shipment) throw new NotFoundError(`Shipment ${shipmentId}`);
 
+    if (
+      shipment.driverPayoutRs != null &&
+      (!Number.isFinite(Number(shipment.driverPayoutRs)) || Number(shipment.driverPayoutRs) < 0)
+    ) {
+      throw new BusinessRuleError('Shipment driver payout must be a non-negative amount before acceptance.');
+    }
+
     if (shipment.status !== 'UNASSIGNED' && shipment.vehicleId) {
       throw new ConflictError('Shipment is already assigned to a vehicle');
     }
@@ -656,6 +663,8 @@ class LogisticsService {
     const enriched = await this.toApiShipment(assigned);
     return {
       ...toDriverView(enriched),
+      totalDistanceKm: enriched.totalDistanceKm ?? shipment.totalDistanceKm ?? null,
+      driverPayoutRs: enriched.driverPayoutRs ?? shipment.driverPayoutRs ?? null,
       assignedAt: assigned.updatedAt,
     };
   }
@@ -1426,10 +1435,13 @@ class LogisticsService {
     isPerishable = false,
     sharedCorridorOrdersCount = 1,
   }) {
-    const origLat = Number(origin?.lat ?? origin?.latitude ?? (Array.isArray(origin) ? origin[0] : 18.7606));
-    const origLng = Number(origin?.lng ?? origin?.longitude ?? (Array.isArray(origin) ? origin[1] : 73.8636));
-    const destLat = Number(destination?.lat ?? destination?.latitude ?? (Array.isArray(destination) ? destination[0] : 18.5089));
-    const destLng = Number(destination?.lng ?? destination?.longitude ?? (Array.isArray(destination) ? destination[1] : 73.9260));
+    const toOptionalNumber = (value) => (
+      value === null || value === undefined || value === '' ? null : Number(value)
+    );
+    const suppliedOriginLat = toOptionalNumber(origin?.lat ?? origin?.latitude ?? (Array.isArray(origin) ? origin[0] : null));
+    const suppliedOriginLng = toOptionalNumber(origin?.lng ?? origin?.longitude ?? (Array.isArray(origin) ? origin[1] : null));
+    const suppliedDestLat = toOptionalNumber(destination?.lat ?? destination?.latitude ?? (Array.isArray(destination) ? destination[0] : null));
+    const suppliedDestLng = toOptionalNumber(destination?.lng ?? destination?.longitude ?? (Array.isArray(destination) ? destination[1] : null));
     const weight = Math.max(0.1, Number(weightKg) || 10);
     const orderCount = Math.max(1, Number(sharedCorridorOrdersCount) || 1);
 
@@ -1460,14 +1472,29 @@ class LogisticsService {
 
     // Step 2: Query Fast Highway Quote from routing-service with 2 s timeout & OSRM precision
     const fastQuote = await routingService.getQuickQuote({
-      originLat: origLat,
-      originLng: origLng,
-      destLat: destLat,
-      destLng: destLng,
+      originLat: suppliedOriginLat,
+      originLng: suppliedOriginLng,
+      destLat: suppliedDestLat,
+      destLng: suppliedDestLng,
+      originPincode: origin?.pincode || origin?.postalCode,
+      originDistrict: origin?.district,
+      destPincode: destination?.pincode || destination?.postalCode,
+      destDistrict: destination?.district,
       weightKg: weight,
       isPerishable,
       vehicleType: vehicleKey,
     });
+
+    const toResolvedNumber = (value) => (
+      value === null || value === undefined || value === '' ? Number.NaN : Number(value)
+    );
+    const origLat = toResolvedNumber(fastQuote.resolvedOrigin?.latitude ?? suppliedOriginLat);
+    const origLng = toResolvedNumber(fastQuote.resolvedOrigin?.longitude ?? suppliedOriginLng);
+    const destLat = toResolvedNumber(fastQuote.resolvedDestination?.latitude ?? suppliedDestLat);
+    const destLng = toResolvedNumber(fastQuote.resolvedDestination?.longitude ?? suppliedDestLng);
+    if (![origLat, origLng, destLat, destLng].every(Number.isFinite)) {
+      throw new ValidationError('A routing quote must include resolved coordinates for both endpoints.');
+    }
 
     const directDistanceKm = fastQuote.distanceKm;
     const durationMinutes = fastQuote.durationMinutes;

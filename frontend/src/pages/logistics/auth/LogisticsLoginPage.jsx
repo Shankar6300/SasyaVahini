@@ -1,12 +1,11 @@
 import React, { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
-import { Truck, ShieldCheck, MapPin, Layers } from 'lucide-react';
+import { AlertCircle, Eye, EyeOff, Lock, Mail } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../../../context/AuthContext';
-import FormField from '../../../components/FormField';
-import Button from '../../../components/Button';
-import Alert from '../../../components/Alert';
 import LanguageSelector from '../../../components/LanguageSelector';
+import AuthLayout from '../../../components/buyer/AuthLayout';
+import '../../../styles/buyer-auth.css';
 
 export default function LogisticsLoginPage() {
   const { login, previewLogin } = useAuth();
@@ -16,41 +15,43 @@ export default function LogisticsLoginPage() {
   const from = location.state?.from?.pathname || '/logistics';
 
   const [form, setForm] = useState({ email: '', password: '' });
+  const [showPassword, setShowPassword] = useState(false);
   const [errors, setErrors] = useState({});
   const [apiError, setApiError] = useState('');
   const [loading, setLoading] = useState(false);
 
   const validate = () => {
     const errs = {};
-    if (!form.email) errs.email = t('auth.emailRequired', 'Email is required');
-    else if (!/\S+@\S+\.\S+/.test(form.email)) errs.email = t('auth.invalidEmail', 'Invalid email address');
+    if (!form.email.trim()) errs.email = t('auth.emailRequired', 'Email is required');
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)) {
+      errs.email = t('auth.invalidEmail', 'Invalid email address');
+    }
     if (!form.password) errs.password = t('auth.passwordRequired', 'Password is required');
     return errs;
   };
 
   const handleChange = (e) => {
-    setForm((f) => ({ ...f, [e.target.name]: e.target.value }));
-    if (errors[e.target.name]) setErrors((e2) => ({ ...e2, [e.target.name]: '' }));
+    const { name, value } = e.target;
+    setForm((current) => ({ ...current, [name]: value }));
+    if (errors[name]) setErrors((current) => ({ ...current, [name]: '' }));
     setApiError('');
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    const errs = validate();
-    if (Object.keys(errs).length) {
-      setErrors(errs);
-      return;
-    }
+    const validationErrors = validate();
+    setErrors(validationErrors);
+    if (Object.keys(validationErrors).length > 0) return;
 
     setLoading(true);
     setApiError('');
     try {
-      const user = await login(form.email, form.password);
+      const user = await login(form.email.trim(), form.password);
       if (user.role !== 'LOGISTICS' && user.role !== 'ADMIN') {
         setApiError('Access restricted: This portal is for Logistics Providers and Fleet Dispatchers.');
         return;
       }
-      navigate('/logistics', { replace: true });
+      navigate(from, { replace: true });
     } catch (err) {
       setApiError(err.message || 'Login failed. Please verify your credentials.');
     } finally {
@@ -58,118 +59,142 @@ export default function LogisticsLoginPage() {
     }
   };
 
+  const handlePreviewLogin = (partnerType) => {
+    previewLogin(partnerType);
+    navigate('/logistics', { replace: true });
+  };
+
   return (
-    <div className="auth-page">
-      <div className="auth-card relative">
-        {/* Language selector in top-right */}
+    <AuthLayout
+      brandVariant="logistics"
+      title="Welcome back"
+      subtitle="Sign in to dispatch routes, track vehicles, and deliver produce safely."
+    >
+      <div className="buyer-form-card logistics-login-card">
         <div className="flex justify-end mb-4">
           <LanguageSelector />
         </div>
 
-        {/* Logo */}
-        <div className="auth-logo">
-          <div className="w-12 h-12 rounded-2xl bg-emerald-700 flex items-center justify-center text-white mb-2 shadow-md">
-            <Truck size={26} strokeWidth={2.5} />
+        {apiError && (
+          <div className="buyer-alert buyer-alert-error" role="alert">
+            <AlertCircle size={18} className="buyer-alert-icon" />
+            <span>{apiError}</span>
           </div>
-          <span style={{ fontFamily: 'var(--font-display)', fontSize: 'var(--text-xl)', fontWeight: 800, color: '#064E3B' }}>
-            SasyaVahini Logistics
-          </span>
-        </div>
-
-        <h1 className="auth-title">🚚 Logistics & Fleet Center</h1>
-        <p className="auth-subtitle">Sign in to dispatch multi-stop routes, monitor drivers, and track cold-chain freight.</p>
-
-        {apiError && <Alert variant="error" className="mb-6">{apiError}</Alert>}
+        )}
 
         <form onSubmit={handleSubmit} noValidate>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
-            <FormField
-              id="logistics-email"
-              label="Fleet Operator / Driver Email"
-              name="email"
-              type="email"
-              autoComplete="email"
-              required
-              value={form.email}
-              onChange={handleChange}
-              error={errors.email}
-              placeholder="dispatch@fleet.sasyavahini.in"
-            />
-            <FormField
-              id="logistics-password"
-              label="Password"
-              name="password"
-              type="password"
-              autoComplete="current-password"
-              required
-              value={form.password}
-              onChange={handleChange}
-              error={errors.password}
-              placeholder="••••••••"
-            />
+          <div className="buyer-form-group">
+            <label htmlFor="logistics-email" className="buyer-form-label">
+              Fleet operator / driver email <span className="required">*</span>
+            </label>
+            <div className="buyer-input-icon-wrapper">
+              <Mail size={18} className="buyer-input-icon" />
+              <input
+                id="logistics-email"
+                name="email"
+                type="email"
+                className={`buyer-form-input buyer-input-with-icon${errors.email ? ' error' : ''}`}
+                autoComplete="email"
+                required
+                value={form.email}
+                onChange={handleChange}
+                placeholder="dispatch@fleet.sasyavahini.in"
+                aria-invalid={Boolean(errors.email)}
+                aria-describedby={errors.email ? 'logistics-email-error' : undefined}
+              />
+            </div>
+            {errors.email && (
+              <p id="logistics-email-error" className="buyer-form-error-text" role="alert">
+                <AlertCircle size={13} /> {errors.email}
+              </p>
+            )}
           </div>
 
-          <Button
+          <div className="buyer-form-group">
+            <label htmlFor="logistics-password" className="buyer-form-label">
+              Password <span className="required">*</span>
+            </label>
+            <div className="buyer-password-wrapper">
+              <Lock size={18} className="buyer-input-icon" />
+              <input
+                id="logistics-password"
+                name="password"
+                type={showPassword ? 'text' : 'password'}
+                className={`buyer-form-input buyer-input-with-icon${errors.password ? ' error' : ''}`}
+                autoComplete="current-password"
+                required
+                value={form.password}
+                onChange={handleChange}
+                placeholder="Enter your password"
+                aria-invalid={Boolean(errors.password)}
+                aria-describedby={errors.password ? 'logistics-password-error' : undefined}
+              />
+              <button
+                type="button"
+                className="buyer-password-toggle"
+                onClick={() => setShowPassword((visible) => !visible)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+              >
+                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+              </button>
+            </div>
+            {errors.password && (
+              <p id="logistics-password-error" className="buyer-form-error-text" role="alert">
+                <AlertCircle size={13} /> {errors.password}
+              </p>
+            )}
+          </div>
+
+          <button
             type="submit"
-            variant="primary"
-            fullWidth
-            loading={loading}
+            className="buyer-btn buyer-btn-primary buyer-btn-full"
             disabled={loading}
-            className="mt-6"
-            id="logistics-login-submit"
           >
-            Access Operations Center
-          </Button>
+            {loading ? (
+              <>
+                <span className="buyer-btn-spinner" />
+                Signing in…
+              </>
+            ) : (
+              'Access Operations Center'
+            )}
+          </button>
         </form>
 
         {import.meta.env.DEV && (
-          <div className="mt-4 pt-3 border-t border-slate-200 space-y-2">
-            <p className="text-[11px] font-semibold text-slate-500 text-center">
-              Development Preview (No DB Required)
-            </p>
-            <div className="grid grid-cols-2 gap-2">
+          <div className="logistics-demo-panel">
+            <p className="logistics-demo-title">Development preview</p>
+            <div className="logistics-demo-actions">
               <button
                 type="button"
-                onClick={() => {
-                  previewLogin('VEHICLE_OWNER');
-                  navigate('/logistics', { replace: true });
-                }}
-                className="px-3 py-2 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-100"
+                className="buyer-btn buyer-btn-secondary"
+                onClick={() => handlePreviewLogin('VEHICLE_OWNER')}
               >
-                🚚 Owner-Driver Demo
+                Owner-driver demo
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  previewLogin('FLEET_OPERATOR');
-                  navigate('/logistics', { replace: true });
-                }}
-                className="px-3 py-2 rounded-lg text-xs font-bold bg-teal-50 text-teal-800 border border-teal-300 hover:bg-teal-100"
+                className="buyer-btn buyer-btn-secondary"
+                onClick={() => handlePreviewLogin('FLEET_OPERATOR')}
               >
-                🏢 Fleet Org Demo
+                Fleet operator demo
               </button>
             </div>
           </div>
         )}
 
-        <p style={{ textAlign: 'center', fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)', marginTop: 'var(--space-6)' }}>
-          New transport partner?{' '}
-          <Link to="/register?role=LOGISTICS" style={{ color: 'var(--color-primary)', fontWeight: 600 }}>
-            Register your fleet
-          </Link>
-        </p>
+        <div className="buyer-auth-links">
+          <p>
+            New transport partner?{' '}
+            <Link to="/logistics/register">Create your account</Link>
+          </p>
+        </div>
 
-        {/* Portal switch pills */}
-        <div className="mt-4 pt-4 border-t border-slate-200 flex flex-col sm:flex-row gap-2 text-center text-xs text-slate-600">
-          <Link to="/login" className="flex-1 p-2 rounded-lg bg-slate-50 hover:bg-slate-100 font-semibold text-slate-700">
-            🌾 Farmer Portal →
-          </Link>
-          <Link to="/buyer/login" className="flex-1 p-2 rounded-lg bg-slate-50 hover:bg-slate-100 font-semibold text-slate-700">
-            🛒 Buyer Portal →
-          </Link>
+        <div className="logistics-portal-links">
+          <Link to="/login">Farmer Portal</Link>
+          <Link to="/buyer/login">Buyer Portal</Link>
         </div>
       </div>
-    </div>
+    </AuthLayout>
   );
 }
-

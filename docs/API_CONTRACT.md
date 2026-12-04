@@ -152,7 +152,7 @@ Exchange a valid refresh token for a fresh short-lived access token.
 - **Body**: `{ "refreshToken": "eyJhbGciOi..." }`
 - **Response `200`**: `{ "success": true, "data": { "accessToken": "...", "refreshToken": "..." } }`
 
-#### OTP authentication
+#### OTP authentication and email verification
 
 `POST /api/auth/otp/request` accepts `{ "phone": "+919876543210", "purpose": "LOGIN" }`.
 In development mode (`ENABLE_REAL_OTP=false`), the generated code is written to the
@@ -164,6 +164,17 @@ configured provider is added.
 `POST /api/auth/otp/login` accepts `{ "phone": "+919876543210", "code": "123456" }`
 and returns the same access/refresh token response as password login. Password login
 continues to work as before.
+
+Logistics registration additionally requires email verification. After creating the
+account, the registration client calls `POST /api/auth/email-otp/request` with
+`{ "email": "driver@example.com" }`, then verifies the six-digit code with
+`POST /api/auth/email-otp/verify` and
+`{ "email": "driver@example.com", "code": "123456" }`. Codes expire after
+`OTP_EXPIRY_SECONDS`, are single-use, and lock after five invalid attempts. A
+successful verification sets `isEmailVerified`; password login to the logistics
+portal is rejected until then. Configure `SENDGRID_API_KEY` and
+`SENDGRID_FROM_EMAIL` for real email delivery. Development returns a `devCode`;
+production fails explicitly if email delivery is not configured.
 
 #### `GET /api/auth/me`
 Fetch current authenticated user profile.
@@ -213,6 +224,14 @@ Revoke refresh token and invalidate active session.
 ---
 
 ### 4.6 Logistics & Tracking (`/api/logistics`)
+
+#### `GET|POST /api/logistics/quote`
+Each endpoint may be supplied as GPS coordinates or a 6-digit pincode/district.
+For example, `originPincode`, `originDistrict`, `destPincode`, and `destDistrict`
+can be supplied in the query string or JSON body when GPS is unavailable. The
+response includes resolved endpoint coordinates and `distanceSource` (`OSRM` or
+`ESTIMATED_HAVERSINE`). Missing or unresolved locations return a structured
+validation/service error; the backend does not substitute fixed coordinates.
 
 | Method | Endpoint | Role | Description |
 | :--- | :--- | :---: | :--- |

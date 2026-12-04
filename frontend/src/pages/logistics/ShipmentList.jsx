@@ -4,7 +4,6 @@ import {
   Package,
   Truck,
   CheckCircle2,
-  RotateCw,
   DollarSign,
   AlertTriangle,
   Lock,
@@ -17,7 +16,6 @@ import {
   Phone,
 } from 'lucide-react';
 import logisticsApi from '../../services/logisticsApi';
-import LogisticsSubnav from '../../components/logistics/LogisticsSubnav';
 import DisputeModal from '../../components/logistics/DisputeModal';
 
 const formatDuration = (minutes) => {
@@ -144,28 +142,6 @@ export default function ShipmentList() {
 
   return (
     <div className="main-content space-y-6">
-      <LogisticsSubnav activePage="shipments" />
-
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h1 className="heading-2 flex items-center gap-2">
-            <Package size={24} style={{ color: 'var(--color-primary)' }} />
-            Trip Offers & Shipment Dispatch Center
-          </h1>
-          <p className="text-secondary text-sm">
-            Accept nearby farmer delivery requests, inspect distance/payout & escrow lock, and execute Dual-OTP pickup & drop-off handshakes.
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={loadDispatchData}
-          className="btn btn-secondary text-sm flex items-center gap-1.5 self-start md:self-auto"
-        >
-          <RotateCw size={15} className={loading ? 'animate-spin' : ''} /> Refresh Queue
-        </button>
-      </div>
-
       {actionNotice && (
         <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-900 text-xs font-semibold flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">

@@ -14,6 +14,9 @@ Owner: Member 4
 
 import math
 import os
+import threading
+import time
+from functools import lru_cache
 from typing import List, Optional, Dict, Any
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -80,10 +83,14 @@ class OptimizeRequest(BaseModel):
 
 
 class QuickQuoteRequest(BaseModel):
-    originLat: float
-    originLng: float
-    destLat: float
-    destLng: float
+    originLat: Optional[float] = None
+    originLng: Optional[float] = None
+    destLat: Optional[float] = None
+    destLng: Optional[float] = None
+    originPincode: Optional[str] = Field(default=None, pattern=r"^\d{6}$")
+    originDistrict: Optional[str] = Field(default=None, max_length=100)
+    destPincode: Optional[str] = Field(default=None, pattern=r"^\d{6}$")
+    destDistrict: Optional[str] = Field(default=None, max_length=100)
     weightKg: Optional[float] = 10.0
     isPerishable: Optional[bool] = False
     vehicleType: Optional[str] = "PARCEL_SHARED"
@@ -106,6 +113,98 @@ def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 
 def road_km(lat1: float, lon1: float, lat2: float, lon2: float, detour: float = 1.30) -> float:
     return haversine_km(lat1, lon1, lat2, lon2) * detour
+
+
+_geocode_lock = threading.Lock()
+_last_geocode_at = 0.0
+
+
+@lru_cache(maxsize=256)
+def geocode_india_location(pincode: Optional[str], district: Optional[str]):
+    query = f"{pincode}, India" if pincode else f"{district}, India"
+    global _last_geocode_at
+
+    with _geocode_lock:
+        delay = 1.05 - (time.monotonic() - _last_geocode_at)
+        if delay > 0:
+            time.sleep(delay)
+        try:
+            response = requests.get(
+                "https://nominatim.openstreetmap.org/search",
+                params={
+                    "q": query,
+                    "format": "jsonv2",
+                    "limit": 1,
+                    "countrycodes": "in",
+                },
+                headers={
+                    "User-Agent": os.environ.get(
+                        "NOMINATIM_USER_AGENT",
+                        "SasyaVahiniRoutingService/2.0",
+                    ),
+                },
+                timeout=5.0,
+            )
+            response.raise_for_status()
+            results = response.json()
+        except (requests.RequestException, ValueError):
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "GEOCODING_UNAVAILABLE",
+                    "message": "Location lookup is temporarily unavailable; provide GPS coordinates and retry.",
+                },
+            )
+        finally:
+            _last_geocode_at = time.monotonic()
+
+    if not results:
+        return None
+
+    try:
+        return float(results[0]["lat"]), float(results[0]["lon"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def resolve_quote_coordinates(
+    latitude: Optional[float],
+    longitude: Optional[float],
+    pincode: Optional[str],
+    district: Optional[str],
+    endpoint: str,
+):
+    if latitude is not None and longitude is not None:
+        if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "INVALID_COORDINATES",
+                    "message": f"{endpoint} latitude/longitude are outside valid ranges.",
+                },
+            )
+        return latitude, longitude, "GPS"
+
+    if not pincode and not (district and district.strip()):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "LOCATION_REQUIRED",
+                "message": f"Provide both {endpoint} GPS coordinates or a 6-digit pincode/district.",
+                "fields": [f"{endpoint}Lat", f"{endpoint}Lng", f"{endpoint}Pincode", f"{endpoint}District"],
+            },
+        )
+
+    resolved = geocode_india_location(pincode, district.strip() if district else None)
+    if not resolved:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "LOCATION_NOT_FOUND",
+                "message": f"Could not resolve the {endpoint} pincode/district. Provide GPS coordinates.",
+            },
+        )
+    return resolved[0], resolved[1], "GEOCODED_PINCODE" if pincode else "GEOCODED_DISTRICT"
 
 
 def calculate_fuel_and_eta(
@@ -532,11 +631,20 @@ def quick_quote_post(req: QuickQuoteRequest):
     POST /routes/quick-quote
     Instant highway distance, duration, and toll estimate for checkout and dispatch quoting.
     """
-    quote = fetch_osrm_quick_quote(req.originLat, req.originLng, req.destLat, req.destLng)
+    origin_lat, origin_lng, origin_source = resolve_quote_coordinates(
+        req.originLat, req.originLng, req.originPincode, req.originDistrict, "origin"
+    )
+    dest_lat, dest_lng, dest_source = resolve_quote_coordinates(
+        req.destLat, req.destLng, req.destPincode, req.destDistrict, "destination"
+    )
+    quote = fetch_osrm_quick_quote(origin_lat, origin_lng, dest_lat, dest_lng)
     return {
         "success": True,
         "data": {
             **quote,
+            "distanceSource": quote["source"],
+            "resolvedOrigin": {"latitude": origin_lat, "longitude": origin_lng, "source": origin_source},
+            "resolvedDestination": {"latitude": dest_lat, "longitude": dest_lng, "source": dest_source},
             "weightKg": req.weightKg,
             "isPerishable": req.isPerishable,
             "vehicleType": req.vehicleType,
@@ -546,10 +654,14 @@ def quick_quote_post(req: QuickQuoteRequest):
 
 @app.get("/routes/quick-quote")
 def quick_quote_get(
-    originLat: float = Query(..., description="Origin latitude"),
-    originLng: float = Query(..., description="Origin longitude"),
-    destLat: float = Query(..., description="Destination latitude"),
-    destLng: float = Query(..., description="Destination longitude"),
+    originLat: Optional[float] = Query(None, description="Origin latitude"),
+    originLng: Optional[float] = Query(None, description="Origin longitude"),
+    destLat: Optional[float] = Query(None, description="Destination latitude"),
+    destLng: Optional[float] = Query(None, description="Destination longitude"),
+    originPincode: Optional[str] = Query(None, pattern=r"^\d{6}$"),
+    originDistrict: Optional[str] = Query(None, max_length=100),
+    destPincode: Optional[str] = Query(None, pattern=r"^\d{6}$"),
+    destDistrict: Optional[str] = Query(None, max_length=100),
     weightKg: Optional[float] = Query(10.0, description="Payload weight in kg"),
     isPerishable: Optional[bool] = Query(False, description="Whether produce requires refrigeration"),
     vehicleType: Optional[str] = Query("PARCEL_SHARED", description="Vehicle type preference"),
@@ -558,11 +670,20 @@ def quick_quote_get(
     GET /routes/quick-quote
     Query-param fast quote endpoint for instant distance and toll calculation.
     """
-    quote = fetch_osrm_quick_quote(originLat, originLng, destLat, destLng)
+    origin_lat, origin_lng, origin_source = resolve_quote_coordinates(
+        originLat, originLng, originPincode, originDistrict, "origin"
+    )
+    dest_lat, dest_lng, dest_source = resolve_quote_coordinates(
+        destLat, destLng, destPincode, destDistrict, "destination"
+    )
+    quote = fetch_osrm_quick_quote(origin_lat, origin_lng, dest_lat, dest_lng)
     return {
         "success": True,
         "data": {
             **quote,
+            "distanceSource": quote["source"],
+            "resolvedOrigin": {"latitude": origin_lat, "longitude": origin_lng, "source": origin_source},
+            "resolvedDestination": {"latitude": dest_lat, "longitude": dest_lng, "source": dest_source},
             "weightKg": weightKg,
             "isPerishable": isPerishable,
             "vehicleType": vehicleType,

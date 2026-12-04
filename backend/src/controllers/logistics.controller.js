@@ -281,25 +281,36 @@ const getShipmentTracking = async (req, res, next) => {
 
 const getQuote = async (req, res, next) => {
   try {
-    const origin = req.body?.origin || (req.query?.originLat ? {
-      lat: Number(req.query.originLat),
-      lng: Number(req.query.originLng),
-      address: req.query.originAddress,
-    } : {
-      lat: Number(req.body?.originLat ?? 18.7606),
-      lng: Number(req.body?.originLng ?? 73.8636),
-      address: req.body?.originAddress,
-    });
+    const readLocation = (name, prefix) => {
+      const location = req.body?.[name] || {};
+      const read = (field) => (
+        location[field] ??
+        req.body?.[`${prefix}${field[0].toUpperCase()}${field.slice(1)}`] ??
+        req.query?.[`${prefix}${field[0].toUpperCase()}${field.slice(1)}`]
+      );
+      const coordinate = (value) => (
+        value === null || value === undefined || value === '' ? null : Number(value)
+      );
+      if (Array.isArray(location)) {
+        return {
+          lat: coordinate(location[0]),
+          lng: coordinate(location[1]),
+          pincode: req.body?.[`${prefix}Pincode`] || req.query?.[`${prefix}Pincode`],
+          district: req.body?.[`${prefix}District`] || req.query?.[`${prefix}District`],
+          address: req.body?.[`${prefix}Address`] || req.query?.[`${prefix}Address`],
+        };
+      }
+      return {
+        lat: coordinate(read('lat') ?? read('latitude')),
+        lng: coordinate(read('lng') ?? read('longitude')),
+        pincode: read('pincode') || read('postalCode'),
+        district: read('district'),
+        address: read('address'),
+      };
+    };
 
-    const destination = req.body?.destination || (req.query?.destLat ? {
-      lat: Number(req.query.destLat),
-      lng: Number(req.query.destLng),
-      address: req.query.destAddress,
-    } : {
-      lat: Number(req.body?.destLat ?? 18.5089),
-      lng: Number(req.body?.destLng ?? 73.9260),
-      address: req.body?.destAddress,
-    });
+    const origin = readLocation('origin', 'origin');
+    const destination = readLocation('destination', 'dest');
 
     const weightKg = Number(req.body?.weightKg ?? req.query?.weightKg ?? 10);
     const isPerishable = Boolean(req.body?.isPerishable ?? (req.query?.isPerishable === 'true' || req.query?.isPerishable === true));

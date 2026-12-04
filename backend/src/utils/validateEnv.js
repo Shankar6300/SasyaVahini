@@ -23,6 +23,8 @@ const OPTIONAL_WITH_DEFAULTS = {
   ENABLE_REAL_OTP: 'false',
   OTP_EXPIRY_SECONDS: '300',
   OTP_SECRET: '',
+  SENDGRID_API_KEY: '',
+  SENDGRID_FROM_EMAIL: '',
   LOGISTICS_DATA_SOURCE: 'prisma',
   OSRM_BASE_URL: 'https://router.project-osrm.org',
   ROUTING_TIMEOUT_MS: '3500',

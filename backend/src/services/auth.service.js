@@ -15,6 +15,7 @@ const prisma = require('../lib/prisma');
 const logger = require('../utils/logger');
 const otpService = require('./otp.service');
 const googleAuthService = require('./googleAuth.service');
+const emailService = require('./email.service');
 const {
   ConflictError,
   AuthenticationError,
@@ -497,7 +498,16 @@ async function login(email, password, meta = {}) {
     where: {
       email: { equals: normalizedEmail, mode: 'insensitive' },
     },
-    select: { id: true, name: true, email: true, phone: true, role: true, status: true, passwordHash: true },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      phone: true,
+      role: true,
+      status: true,
+      isEmailVerified: true,
+      passwordHash: true,
+    },
   });
 
   if (!user) throw new AuthenticationError('Invalid email or password');
@@ -507,6 +517,9 @@ async function login(email, password, meta = {}) {
 
   if (user.status === 'SUSPENDED') {
     throw new AuthenticationError('Your account has been suspended. Contact support.');
+  }
+  if (user.role === 'LOGISTICS' && !user.isEmailVerified) {
+    throw new AuthenticationError('Verify your email before signing in to the logistics portal.');
   }
 
   logger.info('User logged in', { userId: user.id, role: user.role });
@@ -552,11 +565,14 @@ async function refreshAccessToken(rawRefreshToken) {
 
   const user = await prisma.user.findUnique({
     where: { id: payload.sub },
-    select: { id: true, email: true, role: true, status: true },
+    select: { id: true, email: true, role: true, status: true, isEmailVerified: true },
   });
 
   if (!user || user.status === 'SUSPENDED') {
     throw new AuthenticationError('Account is not active');
+  }
+  if (user.role === 'LOGISTICS' && !user.isEmailVerified) {
+    throw new AuthenticationError('Verify your email before signing in to the logistics portal.');
   }
 
   const newAccessToken = signAccessToken(user);
@@ -605,6 +621,59 @@ async function requestOtp(identifierOrPhone, purpose = 'LOGIN') {
     userId: user?.id || null,
     userName: user?.name || null
   });
+}
+
+async function requestEmailOtp(email) {
+  const normalizedEmail = (email || '').trim().toLowerCase();
+  const user = await prisma.user.findFirst({
+    where: { email: { equals: normalizedEmail, mode: 'insensitive' } },
+    select: { id: true, email: true, isEmailVerified: true },
+  });
+  if (!user) throw new NotFoundError('User with this email address');
+  if (user.isEmailVerified) return { verified: true, message: 'Email is already verified.' };
+
+  const purpose = 'EMAIL_VERIFY';
+  const recentRequestCount = await prisma.otpCode.count({
+    where: {
+      userId: user.id,
+      purpose,
+      createdAt: { gte: new Date(Date.now() - 60 * 1000) },
+    },
+  });
+  if (recentRequestCount >= 3) {
+    throw new RateLimitError('Too many email verification requests. Please wait one minute.');
+  }
+
+  await prisma.otpCode.updateMany({
+    where: { userId: user.id, purpose, usedAt: null },
+    data: { usedAt: new Date() },
+  });
+
+  const code = crypto.randomInt(100000, 1000000).toString();
+  const expirySeconds = parseInt(process.env.OTP_EXPIRY_SECONDS || '300', 10);
+  const otp = await prisma.otpCode.create({
+    data: {
+      userId: user.id,
+      code: hashOtp(code),
+      purpose,
+      expiresAt: new Date(Date.now() + expirySeconds * 1000),
+    },
+  });
+
+  try {
+    const emailSent = await emailService.sendEmailVerificationCode(user.email, code, expirySeconds);
+    return {
+      message: emailSent ? 'Email verification code sent.' : 'Email verification code generated for development.',
+      expiresIn: expirySeconds,
+      ...(process.env.NODE_ENV !== 'production' ? { devCode: code } : {}),
+    };
+  } catch (err) {
+    await prisma.otpCode.update({
+      where: { id: otp.id },
+      data: { usedAt: new Date() },
+    });
+    throw err;
+  }
 }
 
 async function verifyOtp(identifierOrPhone, code, purpose = 'LOGIN') {
@@ -740,28 +809,96 @@ async function googleLogin(idToken, intendedRole = null, meta = {}) {
   return { user, accessToken, refreshToken };
 }
 
+async function verifyEmailOtp(email, code) {
+  const normalizedEmail = (email || '').trim().toLowerCase();
+  const user = await prisma.user.findFirst({
+    where: { email: { equals: normalizedEmail, mode: 'insensitive' } },
+    select: { id: true, status: true },
+  });
+  if (!user) throw new AuthenticationError('Invalid or expired email verification code');
+
+  const otp = await prisma.otpCode.findFirst({
+    where: {
+      userId: user.id,
+      purpose: 'EMAIL_VERIFY',
+      usedAt: null,
+      expiresAt: { gt: new Date() },
+    },
+    orderBy: { createdAt: 'desc' },
+  });
+  if (!otp) throw new AuthenticationError('Invalid or expired email verification code');
+  if (otp.lockedUntil && otp.lockedUntil > new Date()) {
+    throw new AuthenticationError('Too many invalid attempts. Request a new email verification code.', 'OTP_LOCKED');
+  }
+
+  if (!codesMatch(code, otp.code)) {
+    const attempts = otp.attempts + 1;
+    const lockedUntil = attempts >= MAX_OTP_ATTEMPTS
+      ? new Date(Date.now() + 15 * 60 * 1000)
+      : null;
+    await prisma.otpCode.update({
+      where: { id: otp.id },
+      data: { attempts, lockedUntil },
+    });
+    throw new AuthenticationError(
+      lockedUntil
+        ? 'Too many invalid attempts. Request a new email verification code.'
+        : 'Invalid or expired email verification code',
+      lockedUntil ? 'OTP_LOCKED' : 'AUTHENTICATION_ERROR',
+    );
+  }
+
+  await prisma.$transaction(async (tx) => {
+    const consumed = await tx.otpCode.updateMany({
+      where: { id: otp.id, usedAt: null, expiresAt: { gt: new Date() } },
+      data: { usedAt: new Date() },
+    });
+    if (consumed.count !== 1) {
+      throw new AuthenticationError('Invalid or expired email verification code');
+    }
+    await tx.user.update({
+      where: { id: user.id },
+      data: user.status === 'PENDING_VERIFICATION'
+        ? { isEmailVerified: true, status: 'ACTIVE' }
+        : { isEmailVerified: true },
+    });
+  });
+
+  logger.info('Email OTP verified', { userId: user.id });
+  return { verified: true };
+}
+
 async function loginWithOtp(identifierOrPhone, code, meta = {}) {
   const rawId = String(identifierOrPhone || '').trim();
   const isEmail = rawId.includes('@');
   const cleanId = isEmail ? rawId.toLowerCase() : normalizePhone(rawId);
 
-  const user = await prisma.user.findFirst({
-    where: isEmail
-      ? { email: { equals: cleanId, mode: 'insensitive' } }
-      : { phone: cleanId },
-    select: {
-      id: true,
-      name: true,
-      email: true,
-      phone: true,
-      role: true,
-      status: true,
-      passwordHash: true,
-    },
-  });
+  const userSelect = {
+    id: true,
+    name: true,
+    email: true,
+    phone: true,
+    role: true,
+    status: true,
+    isEmailVerified: true,
+    passwordHash: true,
+  };
+
+  const user = isEmail
+    ? await prisma.user.findFirst({
+        where: { email: { equals: cleanId, mode: 'insensitive' } },
+        select: userSelect,
+      })
+    : await prisma.user.findUnique({
+        where: { phone: cleanId },
+        select: userSelect,
+      });
   if (!user) throw new AuthenticationError('Invalid OTP');
   if (user.status === 'SUSPENDED') {
     throw new AuthenticationError('Your account has been suspended. Contact support.');
+  }
+  if (user.role === 'LOGISTICS' && !user.isEmailVerified) {
+    throw new AuthenticationError('Verify your email before signing in to the logistics portal.');
   }
 
   const verifyResult = await otpService.verifyOtp({
@@ -793,4 +930,15 @@ async function logout(userId, rawRefreshToken) {
   logger.info('User logged out', { userId });
 }
 
-module.exports = { register, login, refreshAccessToken, requestOtp, verifyOtp, loginWithOtp, logout, googleLogin };
+module.exports = {
+  register,
+  login,
+  refreshAccessToken,
+  requestOtp,
+  verifyOtp,
+  requestEmailOtp,
+  verifyEmailOtp,
+  loginWithOtp,
+  logout,
+  googleLogin,
+};

@@ -91,6 +91,24 @@ const googleLogin = async (req, res, next) => {
   }
 };
 
+const requestEmailOtp = async (req, res, next) => {
+  try {
+    const result = await authService.requestEmailOtp(req.body.email);
+    return sendSuccess(res, result);
+  } catch (err) {
+    next(err);
+  }
+};
+
+const verifyEmailOtp = async (req, res, next) => {
+  try {
+    const result = await authService.verifyEmailOtp(req.body.email, req.body.code);
+    return sendSuccess(res, result);
+  } catch (err) {
+    next(err);
+  }
+};
+
 const loginWithOtp = async (req, res, next) => {
   try {
     const { identifier, email, phone, code } = req.body;
@@ -113,4 +131,16 @@ const me = async (req, res, next) => {
   }
 };
 
-module.exports = { register, login, refresh, logout, requestOtp, verifyOtp, googleLogin, loginWithOtp, me };
+module.exports = {
+  register,
+  login,
+  refresh,
+  logout,
+  requestOtp,
+  verifyOtp,
+  requestEmailOtp,
+  verifyEmailOtp,
+  googleLogin,
+  loginWithOtp,
+  me,
+};

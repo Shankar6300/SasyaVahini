@@ -19,6 +19,7 @@ import {
   setPreviewSession,
   getPreviewPersona,
   setPreviewPersona,
+  isPreviewSession,
 } from '../services/auth.storage';
 
 // ─── State & Actions ──────────────────────────────────────────────────────
@@ -146,6 +147,16 @@ export function AuthProvider({ children }) {
     return data.data;
   }, []);
 
+  const requestEmailOtp = useCallback(async (email) => {
+    const { data } = await api.post('/auth/email-otp/request', { email });
+    return data.data;
+  }, []);
+
+  const verifyEmailOtp = useCallback(async (email, code) => {
+    const { data } = await api.post('/auth/email-otp/verify', { email, code });
+    return data.data;
+  }, []);
+
   const loginWithOtp = useCallback(async (phone, code) => {
     dispatch({ type: AUTH_ACTIONS.CLEAR_ERROR });
     try {
@@ -269,6 +280,8 @@ export function AuthProvider({ children }) {
         googleLogin,
         loginWithOtpSession,
         requestOtp,
+        requestEmailOtp,
+        verifyEmailOtp,
         loginWithOtp,
         previewLogin,
         switchPreviewPersona,

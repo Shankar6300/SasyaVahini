@@ -1210,6 +1210,132 @@
   gap: 16px;
 }
 
+/* Logistics authentication reuses the buyer portal layout and form styling. */
+.logistics-auth-layout .buyer-auth-right {
+  align-items: flex-start;
+}
+
+.logistics-register-layout .buyer-form-container {
+  max-width: 760px;
+}
+
+.logistics-register-card {
+  max-width: none !important;
+  text-align: left !important;
+}
+
+.logistics-register-card .form-group {
+  margin-bottom: 16px;
+}
+
+.logistics-register-card .form-label {
+  color: var(--buyer-text);
+  font-size: 14px;
+  font-weight: 500;
+  margin-bottom: 6px;
+}
+
+.logistics-register-card .form-input,
+.logistics-register-card .form-select {
+  width: 100%;
+  min-height: 42px;
+  padding: 10px 14px;
+  border: 1px solid var(--buyer-border);
+  border-radius: var(--buyer-radius-sm);
+  color: var(--buyer-text);
+  background: var(--buyer-surface);
+  font: inherit;
+  box-sizing: border-box;
+  transition: border-color var(--buyer-transition), box-shadow var(--buyer-transition);
+}
+
+.logistics-register-card .form-input:focus,
+.logistics-register-card .form-select:focus {
+  border-color: var(--buyer-primary);
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(36, 92, 67, 0.1);
+}
+
+.logistics-register-card .form-input.error {
+  border-color: var(--buyer-error);
+}
+
+.logistics-register-card .form-error {
+  color: var(--buyer-error);
+}
+
+.logistics-register-card #register-submit-btn {
+  min-height: 46px;
+  border-radius: var(--buyer-radius-sm);
+  background: var(--buyer-primary);
+  color: white;
+  font-weight: 600;
+}
+
+.logistics-register-card #register-submit-btn:hover:not(:disabled) {
+  background: var(--buyer-primary-hover);
+}
+
+.logistics-email-destination {
+  margin: 0 0 20px;
+}
+
+.logistics-demo-panel {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--buyer-border-light);
+}
+
+.logistics-demo-title {
+  margin: 0 0 10px;
+  color: var(--buyer-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.logistics-demo-actions,
+.logistics-portal-links {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.logistics-demo-actions .buyer-btn {
+  min-height: 40px;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+
+.logistics-portal-links {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--buyer-border-light);
+}
+
+.logistics-portal-links a {
+  padding: 10px;
+  border-radius: var(--buyer-radius-sm);
+  background: var(--buyer-sage-light);
+  color: var(--buyer-text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+}
+
+.logistics-portal-links a:hover {
+  background: var(--buyer-sage);
+  color: var(--buyer-primary);
+}
+
+@media (max-width: 480px) {
+  .logistics-demo-actions,
+  .logistics-portal-links {
+    grid-template-columns: 1fr;
+  }
+}
+
 .buyer-top-header-row {
   display: flex;
   align-items: center;

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Leaf,
   Truck,
@@ -10,7 +10,6 @@ import {
   FileText,
   ShieldCheck,
   Thermometer,
-  Phone,
   CreditCard,
   Camera,
   AlertCircle,
@@ -27,14 +26,18 @@ import GoogleLoginButton from '../components/GoogleLoginButton';
 import OtpVerificationModal from '../components/OtpVerificationModal';
 import BuyerTypeSelector from '../components/buyer/BuyerTypeSelector';
 import api from '../services/api';
+import AuthLayout from '../components/buyer/AuthLayout';
 import '../styles/buyer-auth.css';
 
 export default function RegisterPage() {
-  const { register } = useAuth();
+  const { register, requestEmailOtp, verifyEmailOtp } = useAuth();
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
-  const presetRole = searchParams.get('role');
+  const presetRole =
+    searchParams.get('role') ||
+    (location.pathname === '/logistics/register' ? 'LOGISTICS' : null);
   const presetEmail = searchParams.get('email') || '';
   const presetName = searchParams.get('name') || '';
   const presetGoogleId = searchParams.get('googleId') || '';
@@ -156,12 +159,16 @@ export default function RegisterPage() {
   const [emailOtpModalOpen, setEmailOtpModalOpen] = useState(false);
   const [pendingSubmitAfterOtp, setPendingSubmitAfterOtp] = useState(false);
   const [sendingEmailOtp, setSendingEmailOtp] = useState(false);
-
   const [errors, setErrors] = useState({});
   const [buyerSubtype, setBuyerSubtype] = useState('consumer');
   const [apiError, setApiError] = useState('');
   const [success, setSuccess] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [emailRegistrationStarted, setEmailRegistrationStarted] = useState(false);
+  const [emailOtpSent, setEmailOtpSent] = useState(false);
+  const [emailOtp, setEmailOtp] = useState('');
+  const [emailOtpLoading, setEmailOtpLoading] = useState(false);
+  const [emailOtpError, setEmailOtpError] = useState('');
 
   // File upload simulation / Base64 converter
   const handleFileUpload = (fieldName, file) => {
@@ -219,6 +226,43 @@ export default function RegisterPage() {
     }
   };
 
+  const handleSendLogisticsEmailOtp = async () => {
+    setEmailOtpLoading(true);
+    setEmailOtpError('');
+    try {
+      const result = await requestEmailOtp(form.email.trim().toLowerCase());
+      if (result.verified) {
+        setEmailRegistrationStarted(false);
+        setSuccess(true);
+        return;
+      }
+      setEmailOtpSent(true);
+      setEmailOtp(result.devCode || '');
+    } catch (err) {
+      setEmailOtpError(err.message || 'Unable to send email verification code.');
+    } finally {
+      setEmailOtpLoading(false);
+    }
+  };
+
+  const handleVerifyEmailOtp = async () => {
+    if (!/^\d{6}$/.test(emailOtp)) {
+      setEmailOtpError('Enter the 6-digit code sent to your email.');
+      return;
+    }
+    setEmailOtpLoading(true);
+    setEmailOtpError('');
+    try {
+      await verifyEmailOtp(form.email.trim().toLowerCase(), emailOtp);
+      setEmailRegistrationStarted(false);
+      setSuccess(true);
+    } catch (err) {
+      setEmailOtpError(err.message || 'Email verification failed.');
+    } finally {
+      setEmailOtpLoading(false);
+    }
+  };
+
   const validate = () => {
     const errs = {};
     if (!form.name.trim() || form.name.length < 2) errs.name = t('auth.nameRequired', 'Name must be at least 2 characters');
@@ -254,6 +298,7 @@ export default function RegisterPage() {
   };
 
   const handleChange = (e) => {
+    if (emailRegistrationStarted) return;
     const { name, value, type, checked } = e.target;
     setForm((f) => ({ ...f, [name]: type === 'checkbox' ? checked : value }));
     if (name === 'email' && !form.googleId) {
@@ -266,6 +311,7 @@ export default function RegisterPage() {
   };
 
   const handleRoleSelect = (role) => {
+    if (emailRegistrationStarted) return;
     setForm((f) => ({ ...f, role }));
     if (errors.role) setErrors((e2) => ({ ...e2, role: '' }));
   };
@@ -398,7 +444,12 @@ export default function RegisterPage() {
       }
 
       await register(payload);
-      setSuccess(true);
+      if (form.role === 'LOGISTICS' && !emailOtpVerified && !form.googleId) {
+        setEmailRegistrationStarted(true);
+        await handleSendLogisticsEmailOtp();
+      } else {
+        setSuccess(true);
+      }
     } catch (err) {
       setApiError(err.message || t('auth.registerFailed', 'Registration failed. Please try again.'));
     } finally {
@@ -408,6 +459,7 @@ export default function RegisterPage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (emailRegistrationStarted) return;
     const errs = validate();
     if (Object.keys(errs).length) {
       setErrors(errs);
@@ -426,10 +478,11 @@ export default function RegisterPage() {
     await submitRegistration(verifiedEmailCode);
   };
 
+  const isLogistics = form.role === 'LOGISTICS';
+
   if (success) {
-    return (
-      <div className="auth-page">
-        <div className="auth-card" style={{ textAlign: 'center', maxWidth: 560 }}>
+    const successCard = (
+      <div className={isLogistics ? 'buyer-form-card logistics-register-card' : 'auth-card'} style={{ textAlign: 'center', maxWidth: 560 }}>
           <div style={{ fontSize: 52, marginBottom: 'var(--space-4)' }}>🎉</div>
           <h1 className="auth-title">
             {form.role === 'LOGISTICS' ? 'Transport Partner Onboarding Submitted!' : t('auth.accountCreated', 'Account Created!')}
@@ -480,38 +533,101 @@ export default function RegisterPage() {
                 : t('auth.goToLogin', 'Go to Sign In')}
             </Button>
           </div>
-        </div>
       </div>
+    );
+    if (isLogistics) {
+      return (
+        <AuthLayout
+          brandVariant="logistics"
+          title="Registration submitted"
+          subtitle="Your transport partner account is ready for verification."
+          className="logistics-auth-layout logistics-register-layout"
+        >
+          {successCard}
+        </AuthLayout>
+      );
+    }
+    return <div className="auth-page">{successCard}</div>;
+  }
+
+  if (emailRegistrationStarted) {
+    return (
+      <AuthLayout
+        brandVariant="logistics"
+        title="Verify your email"
+        subtitle="Enter the code sent to your email to finish logistics registration."
+        className="logistics-auth-layout"
+      >
+        <div className="buyer-form-card logistics-register-card">
+          <div className="flex justify-end mb-4">
+            <LanguageSelector />
+          </div>
+          <p className="buyer-form-subtitle logistics-email-destination">
+            A 6-digit code was sent to <strong>{form.email}</strong>. Logistics sign-in is unavailable until your email is verified.
+          </p>
+          {emailOtpError && <Alert variant="error" className="mb-4">{emailOtpError}</Alert>}
+          {emailOtpSent && (
+            <div className="space-y-3">
+              <FormField
+                id="reg-email-otp"
+                label="Email verification code"
+                name="emailOtp"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                required
+                value={emailOtp}
+                onChange={(e) => setEmailOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="6-digit code"
+              />
+              <Button
+                type="button"
+                variant="primary"
+                fullWidth
+                loading={emailOtpLoading}
+                disabled={emailOtpLoading}
+                onClick={handleVerifyEmailOtp}
+              >
+                Verify email
+              </Button>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={handleSendLogisticsEmailOtp}
+            disabled={emailOtpLoading}
+            className="mt-4 w-full text-sm font-bold text-emerald-800 underline disabled:opacity-60"
+          >
+            {emailOtpLoading ? 'Please wait...' : emailOtpSent ? 'Resend code' : 'Send verification code'}
+          </button>
+        </div>
+      </AuthLayout>
     );
   }
 
-  const isLogistics = form.role === 'LOGISTICS';
-
-  return (
-    <div className="auth-page" style={{ alignItems: 'flex-start', paddingTop: 'var(--space-8)', paddingBottom: 'var(--space-12)' }}>
-      <div className="auth-card relative" style={{ maxWidth: isLogistics ? 780 : 520, width: '100%', transition: 'all 0.3s ease' }}>
+  const registrationCard = (
+    <div
+      className={isLogistics ? 'buyer-form-card logistics-register-card' : 'auth-card relative'}
+      style={isLogistics ? undefined : { maxWidth: 520, width: '100%', transition: 'all 0.3s ease' }}
+    >
         {/* Voice Assistant & Language selector */}
         <div className="flex justify-between items-center mb-3">
           <VoiceAssistant guideType={form.role === 'FPO' ? 'fpo' : (form.role === 'FARMER' ? 'farmer' : 'register')} buttonVariant="pill" />
           <LanguageSelector />
         </div>
 
-        {/* Logo */}
-        <div className="auth-logo">
-          <Leaf size={28} color="#07875B" strokeWidth={2.5} />
-          <span style={{ fontFamily: 'var(--font-display)', fontSize: 'var(--text-xl)', fontWeight: 700, color: 'var(--color-primary)' }}>
-            SasyaVahini
-          </span>
-        </div>
-
-        <h1 className="auth-title">
-          {isLogistics ? 'Transport Partner & Fleet Registration' : t('auth.registerTitle', 'Create your account')}
-        </h1>
-        <p className="auth-subtitle">
-          {isLogistics
-            ? 'Register as an individual driver, vehicle owner, or transport fleet company.'
-            : t('auth.registerSubtitle', 'Join the platform and start trading fairly')}
-        </p>
+        {!isLogistics && (
+          <>
+            <div className="auth-logo">
+              <Leaf size={28} color="#07875B" strokeWidth={2.5} />
+              <span style={{ fontFamily: 'var(--font-display)', fontSize: 'var(--text-xl)', fontWeight: 700, color: 'var(--color-primary)' }}>
+                SasyaVahini
+              </span>
+            </div>
+            <h1 className="auth-title">{t('auth.registerTitle', 'Create your account')}</h1>
+            <p className="auth-subtitle">{t('auth.registerSubtitle', 'Join the platform and start trading fairly')}</p>
+          </>
+        )}
 
         {/* Google Quick Sign-Up */}
         <div className="my-3">
@@ -706,22 +822,24 @@ export default function RegisterPage() {
                 <div className="flex-1">
                   <FormField
                     id="reg-phone"
-                    label={t('auth.phone', 'Mobile Number *')}
+                    label={t('auth.phone', 'Mobile number *')}
                     name="phone"
                     type="tel"
+                    autoComplete="tel"
                     required
                     value={form.phone}
                     onChange={handleChange}
                     error={errors.phone}
                     placeholder="+919876543210"
-                    hint="Required contact number for buyer orders & delivery driver updates"
+                    hint={isLogistics ? 'Required for driver dispatch and operational contact.' : 'Required contact number for buyer orders & delivery driver updates'}
                   />
                 </div>
                 <div className="flex items-center gap-2 pb-1">
                   <VoiceInput
                     onResult={(transcript) => {
+                      if (emailRegistrationStarted) return;
                       const cleaned = transcript.replace(/[^0-9+]/g, '');
-                      setForm(f => ({ ...f, phone: cleaned || transcript }));
+                      setForm((f) => ({ ...f, phone: cleaned || transcript }));
                     }}
                     title={t('auth.speakPhoneNumber', 'Speak your phone number')}
                   />
@@ -972,11 +1090,13 @@ export default function RegisterPage() {
             variant="primary"
             fullWidth
             loading={loading || sendingEmailOtp}
-            disabled={loading || sendingEmailOtp}
+            disabled={loading || sendingEmailOtp || emailRegistrationStarted}
             className="mt-6"
             id="register-submit-btn"
           >
-            {sendingEmailOtp
+            {emailRegistrationStarted
+              ? 'Verify email to continue'
+              : sendingEmailOtp
               ? 'Sending Email OTP...'
               : !form.googleId && !emailOtpVerified
               ? t('auth.verifyEmailAndCreate', 'Verify Email & Create Account')
@@ -999,11 +1119,32 @@ export default function RegisterPage() {
 
         <p style={{ textAlign: 'center', marginTop: 'var(--space-6)', fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)' }}>
           {t('auth.alreadyHaveAccount', 'Already have an account?')}{' '}
-          <Link to="/login" style={{ color: 'var(--color-primary)', fontWeight: 600 }}>
+          <Link
+            to={isLogistics ? '/logistics/login' : form.role === 'BUYER' ? '/buyer/login' : '/login'}
+            style={{ color: 'var(--color-primary)', fontWeight: 600 }}
+          >
             {t('auth.signIn', 'Sign In')}
           </Link>
         </p>
-      </div>
+    </div>
+  );
+
+  if (isLogistics) {
+    return (
+      <AuthLayout
+        brandVariant="logistics"
+        title="Transport partner registration"
+        subtitle="Create an account for an individual driver, vehicle owner, or fleet operator."
+        className="logistics-auth-layout logistics-register-layout"
+      >
+        {registrationCard}
+      </AuthLayout>
+    );
+  }
+
+  return (
+    <div className="auth-page" style={{ alignItems: 'flex-start', paddingTop: 'var(--space-8)', paddingBottom: 'var(--space-12)' }}>
+      {registrationCard}
     </div>
   );
 }
