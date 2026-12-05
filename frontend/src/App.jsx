@@ -62,11 +62,11 @@ export default function App() {
         <Route path="/register"    element={<RegisterPage />} />
         <Route path="/unauthorized" element={<UnauthorizedPage />} />
 
-        {/* Protected AI Market Intelligence (Accessible across all authenticated roles) */}
+        {/* Protected AI Market Intelligence (Seller / FPO / Ops roles) */}
         <Route
           path="/market-intelligence"
           element={
-            <ProtectedRoute roles={['FARMER', 'BUYER', 'ADMIN', 'FPO', 'LOGISTICS']}>
+            <ProtectedRoute roles={['FARMER', 'ADMIN', 'FPO', 'LOGISTICS']}>
               <MarketIntelligencePage />
             </ProtectedRoute>
           }
@@ -74,7 +74,7 @@ export default function App() {
         <Route
           path="/prices"
           element={
-            <ProtectedRoute roles={['FARMER', 'BUYER', 'ADMIN', 'FPO', 'LOGISTICS']}>
+            <ProtectedRoute roles={['FARMER', 'ADMIN', 'FPO', 'LOGISTICS']}>
               <MarketIntelligencePage />
             </ProtectedRoute>
           }

@@ -2,7 +2,6 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import marketplaceApi from '@/services/marketplaceApi';
-import CategoryNavigation from '@/components/buyer/marketplace/CategoryNavigation';
 import ProductSearch from '@/components/buyer/marketplace/ProductSearch';
 import ProductFilters from '@/components/buyer/marketplace/ProductFilters';
 import ProductSorting from '@/components/buyer/marketplace/ProductSorting';
@@ -18,7 +17,6 @@ export default function MarketplacePage() {
   const navigate = useNavigate();
 
   // State
-  const [categories, setCategories] = useState([]);
   const [products, setProducts] = useState([]);
   const [pagination, setPagination] = useState({ page: 1, totalPages: 1, totalCount: 0 });
   const [stats, setStats] = useState({ activeListings: 0, totalAvailableKg: 0, avgMandiSavingsPercent: 14.5 });
@@ -43,19 +41,15 @@ export default function MarketplacePage() {
     page: parseInt(searchParams.get('page') || '1', 10),
   });
 
-  // Load categories and stats on mount
+  // Load marketplace stats on mount
   useEffect(() => {
     let mounted = true;
 
     async function initData() {
       try {
-        const [cats, st] = await Promise.all([
-          marketplaceApi.getCategories(),
-          marketplaceApi.getMarketplaceStats(),
-        ]);
-        if (mounted) {
-          setCategories(cats || []);
-          if (st) setStats(st);
+        const st = await marketplaceApi.getMarketplaceStats();
+        if (mounted && st) {
+          setStats(st);
         }
       } catch (err) {
         console.error('Failed to load marketplace initial data', err);
@@ -124,10 +118,6 @@ export default function MarketplacePage() {
   const handleLocationChange = (loc) => {
     setDeliveryLocation(loc);
     setFilters((prev) => ({ ...prev, page: 1 }));
-  };
-
-  const handleCategorySelect = (categoryName) => {
-    setFilters((prev) => ({ ...prev, category: categoryName, page: 1 }));
   };
 
   const handleSearch = (query) => {
@@ -237,14 +227,6 @@ export default function MarketplacePage() {
           )}
         </div>
       </section>
-
-      {/* ── Dynamic Category Navigation ────────────────────────────────────── */}
-      <CategoryNavigation
-        categories={categories}
-        selectedCategory={filters.category}
-        onSelectCategory={handleCategorySelect}
-        totalProductCount={pagination.totalCount || stats.activeListings || 12}
-      />
 
       {/* ── Dedicated Buyer Delivery Location Reference Bar ─────────────────── */}
       <DeliveryLocationBar

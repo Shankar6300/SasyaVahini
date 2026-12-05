@@ -33,6 +33,7 @@ vi.mock('@/services/marketplaceApi', () => ({
 vi.mock('@/services/buyerApi', () => {
   const mockBuyerApi = {
     getAddresses: vi.fn(),
+    createAddress: vi.fn(),
   };
   return {
     buyerApi: mockBuyerApi,
@@ -294,5 +295,262 @@ describe('Version 2 Phase 3: Direct Order Request & Discussion Room UI', () => {
       expect(screen.getByText(/15-Minute Soft Reservation Expired/i)).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /Confirm Final Agreement/i })).toBeDisabled();
     });
+  });
+
+  it('lists all saved addresses in Preferred Delivery Address dropdown and lets buyer add a new address instantly', async () => {
+    const secondAddr = {
+      id: 'addr-2',
+      addressType: 'BUSINESS',
+      recipientName: 'FreshBasket Cold Hub 2',
+      contactNumber: '9876543210',
+      addressLine1: 'Plot 18, APMC Market Yard',
+      city: 'Nashik',
+      state: 'Maharashtra',
+      postalCode: '422001',
+      isDefault: false,
+    };
+
+    buyerApi.getAddresses
+      .mockResolvedValueOnce([
+        {
+          id: 'addr-1',
+          addressType: 'BUSINESS',
+          recipientName: 'FreshBasket Hub',
+          addressLine1: 'Agro Logistics Park',
+          city: 'Pune',
+          state: 'Maharashtra',
+          postalCode: '411028',
+          isDefault: true,
+        },
+        secondAddr,
+      ])
+      .mockResolvedValueOnce([
+        {
+          id: 'addr-1',
+          addressType: 'BUSINESS',
+          recipientName: 'FreshBasket Hub',
+          addressLine1: 'Agro Logistics Park',
+          city: 'Pune',
+          state: 'Maharashtra',
+          postalCode: '411028',
+          isDefault: true,
+        },
+        secondAddr,
+        {
+          id: 'addr-3',
+          addressType: 'HOME',
+          recipientName: 'Ganga Warehouse',
+          contactNumber: '9123456789',
+          addressLine1: 'Gate 4, Food Park',
+          city: 'Mumbai',
+          state: 'Maharashtra',
+          postalCode: '400001',
+          isDefault: false,
+        },
+      ]);
+
+    buyerApi.createAddress.mockResolvedValueOnce({
+      id: 'addr-3',
+      addressType: 'HOME',
+      recipientName: 'Ganga Warehouse',
+      contactNumber: '9123456789',
+      addressLine1: 'Gate 4, Food Park',
+      city: 'Mumbai',
+      state: 'Maharashtra',
+      postalCode: '400001',
+      isDefault: false,
+    });
+
+    render(
+      <BrowserRouter>
+        <ToastProvider>
+          <RequestOrderModal isOpen onClose={vi.fn()} product={SAMPLE_LISTING} />
+        </ToastProvider>
+      </BrowserRouter>,
+    );
+
+    const addressSelect = await screen.findByLabelText(/Preferred Delivery Address/i);
+    await waitFor(() => {
+      expect(addressSelect.querySelectorAll('option').length).toBe(2);
+    });
+    expect(screen.getByRole('button', { name: /Saved Addresses \(2\)/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Add Address/i }));
+    expect(screen.getByRole('dialog', { name: /Add New Address/i })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText(/e\.g\. Rajesh Sharma/i), { target: { value: 'Ganga Warehouse' } });
+    fireEvent.change(screen.getByPlaceholderText(/10-digit mobile number/i), { target: { value: '9123456789' } });
+    fireEvent.change(screen.getByPlaceholderText(/e\.g\. Shop 4B, APMC Market Road/i), { target: { value: 'Gate 4, Food Park' } });
+    fireEvent.change(screen.getByPlaceholderText(/e\.g\. Pune/i), { target: { value: 'Mumbai' } });
+    fireEvent.change(screen.getByPlaceholderText(/6 digits/i), { target: { value: '400001' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /Save Address/i }));
+
+    await waitFor(() => {
+      expect(buyerApi.createAddress).toHaveBeenCalledWith(
+        expect.objectContaining({
+          recipientName: 'Ganga Warehouse',
+          city: 'Mumbai',
+          postalCode: '400001',
+        }),
+      );
+      expect(addressSelect.querySelectorAll('option').length).toBe(3);
+      expect(addressSelect.value).toBe('addr-3');
+    });
+  });
+
+  it('enforces minimum 1 lot (10 kg), clamps < 10 kg on blur, and hides "1 lot = 10 kg" text', async () => {
+    render(
+      <BrowserRouter>
+        <ToastProvider>
+          <RequestOrderModal isOpen onClose={vi.fn()} product={SAMPLE_LISTING} initialQuantity="10" />
+        </ToastProvider>
+      </BrowserRouter>,
+    );
+
+    const qtyInput = screen.getByLabelText(/Required Quantity/i);
+    const decBtn = screen.getByRole('button', { name: /Decrease by 1 lot/i });
+    const incBtn = screen.getByRole('button', { name: /Increase by 1 lot/i });
+
+    expect(screen.getByText(/Min: 1 lot \(10 kg\)/i)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/1 lot = 10\s*kg/i);
+    expect(qtyInput.value).toBe('10');
+    expect(decBtn).toBeDisabled();
+
+    // + 1 lot adds 10 kg -> 20 kg (2 lots)
+    fireEvent.click(incBtn);
+    expect(qtyInput.value).toBe('20');
+    expect(screen.getByText(/2 lots \(20 kg\)/i)).toBeInTheDocument();
+    expect(decBtn).not.toBeDisabled();
+
+    // - 1 lot subtracts 10 kg -> 10 kg (1 lot)
+    fireEvent.click(decBtn);
+    expect(qtyInput.value).toBe('10');
+
+    // Values below 10 kg show inline min error, disable submit, and clamp to 10 on blur
+    fireEvent.change(qtyInput, { target: { value: '5' } });
+    expect(screen.getByText(/Minimum order quantity is 1 lot \(10 kg\)/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Submit Order Request/i })).toBeDisabled();
+
+    fireEvent.blur(qtyInput);
+    expect(qtyInput.value).toBe('10');
+    expect(screen.getByRole('button', { name: /Submit Order Request/i })).not.toBeDisabled();
+
+    // Empty value also disables submit and clamps back to 10 on blur
+    fireEvent.change(qtyInput, { target: { value: '' } });
+    expect(screen.getByRole('button', { name: /Submit Order Request/i })).toBeDisabled();
+    fireEvent.blur(qtyInput);
+    expect(qtyInput.value).toBe('10');
+
+    // Non-multiples of 10 kg are rejected
+    fireEvent.change(qtyInput, { target: { value: '15' } });
+    fireEvent.click(screen.getByRole('button', { name: /Submit Order Request/i }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/multiples of 10 kg/i);
+  });
+
+  it('keeps only the 4 key filter tabs on OrderRequestsPage synced with real request data', async () => {
+    directOrderApi.getOrderRequests.mockResolvedValue({
+      serverTime: new Date().toISOString(),
+      total: 3,
+      orders: [
+        {
+          id: 'ord-1',
+          requestNumber: 'SV-REQ-1',
+          cropName: 'Tomato',
+          requestedQty: 100,
+          unit: 'kg',
+          preferredGrade: 'GRADE_A',
+          proposedUnitPrice: 24,
+          supplierName: 'Pune FPO',
+          status: 'PENDING_FARMER_RESPONSE',
+          createdAt: new Date().toISOString(),
+          reservation: { status: 'ACTIVE' },
+          negotiation: {},
+        },
+        {
+          id: 'ord-2',
+          requestNumber: 'SV-REQ-2',
+          cropName: 'Onion',
+          requestedQty: 200,
+          unit: 'kg',
+          preferredGrade: 'GRADE_A',
+          proposedUnitPrice: 22,
+          supplierName: 'Nashik FPO',
+          status: 'AWAITING_BUYER_CONFIRMATION',
+          createdAt: new Date().toISOString(),
+          reservation: { status: 'ACTIVE' },
+          negotiation: {},
+        },
+        {
+          id: 'ord-3',
+          requestNumber: 'SV-REQ-3',
+          cropName: 'Potato',
+          requestedQty: 150,
+          unit: 'kg',
+          preferredGrade: 'GRADE_A',
+          proposedUnitPrice: 18,
+          supplierName: 'Indore FPO',
+          status: 'QUALITY_REPORT_SUBMITTED',
+          qualityReportId: 'qr-1',
+          createdAt: new Date().toISOString(),
+          reservation: {},
+          negotiation: {},
+        },
+        {
+          id: 'ord-4',
+          requestNumber: 'SV-REQ-4',
+          cropName: 'Cucumber',
+          requestedQty: 100,
+          unit: 'kg',
+          preferredGrade: 'GRADE_A',
+          proposedUnitPrice: 25,
+          supplierName: 'Pune FPO',
+          status: 'COMPLETED',
+          qualityReportId: 'qr-2',
+          escrowStatus: 'COMPLETED',
+          createdAt: new Date().toISOString(),
+          reservation: {},
+          negotiation: {},
+        },
+      ],
+    });
+
+    render(
+      <BrowserRouter>
+        <ToastProvider>
+          <OrderRequestsPage onSelectOrder={vi.fn()} onBrowseMarketplace={vi.fn()} />
+        </ToastProvider>
+      </BrowserRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('SV-REQ-1')).toBeInTheDocument();
+    });
+
+    expect(screen.getByRole('button', { name: /All Requests\s*4/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Pending Farmer\s*1/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Awaiting Buyer\s*1/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Quality Ready\s*1/i })).toBeInTheDocument();
+
+    // Only the Phase 4 order (ord-3) should show "Review Quality Report", not the COMPLETED order (ord-4)
+    expect(screen.getAllByRole('button', { name: /Review Quality Report/i })).toHaveLength(1);
+
+    // Removed tabs must not exist
+    expect(screen.queryByRole('button', { name: /^Accepted$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^In Discussion$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Driver Assigned$/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Quality Report Pending Review & Escrow/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Pickup, Transit Tracking & Delivery Confirmation/i)).not.toBeInTheDocument();
+
+    // Filtering by Awaiting Buyer shows only SV-REQ-2
+    fireEvent.click(screen.getByRole('button', { name: /Awaiting Buyer/i }));
+    expect(screen.getByText('SV-REQ-2')).toBeInTheDocument();
+    expect(screen.queryByText('SV-REQ-1')).not.toBeInTheDocument();
+    expect(screen.queryByText('SV-REQ-3')).not.toBeInTheDocument();
+
+    // Filtering by Quality Ready shows only SV-REQ-3
+    fireEvent.click(screen.getByRole('button', { name: /Quality Ready/i }));
+    expect(screen.getByText('SV-REQ-3')).toBeInTheDocument();
+    expect(screen.queryByText('SV-REQ-2')).not.toBeInTheDocument();
   });
 });

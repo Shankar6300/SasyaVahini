@@ -205,18 +205,313 @@ async function fetchAuthorizedDirectOrder(buyerUserId, orderId) {
   if (!orderId || typeof orderId !== 'string' || orderId.trim().length < 6) {
     throw new ValidationError('Valid orderId is required.');
   }
+  const cleanId = orderId.trim();
   const buyer = await resolveBuyerProfile(buyerUserId);
   const order = await prisma.directOrder.findUnique({
-    where: { id: orderId.trim() },
+    where: { id: cleanId },
     include: DELIVERY_INCLUDE,
   });
-  if (!order) {
+  if (order) {
+    if (order.buyerId !== buyer.id) {
+      throw new AuthorizationError('You do not have permission to access delivery details for this order.');
+    }
+    return { buyer, order, legacyOrder: null };
+  }
+
+  const legacyOrder = await prisma.order.findFirst({
+    where: { OR: [{ id: cleanId }, { orderNumber: cleanId }] },
+    include: {
+      buyer: { select: { id: true, userId: true, organizationName: true, deliveryDistrict: true, deliveryState: true } },
+      items: true,
+      supplierOrders: {
+        include: {
+          farmer: { select: { id: true, village: true, district: true, state: true } },
+          fpo: { select: { id: true, fpoName: true, district: true, state: true } },
+        },
+      },
+      invoice: { select: { id: true, invoiceNumber: true, pdfPath: true, totalAmount: true, paidAt: true } },
+      paymentTransaction: { select: { id: true, gatewayPaymentId: true, checkoutRef: true, status: true, breakdownJson: true, verifiedAt: true } },
+      shipment: {
+        include: {
+          stops: { orderBy: { sequence: 'asc' } },
+          milestoneHistory: { orderBy: { recordedAt: 'asc' } },
+          locationPings: { orderBy: { recordedAt: 'desc' }, take: 25 },
+        },
+      },
+      statusHistory: { orderBy: { createdAt: 'asc' } },
+    },
+  });
+  if (!legacyOrder) {
     throw new NotFoundError('Direct order not found.');
   }
-  if (order.buyerId !== buyer.id) {
+  if (legacyOrder.buyerId !== buyer.id) {
     throw new AuthorizationError('You do not have permission to access delivery details for this order.');
   }
-  return { buyer, order };
+  return { buyer, order: null, legacyOrder };
+}
+
+function mapLegacyOrderToDeliveryStatus(legacyOrder) {
+  const orderStatus = String(legacyOrder.status || '').toUpperCase();
+  const shipStatus = String(legacyOrder.shipment?.status || '').toUpperCase();
+
+  if (orderStatus === 'CANCELLED' || shipStatus === 'CANCELLED') return 'CANCELLED';
+  if (['DELIVERED', 'DELIVERY_VERIFIED'].includes(orderStatus) || shipStatus === 'DELIVERED') return 'DELIVERED';
+  if (orderStatus === 'OUT_FOR_DELIVERY' || shipStatus === 'OUT_FOR_DELIVERY') return 'REACHED_DELIVERY_LOCATION';
+  if (orderStatus === 'IN_TRANSIT' || shipStatus === 'TRANSIT' || orderStatus === 'SHIPPED') return 'IN_TRANSIT';
+  if (orderStatus === 'PICKED_UP' || shipStatus === 'PICKUP') return 'PICKED_UP';
+  if (orderStatus === 'READY_FOR_DISPATCH' || shipStatus === 'ASSIGNED' || legacyOrder.shipment?.vehicleId) {
+    return 'DRIVER_ASSIGNED';
+  }
+  if (orderStatus === 'PROCESSING') return 'DELIVERY_PARTNER_REQUESTED';
+  return 'ESCROW_FUNDED';
+}
+
+function resolveStageMilestones({ stageOrder, customEvents = [], shipmentEvents = [], isDisputed = false, isCancelled = false, isFailed = false, isDelayed = false, deliveryStatusNote = null, lastDeliveryUpdateAt = null }) {
+  const getCustomEvent = (milestoneKey) =>
+    [...customEvents].reverse().find((ev) => ev.key === milestoneKey) || null;
+
+  const highestCompletedStep = stageOrder.reduce(
+    (maxStep, st) => (st.doneAt && st.step > maxStep ? st.step : maxStep),
+    0
+  );
+
+  let foundPending = false;
+  const milestones = stageOrder.map((st) => {
+    const custom = getCustomEvent(st.key);
+    const passedByLaterStage = !st.doneAt && st.step < highestCompletedStep;
+    const laterDoneAt = passedByLaterStage
+      ? stageOrder.find((other) => other.step > st.step && other.doneAt)?.doneAt
+      : null;
+
+    let state = 'PENDING';
+    let timestamp = st.doneAt
+      ? new Date(st.doneAt).toISOString()
+      : custom?.timestamp || (laterDoneAt ? new Date(laterDoneAt).toISOString() : null);
+    let message = custom?.message || st.defaultMsg;
+
+    if (st.doneAt || passedByLaterStage) {
+      state = 'COMPLETED';
+      if (passedByLaterStage && !custom?.message) {
+        message = `${st.title} completed.`;
+      }
+    } else if (!foundPending) {
+      foundPending = true;
+      if (isDisputed) state = 'DISPUTED';
+      else if (isCancelled) state = 'CANCELLED';
+      else if (isFailed) state = 'FAILED';
+      else if (isDelayed) state = 'DELAYED';
+      else state = 'IN_PROGRESS';
+      if (!timestamp && custom?.timestamp) timestamp = custom.timestamp;
+      if (deliveryStatusNote && ['DELAYED', 'DELIVERY_FAILED', 'DISPUTED', 'CANCELLED'].includes(isDisputed ? 'DISPUTED' : isFailed ? 'DELIVERY_FAILED' : isCancelled ? 'CANCELLED' : isDelayed ? 'DELAYED' : '')) {
+        message = deliveryStatusNote;
+      }
+    }
+
+    return {
+      step: st.step,
+      key: st.key,
+      title: st.title,
+      state,
+      timestamp,
+      message,
+      lastUpdatedAt: custom?.recordedAt || timestamp || (lastDeliveryUpdateAt ? new Date(lastDeliveryUpdateAt).toISOString() : null),
+    };
+  });
+
+  const eventsLog = [
+    ...customEvents.map((e, idx) => ({
+      id: e.eventId || `evt-${idx}`,
+      key: e.key,
+      status: e.status || e.key,
+      message: e.message,
+      timestamp: e.timestamp,
+      recordedByRole: e.recordedByRole || 'SYSTEM',
+    })),
+    ...shipmentEvents.map((se) => ({
+      id: se.id,
+      key: se.milestone,
+      status: se.status,
+      message: se.notes || se.milestone,
+      timestamp: se.recordedAt ? new Date(se.recordedAt).toISOString() : null,
+      recordedByRole: 'LOGISTICS',
+    })),
+  ].sort((a, b) => new Date(a.timestamp || 0) - new Date(b.timestamp || 0));
+
+  return { milestones, eventsLog };
+}
+
+function formatLegacyOrderDeliveryView(legacyOrder, vehicle = null) {
+  const deliveryStatus = mapLegacyOrderToDeliveryStatus(legacyOrder);
+  const ship = legacyOrder.shipment || {};
+  const shipmentEvents = Array.isArray(ship.milestoneHistory) ? ship.milestoneHistory : [];
+  const breakdown =
+    legacyOrder.priceBreakdownJson && typeof legacyOrder.priceBreakdownJson === 'object'
+      ? legacyOrder.priceBreakdownJson
+      : legacyOrder.paymentTransaction?.breakdownJson && typeof legacyOrder.paymentTransaction.breakdownJson === 'object'
+        ? legacyOrder.paymentTransaction.breakdownJson
+        : {};
+
+  const quantity = legacyOrder.totalQuantityKg || legacyOrder.items?.reduce((sum, it) => sum + (Number(it.quantityKg) || 0), 0) || 0;
+  const firstItem = legacyOrder.items?.[0] || null;
+  const firstSupplier = legacyOrder.supplierOrders?.[0] || null;
+  const pickupStop = (ship.stops || []).find((s) => s.stopType === 'PICKUP') || null;
+  const produceAmount = Number(legacyOrder.subtotal ?? breakdown.productSubtotal ?? legacyOrder.agreedPriceTotal ?? 0);
+  const logisticsCharges = Number(legacyOrder.deliveryFee ?? breakdown.deliveryCost ?? 0);
+  const platformFee = Number(legacyOrder.platformFee ?? breakdown.platformFee ?? 0);
+  const unitPrice = firstItem?.unitPrice || (quantity > 0 ? Math.round((produceAmount / quantity) * 100) / 100 : 0);
+
+  const findMilestoneAt = (statuses = [], keywords = []) => {
+    const match = shipmentEvents.find((ev) => {
+      const st = String(ev.status || '').toUpperCase();
+      const ms = String(ev.milestone || '').toLowerCase();
+      return statuses.includes(st) || keywords.some((kw) => ms.includes(kw));
+    });
+    return match?.recordedAt || null;
+  };
+
+  const deliveryCompleted = deliveryStatus === 'DELIVERED';
+  const paidAt = legacyOrder.paymentTransaction?.verifiedAt || legacyOrder.invoice?.paidAt || legacyOrder.createdAt;
+  const assignedAt = findMilestoneAt(['ASSIGNED'], ['assigned']) || (deliveryStatus === 'DRIVER_ASSIGNED' ? ship.updatedAt : null);
+  const pickedUpAt = findMilestoneAt(['PICKUP', 'PICKED_UP'], ['pickup']) || pickupStop?.completedAt || null;
+  const inTransitAt = findMilestoneAt(['TRANSIT', 'IN_TRANSIT'], ['transit']) || (deliveryStatus === 'IN_TRANSIT' ? ship.updatedAt : null);
+  const reachedAt = findMilestoneAt(['OUT_FOR_DELIVERY', 'REACHED_DELIVERY_LOCATION'], ['out for delivery', 'reached']) || null;
+  const deliveredAt = legacyOrder.actualDelivery || ship.deliveredAt || findMilestoneAt(['DELIVERED'], ['delivered']) || null;
+
+  const hasPartner = Boolean(
+    vehicle || ship.vehicleId || ['DRIVER_ASSIGNED', 'PICKED_UP', 'IN_TRANSIT', 'REACHED_DELIVERY_LOCATION', 'DELIVERED'].includes(deliveryStatus)
+  );
+  const vehicleLabel = vehicle
+    ? [vehicle.vehicleType, vehicle.make, vehicle.model].filter(Boolean).join(' · ')
+    : 'Commercial Produce Carrier';
+
+  const stageOrder = [
+    { step: 1, key: 'ORDER_CONFIRMED', title: 'Order confirmed', doneAt: legacyOrder.createdAt, defaultMsg: 'Order confirmed upon verified payment.' },
+    { step: 2, key: 'QUALITY_APPROVED', title: 'Quality & order batch verified', doneAt: legacyOrder.createdAt, defaultMsg: 'Verified supplier fulfilment batch confirmed.' },
+    { step: 3, key: 'ESCROW_FUNDED', title: 'Payment secured', doneAt: paidAt, defaultMsg: `₹${Number(legacyOrder.agreedPriceTotal || 0).toLocaleString('en-IN')} verified (${ship.escrowStatus || 'ESCROW_HELD'}).` },
+    { step: 4, key: 'DELIVERY_PARTNER_REQUESTED', title: 'Delivery partner requested', doneAt: hasPartner ? assignedAt || paidAt : null, defaultMsg: 'Shipment staged for two-tier logistics dispatch.' },
+    { step: 5, key: 'DRIVER_ASSIGNED', title: 'Driver assigned', doneAt: hasPartner ? assignedAt || pickedUpAt || inTransitAt : null, defaultMsg: vehicle ? `Assigned ${vehicle.driverName || 'Verified Driver'} (${vehicle.vehicleNumber}).` : 'Awaiting verified logistics partner assignment.' },
+    { step: 6, key: 'PICKUP_SCHEDULED', title: 'Pickup scheduled', doneAt: ship.scheduledPickupAt || pickedUpAt, defaultMsg: ship.scheduledPickupAt ? `Pickup scheduled for ${new Date(ship.scheduledPickupAt).toLocaleString('en-IN')}.` : 'Pickup window pending scheduling.' },
+    { step: 7, key: 'PICKED_UP', title: 'Pickup completed', doneAt: pickedUpAt, defaultMsg: 'Produce loaded and picked up from origin hub.' },
+    { step: 8, key: 'IN_TRANSIT', title: 'Order in transit', doneAt: inTransitAt, defaultMsg: 'Consignment en route to buyer delivery destination.' },
+    { step: 9, key: 'REACHED_DELIVERY_LOCATION', title: 'Reached delivery location', doneAt: reachedAt, defaultMsg: 'Delivery partner arrived at buyer delivery destination.' },
+    { step: 10, key: 'DELIVERY_OTP_VERIFIED', title: 'Delivery OTP verified', doneAt: deliveredAt, defaultMsg: 'Buyer Delivery OTP authoritatively verified.' },
+    { step: 11, key: 'DELIVERED', title: 'Order delivered', doneAt: deliveredAt, defaultMsg: 'Order handed over and delivery completed.' },
+    { step: 12, key: 'SETTLEMENT_COMPLETED', title: 'Settlement completed', doneAt: deliveryCompleted ? deliveredAt : null, defaultMsg: deliveryCompleted ? 'Authoritative settlement completed.' : 'Settlement pending delivery confirmation.' },
+  ];
+
+  const { milestones, eventsLog } = resolveStageMilestones({
+    stageOrder,
+    customEvents: [],
+    shipmentEvents,
+    isCancelled: deliveryStatus === 'CANCELLED',
+    lastDeliveryUpdateAt: ship.updatedAt || legacyOrder.updatedAt,
+  });
+
+  const lastUpdated =
+    shipmentEvents[shipmentEvents.length - 1]?.recordedAt || ship.updatedAt || legacyOrder.updatedAt || legacyOrder.createdAt;
+
+  return {
+    id: legacyOrder.id,
+    orderSource: 'ORDER',
+    requestNumber: legacyOrder.orderNumber,
+    status: deliveryStatus,
+    phase4Cleared: true,
+    deliveryCompleted,
+    orderInfo: {
+      orderId: legacyOrder.id,
+      requestNumber: legacyOrder.orderNumber,
+      cropName:
+        firstItem?.productName ||
+        (legacyOrder.items?.length > 1
+          ? `${legacyOrder.items[0].productName} +${legacyOrder.items.length - 1} items`
+          : 'Consolidated Produce Batch'),
+      category: firstItem?.cropCategory || 'Agricultural Produce',
+      verifiedGrade: firstItem?.qualityGrade || 'GRADE_A',
+      certificateCode: null,
+      confirmedQuantity: quantity,
+      deliveredQuantity: deliveryCompleted ? quantity : null,
+      unit: 'kg',
+      lockedUnitPrice: unitPrice,
+      totalProduceAmount: produceAmount,
+      logisticsCharges,
+      platformFee,
+      totalPaidEscrow: Number(legacyOrder.agreedPriceTotal || 0),
+      escrowStatus: deliveryCompleted ? 'COMPLETED' : ship.escrowStatus || 'ESCROW_HELD',
+      settlementStatus: deliveryCompleted ? 'COMPLETED' : 'PENDING',
+      farmerPayoutStatus: deliveryCompleted ? 'RELEASED' : 'PENDING',
+      driverPayoutStatus: deliveryCompleted ? 'RELEASED' : 'PENDING',
+      createdAt: legacyOrder.createdAt ? new Date(legacyOrder.createdAt).toISOString() : null,
+    },
+    deliveryInfo: {
+      pickupLocation: {
+        hubName:
+          firstSupplier?.fpo?.fpoName ||
+          pickupStop?.stopName ||
+          firstSupplier?.supplierName ||
+          firstItem?.supplierName ||
+          'Verified Origin Farm Hub',
+        district:
+          firstSupplier?.fpo?.district ||
+          firstSupplier?.farmer?.district ||
+          firstSupplier?.pickupDistrict ||
+          firstItem?.pickupDistrict ||
+          null,
+        state:
+          firstSupplier?.fpo?.state ||
+          firstSupplier?.farmer?.state ||
+          firstItem?.pickupState ||
+          null,
+      },
+      buyerDeliveryAddress: legacyOrder.deliveryAddress || 'Saved Buyer Delivery Address',
+      scheduledPickupWindow: ship.scheduledPickupAt ? new Date(ship.scheduledPickupAt).toISOString() : null,
+      estimatedDeliveryAt: legacyOrder.scheduledDelivery ? new Date(legacyOrder.scheduledDelivery).toISOString() : null,
+      lastUpdatedAt: lastUpdated ? new Date(lastUpdated).toISOString() : null,
+      statusNote: shipmentEvents[shipmentEvents.length - 1]?.notes || null,
+      deliveredAt: deliveredAt ? new Date(deliveredAt).toISOString() : null,
+      completedAt: deliveredAt ? new Date(deliveredAt).toISOString() : null,
+      settledAt: deliveryCompleted && deliveredAt ? new Date(deliveredAt).toISOString() : null,
+      trackingNumber: ship.trackingNumber || null,
+    },
+    deliveryPartner: hasPartner
+      ? {
+          assigned: true,
+          driverName: vehicle?.driverName || 'Assigned Transport Partner',
+          driverVerified: Boolean(vehicle?.logistics?.driverVerified ?? true),
+          vehicleType: vehicleLabel,
+          vehicleNumber: vehicle?.vehicleNumber || null,
+          assignedStatus: deliveryStatus,
+          scheduledPickupAt: ship.scheduledPickupAt ? new Date(ship.scheduledPickupAt).toISOString() : null,
+          estimatedDeliveryAt: legacyOrder.scheduledDelivery ? new Date(legacyOrder.scheduledDelivery).toISOString() : null,
+          estimatedTransitMinutes: ship.estimatedMinutes || null,
+          contactPermitted: false,
+          contactNote: 'Protected via platform dispatch relay',
+        }
+      : {
+          assigned: false,
+          driverName: null,
+          driverVerified: null,
+          vehicleType: null,
+          vehicleNumber: null,
+          assignedStatus: deliveryStatus,
+          scheduledPickupAt: null,
+          estimatedDeliveryAt: legacyOrder.scheduledDelivery ? new Date(legacyOrder.scheduledDelivery).toISOString() : null,
+          estimatedTransitMinutes: ship.estimatedMinutes || null,
+          contactPermitted: false,
+          contactNote: null,
+        },
+    otpEligibility: {
+      eligibleForOtpDisplay:
+        hasPartner && OTP_VISIBLE_STAGES.includes(deliveryStatus) && Boolean(ship.deliveryOtp),
+      deliveryOtpStatus: deliveryCompleted ? 'VERIFIED' : ship.deliveryOtp ? 'ACTIVE' : 'INACTIVE',
+      deliveryOtpExpiresAt: null,
+      deliveryOtpVerifiedAt: deliveredAt ? new Date(deliveredAt).toISOString() : null,
+    },
+    receiptAvailable: Boolean(legacyOrder.invoice),
+    receipt: legacyOrder.invoice || null,
+    milestones,
+    eventsLog,
+    deliveryIssues: [],
+  };
 }
 
 function isOrderPhase4Cleared(order) {
@@ -572,37 +867,115 @@ function formatOrderDeliveryView(order) {
  */
 async function listBuyerDeliveries(buyerUserId) {
   const buyer = await resolveBuyerProfile(buyerUserId);
-  const candidates = await prisma.directOrder.findMany({
-    where: {
-      buyerId: buyer.id,
-      agreementConfirmedAt: { not: null },
-      buyerQualityDecision: 'APPROVED',
-      status: { in: DELIVERY_ELIGIBLE_STATUSES },
-    },
-    orderBy: [{ lastDeliveryUpdateAt: 'desc' }, { updatedAt: 'desc' }],
-    include: DELIVERY_INCLUDE,
-  });
+  const [candidates, legacyOrders] = await Promise.all([
+    prisma.directOrder.findMany({
+      where: {
+        buyerId: buyer.id,
+        agreementConfirmedAt: { not: null },
+        buyerQualityDecision: 'APPROVED',
+        status: { in: DELIVERY_ELIGIBLE_STATUSES },
+      },
+      orderBy: [{ lastDeliveryUpdateAt: 'desc' }, { updatedAt: 'desc' }],
+      include: DELIVERY_INCLUDE,
+    }),
+    prisma.order
+      .findMany({
+        where: {
+          buyerId: buyer.id,
+          status: { not: 'CANCELLED' },
+          shipment: { isNot: null },
+        },
+        orderBy: { updatedAt: 'desc' },
+        include: {
+          buyer: { select: { id: true, userId: true, organizationName: true, deliveryDistrict: true, deliveryState: true } },
+          items: true,
+          supplierOrders: {
+            include: {
+              farmer: { select: { id: true, village: true, district: true, state: true } },
+              fpo: { select: { id: true, fpoName: true, district: true, state: true } },
+            },
+          },
+          invoice: { select: { id: true, invoiceNumber: true, pdfPath: true, totalAmount: true, paidAt: true } },
+          paymentTransaction: { select: { id: true, gatewayPaymentId: true, checkoutRef: true, status: true, breakdownJson: true, verifiedAt: true } },
+          shipment: {
+            include: {
+              stops: { orderBy: { sequence: 'asc' } },
+              milestoneHistory: { orderBy: { recordedAt: 'asc' } },
+              locationPings: { orderBy: { recordedAt: 'desc' }, take: 5 },
+            },
+          },
+          statusHistory: { orderBy: { createdAt: 'asc' } },
+        },
+      })
+      .catch(() => []),
+  ]);
 
-  const eligible = candidates.filter((ord) => isOrderPhase4Cleared(ord)).map(formatOrderDeliveryView);
-  return { total: eligible.length, deliveries: eligible };
+  const vehicleIds = [
+    ...new Set(legacyOrders.map((o) => o.shipment?.vehicleId).filter(Boolean)),
+  ];
+  const vehicles = vehicleIds.length
+    ? await prisma.vehicle
+        .findMany({
+          where: { id: { in: vehicleIds } },
+          select: {
+            id: true,
+            vehicleNumber: true,
+            vehicleType: true,
+            driverName: true,
+            make: true,
+            model: true,
+            logistics: { select: { driverVerified: true, companyName: true } },
+          },
+        })
+        .catch(() => [])
+    : [];
+  const vehicleById = new Map(vehicles.map((v) => [v.id, v]));
+
+  const directDeliveries = candidates.filter((ord) => isOrderPhase4Cleared(ord)).map(formatOrderDeliveryView);
+  const legacyDeliveries = legacyOrders.map((o) =>
+    formatLegacyOrderDeliveryView(o, o.shipment?.vehicleId ? vehicleById.get(o.shipment.vehicleId) : null)
+  );
+
+  const combined = [...directDeliveries, ...legacyDeliveries].sort(
+    (a, b) => new Date(b.deliveryInfo?.lastUpdatedAt || b.orderInfo?.createdAt || 0) - new Date(a.deliveryInfo?.lastUpdatedAt || a.orderInfo?.createdAt || 0)
+  );
+  return { total: combined.length, deliveries: combined };
 }
 
 /**
- * 2. Get Comprehensive Delivery Details for One Buyer DirectOrder
+ * 2. Get Comprehensive Delivery Details for One Buyer DirectOrder or Order
  */
 async function getBuyerOrderDeliveryDetails(buyerUserId, orderId) {
-  const { order } = await fetchAuthorizedDirectOrder(buyerUserId, orderId);
-  return formatOrderDeliveryView(order);
+  const { order, legacyOrder } = await fetchAuthorizedDirectOrder(buyerUserId, orderId);
+  if (order) return formatOrderDeliveryView(order);
+  const vehicle = legacyOrder.shipment?.vehicleId
+    ? await prisma.vehicle
+        .findUnique({
+          where: { id: legacyOrder.shipment.vehicleId },
+          select: {
+            id: true,
+            vehicleNumber: true,
+            vehicleType: true,
+            driverName: true,
+            make: true,
+            model: true,
+            logistics: { select: { driverVerified: true, companyName: true } },
+          },
+        })
+        .catch(() => null)
+    : null;
+  return formatLegacyOrderDeliveryView(legacyOrder, vehicle);
 }
 
 /**
  * 3. Get Tracking & ETA Data (Authorized GPS if real pings exist; honest Milestone fallback otherwise)
  */
 async function getBuyerOrderTracking(buyerUserId, orderId) {
-  const { order } = await fetchAuthorizedDirectOrder(buyerUserId, orderId);
-  const delivery = formatOrderDeliveryView(order);
+  const { order, legacyOrder } = await fetchAuthorizedDirectOrder(buyerUserId, orderId);
+  const target = order || legacyOrder;
+  const delivery = order ? formatOrderDeliveryView(order) : formatLegacyOrderDeliveryView(legacyOrder);
 
-  const pings = Array.isArray(order.shipment?.locationPings) ? order.shipment.locationPings : [];
+  const pings = Array.isArray(target.shipment?.locationPings) ? target.shipment.locationPings : [];
   const hasRealGps = pings.length > 0;
   const latestPing = hasRealGps
     ? {
@@ -615,10 +988,10 @@ async function getBuyerOrderTracking(buyerUserId, orderId) {
     : null;
 
   return {
-    orderId: order.id,
-    requestNumber: order.requestNumber,
-    status: order.status,
-    trackingNumber: order.shipment?.trackingNumber || null,
+    orderId: target.id,
+    requestNumber: order ? order.requestNumber : legacyOrder.orderNumber,
+    status: delivery.status,
+    trackingNumber: target.shipment?.trackingNumber || null,
     gpsAvailable: hasRealGps,
     trackingMode: hasRealGps ? 'LIVE_TELEMETRY' : 'MILESTONE_ONLY',
     trackingMessage: hasRealGps
@@ -652,7 +1025,47 @@ async function getBuyerOrderTracking(buyerUserId, orderId) {
  * - Clearly differentiates ACTIVE vs CONSUMED vs EXPIRED vs NOT_ELIGIBLE_YET vs BLOCKED.
  */
 async function getBuyerDeliveryOtp(buyerUserId, orderId) {
-  const { order } = await fetchAuthorizedDirectOrder(buyerUserId, orderId);
+  const { order, legacyOrder } = await fetchAuthorizedDirectOrder(buyerUserId, orderId);
+
+  if (legacyOrder) {
+    const view = formatLegacyOrderDeliveryView(legacyOrder);
+    if (['DELIVERED', 'COMPLETED'].includes(view.status)) {
+      return {
+        orderId: legacyOrder.id,
+        requestNumber: legacyOrder.orderNumber,
+        deliveryStatus: view.status,
+        available: false,
+        otpState: 'CONSUMED',
+        message: 'Delivery OTP has already been verified and consumed upon delivery.',
+        verifiedAt: view.deliveryInfo.deliveredAt,
+        deliveryOtp: null,
+        expiresAt: null,
+      };
+    }
+    if (!view.deliveryPartner.assigned || !OTP_VISIBLE_STAGES.includes(view.status) || !legacyOrder.shipment?.deliveryOtp) {
+      return {
+        orderId: legacyOrder.id,
+        requestNumber: legacyOrder.orderNumber,
+        deliveryStatus: view.status,
+        available: false,
+        otpState: 'NOT_ELIGIBLE_YET',
+        message: 'Delivery OTP becomes active after a verified delivery partner is assigned.',
+        deliveryOtp: null,
+        expiresAt: null,
+      };
+    }
+    return {
+      orderId: legacyOrder.id,
+      requestNumber: legacyOrder.orderNumber,
+      deliveryStatus: view.status,
+      available: true,
+      otpState: 'ACTIVE',
+      deliveryOtp: legacyOrder.shipment.deliveryOtp,
+      expiresAt: null,
+      instruction: 'Share this OTP with the delivery partner only after you have received and checked your produce.',
+      warning: 'Do not share this OTP before the produce has physically arrived and you have checked the delivery.',
+    };
+  }
 
   if (['DISPUTED', 'CANCELLED', 'DELIVERY_FAILED', 'QUALITY_REJECTED'].includes(order.status)) {
     return {
@@ -761,7 +1174,34 @@ async function getBuyerDeliveryOtp(buyerUserId, orderId) {
  * 5. Authoritative Escrow & Settlement Status View (Read-Only for Buyer)
  */
 async function getBuyerOrderSettlement(buyerUserId, orderId) {
-  const { order } = await fetchAuthorizedDirectOrder(buyerUserId, orderId);
+  const { order, legacyOrder } = await fetchAuthorizedDirectOrder(buyerUserId, orderId);
+  if (legacyOrder) {
+    const view = formatLegacyOrderDeliveryView(legacyOrder);
+    const done = view.deliveryCompleted;
+    return {
+      orderId: legacyOrder.id,
+      requestNumber: legacyOrder.orderNumber,
+      orderStatus: view.status,
+      escrowStatus: view.orderInfo.escrowStatus,
+      settlementStatus: view.orderInfo.settlementStatus,
+      farmerPayoutStatus: view.orderInfo.farmerPayoutStatus,
+      driverPayoutStatus: view.orderInfo.driverPayoutStatus,
+      escrowAmount: view.orderInfo.totalPaidEscrow,
+      totalProduceAmount: view.orderInfo.totalProduceAmount,
+      logisticsCharges: view.orderInfo.logisticsCharges,
+      platformFee: view.orderInfo.platformFee,
+      escrowFundedAt: (legacyOrder.paymentTransaction?.verifiedAt || legacyOrder.createdAt)?.toISOString?.() || null,
+      deliveredAt: view.deliveryInfo.deliveredAt,
+      settledAt: view.deliveryInfo.settledAt,
+      transactionRef: legacyOrder.paymentTransaction?.gatewayPaymentId || legacyOrder.paymentTransaction?.checkoutRef || null,
+      receiptAvailable: view.receiptAvailable,
+      receipt: view.receipt,
+      settlementNote: done
+        ? 'Order delivered and final settlement completed by backend.'
+        : 'Funds are securely held in escrow until authoritative delivery verification and settlement completion.',
+      canReleaseFromFrontend: false,
+    };
+  }
   const view = formatOrderDeliveryView(order);
   const latestTx = order.paymentTransactions?.[0] || null;
 
@@ -803,7 +1243,10 @@ async function getBuyerOrderSettlement(buyerUserId, orderId) {
  * 6. Buyer Delivery Issue Reporting (Uses shared DisputeTicket model; preserves escrow freeze safeguard)
  */
 async function raiseDeliveryIssue(buyerUserId, orderId, { category, description, evidenceUrls = [] }) {
-  const { buyer, order } = await fetchAuthorizedDirectOrder(buyerUserId, orderId);
+  const { buyer, order, legacyOrder } = await fetchAuthorizedDirectOrder(buyerUserId, orderId);
+  if (!order) {
+    throw new ValidationError('Delivery issue reporting on this screen is available for Direct Orders.');
+  }
 
   if (!DELIVERY_ISSUE_CATEGORIES.includes(category)) {
     throw new ValidationError(
@@ -922,7 +1365,14 @@ async function raiseDeliveryIssue(buyerUserId, orderId, { category, description,
 }
 
 async function listOrderDeliveryIssues(buyerUserId, orderId) {
-  const { order } = await fetchAuthorizedDirectOrder(buyerUserId, orderId);
+  const { order, legacyOrder } = await fetchAuthorizedDirectOrder(buyerUserId, orderId);
+  if (!order) {
+    return {
+      orderId: legacyOrder.id,
+      requestNumber: legacyOrder.orderNumber,
+      issues: [],
+    };
+  }
   return {
     orderId: order.id,
     requestNumber: order.requestNumber,

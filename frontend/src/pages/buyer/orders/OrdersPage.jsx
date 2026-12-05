@@ -5,8 +5,7 @@ import {
   ShoppingBag, ShieldCheck, MapPin, Store
 } from 'lucide-react';
 import orderApi from '@/services/orderApi';
-import QualityPendingReviewSection from '@/components/buyer/orders/QualityPendingReviewSection';
-import DeliveryReadyOrdersSection from '@/components/buyer/orders/DeliveryReadyOrdersSection';
+import { getOrderStatusBadge } from '@/utils/orderStatusBadge';
 
 const STATUS_FILTERS = [
   { id: 'ALL', label: 'All Orders' },
@@ -18,31 +17,7 @@ const STATUS_FILTERS = [
   { id: 'CANCELLED', label: 'Cancelled' },
 ];
 
-const getStatusBadge = (status) => {
-  switch (status) {
-    case 'CONFIRMED':
-      return { bg: 'bg-emerald-50', text: 'text-emerald-700', border: 'border-emerald-200', label: 'Order Confirmed' };
-    case 'PROCESSING':
-      return { bg: 'bg-blue-50', text: 'text-blue-700', border: 'border-blue-200', label: 'Supplier Processing' };
-    case 'READY_FOR_DISPATCH':
-      return { bg: 'bg-indigo-50', text: 'text-indigo-700', border: 'border-indigo-200', label: 'Ready for Dispatch' };
-    case 'PICKED_UP':
-    case 'IN_TRANSIT':
-    case 'SHIPPED':
-      return { bg: 'bg-amber-50', text: 'text-amber-800', border: 'border-amber-200', label: 'In Transit' };
-    case 'OUT_FOR_DELIVERY':
-      return { bg: 'bg-purple-50', text: 'text-purple-700', border: 'border-purple-200', label: 'Out for Delivery' };
-    case 'DELIVERED':
-    case 'DELIVERY_VERIFIED':
-      return { bg: 'bg-emerald-100', text: 'text-emerald-800', border: 'border-emerald-300', label: 'Delivered' };
-    case 'CANCELLED':
-      return { bg: 'bg-rose-50', text: 'text-rose-700', border: 'border-rose-200', label: 'Cancelled' };
-    default:
-      return { bg: 'bg-slate-100', text: 'text-slate-700', border: 'border-slate-200', label: status };
-  }
-};
-
-const OrdersPage = ({ onSelectOrder, onTrackOrder, onOpenDirectDelivery, onBrowseMarketplace }) => {
+const OrdersPage = ({ onSelectOrder, onBrowseMarketplace }) => {
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -118,12 +93,6 @@ const OrdersPage = ({ onSelectOrder, onTrackOrder, onOpenDirectDelivery, onBrows
         </div>
       </div>
 
-      {/* Phase 4: Quality Report Pending Review & Escrow */}
-      <QualityPendingReviewSection onOrderUpdated={() => fetchOrders(true)} />
-
-      {/* Phase 5: Pickup, Transit Tracking & Protected Delivery OTP */}
-      <DeliveryReadyOrdersSection onOpenDelivery={onOpenDirectDelivery} />
-
       {/* Filter Tabs & Search Bar */}
       <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 text-xs">
@@ -186,7 +155,7 @@ const OrdersPage = ({ onSelectOrder, onTrackOrder, onOpenDirectDelivery, onBrows
       ) : (
         <div className="space-y-4">
           {orders.map((order) => {
-            const badge = getStatusBadge(order.status);
+            const badge = getOrderStatusBadge(order.status);
             const dateStr = new Date(order.createdAt).toLocaleDateString('en-IN', {
               day: 'numeric',
               month: 'short',
@@ -224,26 +193,47 @@ const OrdersPage = ({ onSelectOrder, onTrackOrder, onOpenDirectDelivery, onBrows
                 {/* Middle: Items summary */}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
                   <div className="md:col-span-2 space-y-2">
-                    {order.items?.slice(0, 3).map((item) => (
-                      <div key={item.id} className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-center overflow-hidden shrink-0">
-                          {item.imageUrl ? (
-                            <img src={item.imageUrl} alt={item.productName} className="w-full h-full object-cover" />
-                          ) : (
-                            <Package className="w-5 h-5 text-slate-400" />
-                          )}
+                    {order.items?.length > 0 ? (
+                      order.items.slice(0, 3).map((item) => (
+                        <div key={item.id} className="flex items-center gap-3">
+                          <div className="w-10 h-10 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-center overflow-hidden shrink-0">
+                            {item.imageUrl ? (
+                              <img src={item.imageUrl} alt={item.productName} className="w-full h-full object-cover" />
+                            ) : (
+                              <Package className="w-5 h-5 text-slate-400" />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-bold text-slate-800 truncate">{item.productName}</p>
+                            <p className="text-[11px] text-slate-500">
+                              {item.quantityKg} kg @ ₹{item.unitPrice}/kg • {item.supplierName || 'Farm Producer'}
+                            </p>
+                          </div>
+                          <span className="text-xs font-bold text-slate-800 shrink-0">
+                            ₹{Number(item.totalPrice).toLocaleString('en-IN')}
+                          </span>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-center shrink-0">
+                          <Package className="w-5 h-5 text-slate-400" />
                         </div>
                         <div className="min-w-0 flex-1">
-                          <p className="text-xs font-bold text-slate-800 truncate">{item.productName}</p>
-                          <p className="text-[11px] text-slate-500">
-                            {item.quantityKg} kg @ ₹{item.unitPrice}/kg • {item.supplierName || 'Farm Producer'}
+                          <p className="text-xs font-bold text-slate-800 truncate">
+                            Consolidated Order Batch ({order.totalQuantityKg || 0} kg)
+                          </p>
+                          <p className="text-[11px] text-slate-500 truncate">
+                            {order.shipment?.stops?.[0]?.stopName
+                              ? `${order.shipment.stops[0].stopName}${order.shipment.stops[0].address ? ` • ${order.shipment.stops[0].address}` : ''}`
+                              : 'Verified FPO / Farm Procurement Lot'}
                           </p>
                         </div>
                         <span className="text-xs font-bold text-slate-800 shrink-0">
-                          ₹{Number(item.totalPrice).toLocaleString('en-IN')}
+                          ₹{Number(order.agreedPriceTotal || 0).toLocaleString('en-IN')}
                         </span>
                       </div>
-                    ))}
+                    )}
 
                     {order.items?.length > 3 && (
                       <p className="text-[11px] text-slate-500 font-semibold pl-13">
@@ -294,19 +284,12 @@ const OrdersPage = ({ onSelectOrder, onTrackOrder, onOpenDirectDelivery, onBrows
                       </button>
                     )}
 
-                    {onTrackOrder && order.status !== 'CANCELLED' && (
-                      <button
-                        onClick={() => onTrackOrder(order.id)}
-                        className="px-3 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-800 text-xs font-bold rounded-xl border border-sky-200 transition-all flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Truck className="w-3.5 h-3.5 text-sky-700" />
-                        <span>Track Shipment</span>
-                      </button>
-                    )}
-
                     {onSelectOrder && (
                       <button
-                        onClick={() => onSelectOrder(order.id)}
+                        onClick={() => {
+                          const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(order.id);
+                          onSelectOrder(isUuid ? order.id : (order.orderNumber || order.id));
+                        }}
                         className="px-3.5 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold rounded-xl transition-all flex items-center gap-1 cursor-pointer"
                       >
                         <span>View Details</span>

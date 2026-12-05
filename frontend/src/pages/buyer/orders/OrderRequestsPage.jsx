@@ -12,27 +12,28 @@ import {
 } from 'lucide-react';
 import directOrderApi from '@/services/directOrderApi';
 import OrderDiscussionRoom, { DIRECT_ORDER_STATUS_META } from '@/components/buyer/orders/OrderDiscussionRoom';
-import QualityPendingReviewSection from '@/components/buyer/orders/QualityPendingReviewSection';
-import DeliveryReadyOrdersSection from '@/components/buyer/orders/DeliveryReadyOrdersSection';
 import QualityReportReviewModal from '@/components/buyer/orders/QualityReportReviewModal';
 import { useToast } from '@/components/Toast';
 
+const QUALITY_READY_STATUSES = [
+  'QUALITY_REPORT_SUBMITTED',
+  'QUALITY_UNDER_REVIEW',
+  'ESCROW_PAYMENT_PENDING',
+];
+
+const ELIGIBLE_QUALITY_REVIEW_STATUSES = [
+  'AGREEMENT_CONFIRMED',
+  ...QUALITY_READY_STATUSES,
+  'ESCROW_FUNDED',
+  'QUALITY_REJECTED',
+  'DISPUTED',
+];
+
 const STATUS_TABS = [
-  { id: 'ALL', label: 'All Requests' },
-  { id: 'PENDING_FARMER_RESPONSE', label: 'Pending Farmer' },
-  { id: 'ACCEPTED', label: 'Accepted' },
-  { id: 'DISCUSSION_IN_PROGRESS', label: 'In Discussion' },
-  { id: 'AWAITING_BUYER_CONFIRMATION', label: 'Awaiting Buyer' },
-  { id: 'AWAITING_FARMER_CONFIRMATION', label: 'Awaiting Farmer' },
-  { id: 'AGREEMENT_CONFIRMED', label: 'Confirmed' },
-  { id: 'QUALITY_REPORT_SUBMITTED', label: 'Quality Ready' },
-  { id: 'ESCROW_FUNDED', label: 'Escrow Funded' },
-  { id: 'DRIVER_ASSIGNED', label: 'Driver Assigned' },
-  { id: 'IN_TRANSIT', label: 'In Transit' },
-  { id: 'DELIVERED', label: 'Delivered' },
-  { id: 'DISPUTED', label: 'Disputed' },
-  { id: 'REJECTED', label: 'Rejected' },
-  { id: 'RESERVATION_EXPIRED', label: 'Expired' },
+  { id: 'ALL', label: 'All Requests', match: () => true },
+  { id: 'PENDING_FARMER_RESPONSE', label: 'Pending Farmer', match: (o) => o.status === 'PENDING_FARMER_RESPONSE' },
+  { id: 'AWAITING_BUYER_CONFIRMATION', label: 'Awaiting Buyer', match: (o) => o.status === 'AWAITING_BUYER_CONFIRMATION' },
+  { id: 'QUALITY_READY', label: 'Quality Ready', match: (o) => QUALITY_READY_STATUSES.includes(o.status) },
 ];
 
 function formatShortCountdown(expiresAt, serverOffsetMs, isActive) {
@@ -74,8 +75,7 @@ export default function OrderRequestsPage({
         if (!silent) setLoading(true);
         else setRefreshing(true);
 
-        const params = statusFilter !== 'ALL' ? { status: statusFilter } : {};
-        const res = await directOrderApi.getOrderRequests(params);
+        const res = await directOrderApi.getOrderRequests({});
         if (res?.serverTime) {
           setServerOffsetMs(new Date(res.serverTime).getTime() - Date.now());
         }
@@ -87,7 +87,7 @@ export default function OrderRequestsPage({
         setRefreshing(false);
       }
     },
-    [statusFilter],
+    [],
   );
 
   useEffect(() => {
@@ -101,6 +101,7 @@ export default function OrderRequestsPage({
     if (selectedOrderId) return undefined;
     const t = setInterval(() => setTickCounter((n) => n + 1), 1000);
     const p = setInterval(() => loadOrders(true), 10000);
+
     return () => {
       clearInterval(t);
       clearInterval(p);
@@ -133,6 +134,9 @@ export default function OrderRequestsPage({
       setCancellingId(null);
     }
   };
+
+  const activeTabConfig = STATUS_TABS.find((t) => t.id === statusFilter) || STATUS_TABS[0];
+  const filteredOrders = orders.filter(activeTabConfig.match);
 
   return (
     <div className="space-y-5 buyer-animate-in">
@@ -169,28 +173,33 @@ export default function OrderRequestsPage({
         </div>
       </div>
 
-      {/* Phase 4: Quality Report Pending Review Section */}
-      <QualityPendingReviewSection onOrderUpdated={() => loadOrders(true)} />
-
-      {/* Phase 5: Pickup, Transit Tracking & Protected Delivery OTP */}
-      <DeliveryReadyOrdersSection onOpenDelivery={onOpenDirectDelivery} />
-
       {/* Status Filter Pills */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
-        {STATUS_TABS.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setStatusFilter(tab.id)}
-            className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap border transition-colors ${
-              statusFilter === tab.id
-                ? 'bg-[#245C43] text-white border-[#245C43]'
-                : 'bg-white text-[#68736B] border-[#DDE5DC] hover:text-[#202820]'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
+      <div className="flex flex-wrap items-center gap-2 pb-1">
+        {STATUS_TABS.map((tab) => {
+          const count = orders.filter(tab.match).length;
+          const isActive = statusFilter === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setStatusFilter(tab.id)}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap border transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+                isActive
+                  ? 'bg-[#245C43] text-white border-[#245C43]'
+                  : 'bg-white text-[#68736B] border-[#DDE5DC] hover:text-[#202820]'
+              }`}
+            >
+              <span>{tab.label}</span>
+              <span
+                className={`text-[10px] px-1.5 py-0.2 rounded-full font-extrabold ${
+                  isActive ? 'bg-white/20 text-white' : 'bg-[#F0F4F0] text-[#245C43]'
+                }`}
+              >
+                {count}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
       {/* Requests List */}
@@ -199,24 +208,46 @@ export default function OrderRequestsPage({
           <Loader2 size={28} className="animate-spin mx-auto text-[#245C43] mb-2" />
           <p className="text-xs font-semibold text-[#68736B]">Loading your order requests...</p>
         </div>
-      ) : orders.length === 0 ? (
+      ) : filteredOrders.length === 0 ? (
         <div className="p-10 text-center bg-white rounded-2xl border border-[#DDE5DC] space-y-3">
           <Scale size={36} className="mx-auto text-[#245C43]/60" />
-          <h3 className="text-sm font-black text-[#202820]">No Direct Order Requests Found</h3>
+          <h3 className="text-sm font-black text-[#202820]">
+            {statusFilter === 'ALL'
+              ? 'No Direct Order Requests Found'
+              : `No Orders in "${activeTabConfig.label}"`}
+          </h3>
           <p className="text-xs text-[#68736B] max-w-md mx-auto">
-            Select a verified crop listing in the marketplace or comparison view and click <strong>Request Order</strong> to start negotiating directly with a farmer.
+            {statusFilter === 'ALL' ? (
+              <>
+                Select a verified crop listing in the marketplace or comparison view and click <strong>Request Order</strong> to start negotiating directly with a farmer.
+              </>
+            ) : (
+              <>
+                There are currently no real order requests in <strong>{activeTabConfig.label}</strong>. Switch to <strong>All Requests</strong> or explore the marketplace to create a new request.
+              </>
+            )}
           </p>
-          <button
-            type="button"
-            onClick={onBrowseMarketplace}
-            className="px-4 py-2 rounded-xl bg-[#245C43] text-white text-xs font-bold"
-          >
-            Explore Location-First Marketplace
-          </button>
+          {statusFilter === 'ALL' ? (
+            <button
+              type="button"
+              onClick={onBrowseMarketplace}
+              className="px-4 py-2 rounded-xl bg-[#245C43] text-white text-xs font-bold"
+            >
+              Explore Location-First Marketplace
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setStatusFilter('ALL')}
+              className="px-4 py-2 rounded-xl border border-[#245C43] text-[#245C43] hover:bg-[#E8F0E8] text-xs font-bold"
+            >
+              View All Requests ({orders.length})
+            </button>
+          )}
         </div>
       ) : (
         <div className="space-y-3">
-          {orders.map((ord) => {
+          {filteredOrders.map((ord) => {
             const meta = DIRECT_ORDER_STATUS_META[ord.status] || {
               label: ord.status,
               badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
@@ -303,7 +334,7 @@ export default function OrderRequestsPage({
                       Open Delivery & Tracking
                     </button>
                   )}
-                  {ord.qualityReportId && (
+                  {ord.qualityReportId && ELIGIBLE_QUALITY_REVIEW_STATUSES.includes(ord.status) && (
                     <button
                       type="button"
                       onClick={() => setReviewOrderId(ord.id)}

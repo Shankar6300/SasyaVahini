@@ -11,6 +11,132 @@
 const crypto = require('crypto');
 const prisma = require('../lib/prisma');
 const logger = require('../utils/logger');
+const directDeliveryService = require('./directDelivery.service');
+
+const DIRECT_ELIGIBLE_STATUSES = [
+  'ESCROW_FUNDED',
+  'DELIVERY_PARTNER_REQUESTED',
+  'DRIVER_ASSIGNED',
+  'PICKUP_SCHEDULED',
+  'PICKED_UP',
+  'IN_TRANSIT',
+  'REACHED_DELIVERY_LOCATION',
+  'DELIVERED',
+  'COMPLETED',
+  'DELAYED',
+  'DELIVERY_FAILED',
+  'DISPUTED',
+];
+
+const DIRECT_ESCROW_STATUSES = [
+  'ESCROW_HELD',
+  'PICKUP_RELEASED',
+  'COMPLETED',
+  'DISPUTE_FROZEN',
+  'REFUNDED',
+];
+
+const ORDER_STATUS_FILTER_MAP = {
+  CONFIRMED: { order: ['CONFIRMED'], direct: ['ESCROW_FUNDED'] },
+  PROCESSING: { order: ['PROCESSING'], direct: ['DELIVERY_PARTNER_REQUESTED'] },
+  READY_FOR_DISPATCH: { order: ['READY_FOR_DISPATCH'], direct: ['DRIVER_ASSIGNED', 'PICKUP_SCHEDULED'] },
+  SHIPPED: { order: ['SHIPPED', 'PICKED_UP', 'IN_TRANSIT', 'OUT_FOR_DELIVERY'], direct: ['PICKED_UP', 'IN_TRANSIT', 'REACHED_DELIVERY_LOCATION', 'DELAYED'] },
+  DELIVERED: { order: ['DELIVERED', 'DELIVERY_VERIFIED'], direct: ['DELIVERED', 'COMPLETED'] },
+  CANCELLED: { order: ['CANCELLED'], direct: ['CANCELLED', 'DELIVERY_FAILED'] },
+};
+
+function mapDirectOrderToOrderDto(d, includeDetail = false, deliveryOtp = null) {
+  const view = directDeliveryService.formatOrderDeliveryView(d);
+  const ordInfo = view.orderInfo || {};
+  const delInfo = view.deliveryInfo || {};
+  const latestTx = d.paymentTransactions?.[0] || null;
+  const gradeLabel = String(ordInfo.verifiedGrade || 'GRADE_A').replace('GRADE_', 'Grade ');
+  const supplierName = delInfo.pickupLocation?.hubName || 'Verified Producer';
+  const itemDto = {
+    id: `${d.id}-item`,
+    productName: `${ordInfo.cropName || 'Farm Produce'} (${gradeLabel})`,
+    cropCategory: ordInfo.category || 'Agricultural Produce',
+    qualityGrade: ordInfo.verifiedGrade || 'GRADE_A',
+    unitPrice: ordInfo.lockedUnitPrice || 0,
+    quantityKg: ordInfo.confirmedQuantity || 0,
+    totalPrice: ordInfo.totalProduceAmount || 0,
+    supplierName,
+    pickupDistrict: delInfo.pickupLocation?.district || null,
+    imageUrl: null,
+  };
+
+  const base = {
+    id: d.id,
+    orderNumber: d.requestNumber,
+    orderType: 'DIRECT',
+    directOrderId: d.id,
+    buyerId: d.buyerId,
+    status: d.status,
+    paymentStatus: d.escrowStatus === 'REFUNDED' ? 'REFUNDED' : 'PAID',
+    paymentMethod: latestTx?.paymentMethod || 'ESCROW_UPI',
+    totalQuantityKg: ordInfo.confirmedQuantity || 0,
+    subtotal: ordInfo.totalProduceAmount || 0,
+    deliveryFee: ordInfo.logisticsCharges ?? 0,
+    platformFee: ordInfo.platformFee ?? 0,
+    discountAmount: 0,
+    taxAmount: 0,
+    agreedPriceTotal: ordInfo.totalPaidEscrow || 0,
+    deliveryAddress: delInfo.buyerDeliveryAddress || 'Saved Buyer Delivery Address',
+    createdAt: d.createdAt,
+    updatedAt: d.updatedAt,
+    items: [itemDto],
+    shipment: d.shipment
+      ? {
+          id: d.shipment.id,
+          trackingNumber: d.shipment.trackingNumber,
+          status: d.shipment.status,
+          ...(includeDetail
+            ? {
+                stops: d.shipment.stops || [],
+                milestoneHistory: d.shipment.milestoneHistory || [],
+                deliveryOtp: deliveryOtp || null,
+              }
+            : {}),
+        }
+      : null,
+    invoice: view.receipt || null,
+    cancellation: null,
+  };
+
+  if (!includeDetail) return base;
+
+  return {
+    ...base,
+    priceBreakdownJson: {
+      productSubtotal: ordInfo.totalProduceAmount || 0,
+      deliveryCost: ordInfo.logisticsCharges ?? 0,
+      handlingFee: 0,
+      platformFee: ordInfo.platformFee ?? 0,
+      taxes: 0,
+      estimatedTotal: ordInfo.totalPaidEscrow || 0,
+    },
+    supplierOrders: [
+      {
+        id: `${d.id}-supplier`,
+        supplierType: d.fpo ? 'FPO' : 'FARMER',
+        supplierName,
+        status: d.status,
+        pickupAddress: [delInfo.pickupLocation?.district, delInfo.pickupLocation?.state].filter(Boolean).join(', ') || supplierName,
+        pickupDistrict: delInfo.pickupLocation?.district || null,
+        items: [itemDto],
+      },
+    ],
+    statusHistory: (view.milestones || [])
+      .filter((m) => m.state === 'COMPLETED' || m.state === 'IN_PROGRESS')
+      .map((m, idx) => ({
+        id: `${d.id}-ms-${idx}`,
+        toStatus: m.key,
+        reason: m.message || m.title,
+        createdAt: m.timestamp || m.lastUpdatedAt || d.updatedAt || d.createdAt,
+      })),
+    paymentTransaction: latestTx || null,
+  };
+}
 
 class OrderService {
   /**
@@ -390,9 +516,11 @@ class OrderService {
   async getOrderById(orderIdentifier, user) {
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orderIdentifier);
 
-    const whereClause = isUuid ? { id: orderIdentifier } : { orderNumber: orderIdentifier };
+    const whereClause = isUuid
+      ? { id: orderIdentifier }
+      : { OR: [{ id: orderIdentifier }, { orderNumber: orderIdentifier }] };
 
-    const order = await prisma.order.findUnique({
+    const order = await prisma.order.findFirst({
       where: whereClause,
       include: {
         buyer: { include: { user: true } },
@@ -417,7 +545,44 @@ class OrderService {
       },
     });
 
-    if (!order) return null;
+    if (!order) {
+      const directOrder = await prisma.directOrder
+        .findFirst({
+          where: isUuid
+            ? { id: orderIdentifier }
+            : { OR: [{ id: orderIdentifier }, { requestNumber: orderIdentifier }] },
+          include: {
+            buyer: { include: { user: true } },
+            farmer: { select: { id: true, userId: true, village: true, district: true, state: true, user: { select: { name: true } } } },
+            fpo: { select: { id: true, fpoName: true, district: true, state: true } },
+            listing: { select: { id: true, cropName: true, category: true, unit: true, district: true, state: true, village: true } },
+            qualityAssays: { orderBy: { createdAt: 'desc' }, take: 1 },
+            paymentTransactions: { orderBy: { createdAt: 'desc' }, take: 1, include: { invoice: true } },
+            shipment: { include: { stops: { orderBy: { sequence: 'asc' } }, milestoneHistory: { orderBy: { recordedAt: 'asc' } } } },
+          },
+        })
+        .catch(() => null);
+
+      if (!directOrder) return null;
+
+      let buyerProfile = null;
+      if (user.role === 'BUYER') {
+        buyerProfile = await prisma.buyerProfile.findUnique({ where: { userId: user.id } });
+        if (!buyerProfile || directOrder.buyerId !== buyerProfile.id) {
+          const error = new Error('Unauthorized: You can only view your own orders.');
+          error.statusCode = 403;
+          throw error;
+        }
+      }
+
+      let activeOtp = null;
+      if (user.role === 'BUYER') {
+        const otpRes = await directDeliveryService.getBuyerDeliveryOtp(user.id, directOrder.id).catch(() => null);
+        if (otpRes?.available) activeOtp = otpRes.deliveryOtp;
+      }
+
+      return mapDirectOrderToOrderDto(directOrder, true, activeOtp);
+    }
 
     // Authorization checks:
     // If BUYER, must be owner
@@ -455,36 +620,93 @@ class OrderService {
     const { status, search, limit = 20, offset = 0 } = options;
 
     const where = { buyerId: buyerProfileId };
+    const statusFilterGroup = status && status !== 'ALL' ? ORDER_STATUS_FILTER_MAP[status] : null;
 
     if (status && status !== 'ALL') {
-      where.status = status;
+      where.status = statusFilterGroup ? { in: statusFilterGroup.order } : status;
     }
 
     if (search) {
       where.OR = [
         { orderNumber: { contains: search, mode: 'insensitive' } },
         { items: { some: { productName: { contains: search, mode: 'insensitive' } } } },
+        { shipment: { trackingNumber: { contains: search, mode: 'insensitive' } } },
       ];
     }
 
-    const [total, orders] = await Promise.all([
-      prisma.order.count({ where }),
+    const directStatuses =
+      status && status !== 'ALL'
+        ? statusFilterGroup
+          ? statusFilterGroup.direct
+          : DIRECT_ELIGIBLE_STATUSES.includes(status)
+            ? [status]
+            : []
+        : DIRECT_ELIGIBLE_STATUSES;
+
+    const directWhere = {
+      buyerId: buyerProfileId,
+      agreementConfirmedAt: { not: null },
+      buyerQualityDecision: 'APPROVED',
+      escrowStatus: { in: DIRECT_ESCROW_STATUSES },
+      status: { in: directStatuses },
+    };
+    if (search) {
+      directWhere.OR = [
+        { requestNumber: { contains: search, mode: 'insensitive' } },
+        { cropName: { contains: search, mode: 'insensitive' } },
+        { shipment: { trackingNumber: { contains: search, mode: 'insensitive' } } },
+      ];
+    }
+
+    const [orders, directOrders] = await Promise.all([
       prisma.order.findMany({
         where,
         orderBy: { createdAt: 'desc' },
-        skip: Number(offset),
-        take: Number(limit),
         include: {
           items: true,
           supplierOrders: true,
-          shipment: { select: { id: true, trackingNumber: true, status: true, deliveryOtp: true } },
+          shipment: {
+            select: {
+              id: true,
+              trackingNumber: true,
+              status: true,
+              deliveryOtp: true,
+              stops: { orderBy: { sequence: 'asc' }, take: 2 },
+            },
+          },
           cancellation: true,
           invoice: { select: { id: true, invoiceNumber: true, pdfPath: true } },
         },
       }),
+      directStatuses.length > 0 && prisma.directOrder?.findMany
+        ? prisma.directOrder
+            .findMany({
+              where: directWhere,
+              orderBy: { createdAt: 'desc' },
+              include: {
+                farmer: { select: { id: true, village: true, district: true, state: true, user: { select: { name: true } } } },
+                fpo: { select: { id: true, fpoName: true, district: true, state: true } },
+                listing: { select: { id: true, cropName: true, category: true, unit: true, district: true, state: true, village: true } },
+                qualityAssays: { orderBy: { createdAt: 'desc' }, take: 1 },
+                paymentTransactions: { orderBy: { createdAt: 'desc' }, take: 1, include: { invoice: { select: { id: true, invoiceNumber: true, pdfPath: true } } } },
+                shipment: { select: { id: true, trackingNumber: true, status: true } },
+              },
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
     ]);
 
-    return { total, orders, limit: Number(limit), offset: Number(offset) };
+    const merged = [
+      ...orders,
+      ...directOrders.map((d) => mapDirectOrderToOrderDto(d, false)),
+    ].sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+
+    const total = merged.length;
+    const start = Number(offset) || 0;
+    const end = start + (Number(limit) || 20);
+    const pagedOrders = merged.slice(start, end);
+
+    return { total, orders: pagedOrders, limit: Number(limit), offset: Number(offset) };
   }
 
   /**
@@ -771,8 +993,8 @@ class OrderService {
 
     const shipment = await prisma.shipment.findFirst({
       where: isUuid
-        ? { OR: [{ id: identifier }, { orderId: identifier }] }
-        : { OR: [{ trackingNumber: identifier }, { order: { orderNumber: identifier } }] },
+        ? { OR: [{ id: identifier }, { orderId: identifier }, { directOrderId: identifier }] }
+        : { OR: [{ trackingNumber: identifier }, { order: { orderNumber: identifier } }, { directOrder: { requestNumber: identifier } }] },
       include: {
         order: {
           select: {

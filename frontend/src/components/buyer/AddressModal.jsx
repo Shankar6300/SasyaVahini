@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { X, MapPin, Loader2, AlertCircle } from 'lucide-react';
 
 const INDIAN_STATES = [
@@ -16,6 +17,8 @@ export default function AddressModal({
   onSubmit,
   initialData = null,
   isSubmitting = false,
+  zIndex = null,
+  submitError = '',
 }) {
   const [formData, setFormData] = useState({
     recipientName: '',
@@ -95,8 +98,14 @@ export default function AddressModal({
     onSubmit(formData);
   };
 
-  return (
-    <div className="buyer-modal-overlay" role="dialog" aria-modal="true">
+  const modalContent = (
+    <div
+      className="buyer-modal-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label={initialData ? 'Edit Address' : 'Add New Address'}
+      style={zIndex ? { zIndex } : undefined}
+    >
       <div className="buyer-modal-card">
         {/* Header */}
         <div className="buyer-modal-header">
@@ -299,6 +308,13 @@ export default function AddressModal({
             </label>
           </div>
 
+          {submitError && (
+            <div className="buyer-alert buyer-alert-error mt-3" role="alert">
+              <AlertCircle size={16} className="buyer-alert-icon" />
+              <span>{submitError}</span>
+            </div>
+          )}
+
           {/* Footer actions */}
           <div className="buyer-modal-actions">
             <button
@@ -328,4 +344,9 @@ export default function AddressModal({
       </div>
     </div>
   );
+
+  if (zIndex && typeof document !== 'undefined' && document.body) {
+    return createPortal(modalContent, document.body);
+  }
+  return modalContent;
 }

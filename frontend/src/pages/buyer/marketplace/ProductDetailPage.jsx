@@ -4,7 +4,6 @@ import { useAuth } from '@/context/AuthContext';
 import marketplaceApi from '@/services/marketplaceApi';
 import ProductCard from '@/components/buyer/marketplace/ProductCard';
 import ProductCompareButton from '@/components/buyer/comparison/ProductCompareButton';
-import AddToCartButton from '@/components/buyer/cart/AddToCartButton';
 import RequestOrderModal from '@/components/buyer/orders/RequestOrderModal';
 import {
   ChevronLeft, MapPin, Sparkles, Building2, User, CheckCircle,
@@ -381,13 +380,8 @@ export default function ProductDetailPage({ productId: propProductId }) {
           </div>
 
           {/* Compare Action (Phase 2 Pathway) */}
-          <div className="mb-3">
+          <div className="mb-4">
             <ProductCompareButton product={product} />
-          </div>
-
-          {/* Add to Cart Action (Secondary Compatibility Fallback) */}
-          <div className="mb-4 opacity-90">
-            <AddToCartButton product={product} showQuantitySelector />
           </div>
 
           <RequestOrderModal

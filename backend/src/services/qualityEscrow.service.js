@@ -581,7 +581,22 @@ async function getOrderQualityReportForBuyer(buyerUserId, directOrderId, { repor
     throw new AuthorizationError('You do not have permission to view quality reports for this order.');
   }
   if (!ELIGIBLE_PHASE4_STATUSES.includes(order.status)) {
-    throw new ConflictError(`Quality report review is unavailable while order status is ${order.status}. Agreement must be confirmed first.`);
+    const postPhase4Statuses = [
+      'DELIVERY_PARTNER_REQUESTED',
+      'DRIVER_ASSIGNED',
+      'PICKUP_SCHEDULED',
+      'PICKED_UP',
+      'IN_TRANSIT',
+      'REACHED_DELIVERY_LOCATION',
+      'DELIVERED',
+      'COMPLETED',
+      'DELAYED',
+      'DELIVERY_FAILED',
+    ];
+    const msg = postPhase4Statuses.includes(order.status)
+      ? `Quality report review is closed because order status is already ${order.status}.`
+      : `Quality report review is unavailable while order status is ${order.status}. Agreement must be confirmed first.`;
+    throw new ConflictError(msg);
   }
 
   let assay = null;
