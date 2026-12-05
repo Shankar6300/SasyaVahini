@@ -34,7 +34,8 @@ function toBuyerView(shipment, isOwner = false) {
   return {
     id: shipment.id,
     trackingNumber: shipment.trackingNumber,
-    orderId: shipment.orderId,
+    orderId: shipment.orderId || shipment.directOrderId || null,
+    directOrderId: shipment.directOrderId || null,
     status: shipment.status,
     totalWeightKg: shipment.totalWeightKg,
     totalDistanceKm: shipment.totalDistanceKm,
@@ -93,7 +94,8 @@ function toDriverView(shipment) {
   return {
     id: shipment.id,
     trackingNumber: shipment.trackingNumber,
-    orderId: shipment.orderId,
+    orderId: shipment.orderId || shipment.directOrderId || null,
+    directOrderId: shipment.directOrderId || null,
     status: shipment.status,
     cropName: shipment.cropName || 'Fresh Produce',
     verifiedGrade: shipment.verifiedGrade || shipment.stops?.find((s) => s.grade)?.grade || 'GRADE_A',

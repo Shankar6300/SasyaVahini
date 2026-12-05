@@ -310,6 +310,10 @@ const FarmerBuyerOrdersSection = ({ onOrderUpdated }) => {
               nextStepHint = t('farmer.stepHintWaitEscrow', 'Quality report submitted! Waiting for buyer approval & escrow funding.');
             } else if (isReadyForDelivery && !isDispatchStarted) {
               nextStepHint = t('farmer.stepHintDispatch', 'Escrow is funded! Click Request Delivery Partner to generate your 4-digit Pickup OTP.');
+            } else if (st === 'COMPLETED' || order.farmerPayoutStatus === 'RELEASED' || order.settlementStatus === 'COMPLETED') {
+              nextStepHint = t('farmer.stepHintSettled', 'Delivered and verified! Produce payout has been released to your earnings ledger.');
+            } else if (st === 'DELIVERED') {
+              nextStepHint = t('farmer.stepHintDelivered', 'Order delivered and OTP verified. Settlement release in progress.');
             }
 
             return (
@@ -336,6 +340,11 @@ const FarmerBuyerOrdersSection = ({ onOrderUpdated }) => {
                       >
                         Escrow: {formatEnum(escrowStatus, 'UNFUNDED')}
                       </span>
+                      {(order.farmerPayoutStatus === 'RELEASED' || order.settlementStatus === 'COMPLETED') && (
+                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold border bg-emerald-100 text-emerald-900 border-emerald-300">
+                          Payout Released ✓
+                        </span>
+                      )}
                       {reservationCountdown && (
                         <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-300 flex items-center gap-1">
                           <Clock className="w-3 h-3" /> Stock Lock: {reservationCountdown}

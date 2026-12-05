@@ -105,16 +105,25 @@ export default function EscrowPaymentModal({
 
         <div className="p-5 space-y-4 text-xs">
           {/* Authoritative Amount Box */}
-          <div className="p-4 rounded-xl bg-[#F8FAF8] border border-[#DDE5DC] flex items-center justify-between">
-            <div>
-              <span className="text-[10px] font-bold uppercase tracking-wider text-[#68736B] block">
-                Order {requestNumber} · Ref: {initData.checkoutRef}
+          <div className="p-4 rounded-xl bg-[#F8FAF8] border border-[#DDE5DC] space-y-2">
+            <div className="flex items-center justify-between">
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#68736B] block">
+                  Order {requestNumber} · Ref: {initData.checkoutRef}
+                </span>
+                <strong className="text-sm text-[#202820]">Total Escrow Funding Amount</strong>
+              </div>
+              <span className="text-2xl font-black text-[#245C43]">
+                ₹{Number(initData.amount || 0).toLocaleString('en-IN')}
               </span>
-              <strong className="text-sm text-[#202820]">Total Escrow Funding Amount</strong>
             </div>
-            <span className="text-2xl font-black text-[#245C43]">
-              ₹{Number(initData.amount || 0).toLocaleString('en-IN')}
-            </span>
+            {initData.pricing && (
+              <div className="pt-2 border-t border-[#DDE5DC] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#68736B]">
+                <span>Produce: ₹{Number(initData.pricing.finalProduceAmount || 0).toLocaleString('en-IN')}</span>
+                <span>Logistics: ₹{Number(initData.pricing.logisticsCharges ?? initData.pricing.logisticsEstimateAmount ?? 0).toLocaleString('en-IN')}</span>
+                <span>Platform Fee: ₹{Number(initData.pricing.platformFeeAmount || 0).toLocaleString('en-IN')}</span>
+              </div>
+            )}
           </div>
 
           <div className="space-y-1.5">

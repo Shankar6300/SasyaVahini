@@ -688,7 +688,7 @@ const getEarnings = async (req, res, next) => {
   try {
     const farmer = await getFarmerProfileOrThrow(req.user.id);
 
-    const [soldListings, reservedListings, bulkSettlements] = await Promise.all([
+    const [soldListings, reservedListings, bulkSettlements, directOrders] = await Promise.all([
       prisma.produceListing.findMany({
         where: { farmerId: farmer.id, status: 'SOLD' },
         orderBy: { updatedAt: 'desc' }
@@ -711,11 +711,43 @@ const getEarnings = async (req, res, next) => {
           }
         },
         orderBy: { createdAt: 'desc' }
-      })
+      }),
+      prisma.directOrder && typeof prisma.directOrder.findMany === 'function'
+        ? prisma.directOrder.findMany({
+            where: {
+              farmerId: farmer.id,
+              escrowStatus: { in: ['ESCROW_HELD', 'PICKUP_RELEASED', 'COMPLETED'] }
+            },
+            orderBy: { updatedAt: 'desc' }
+          })
+        : Promise.resolve([])
     ]);
 
-    const directCompletedEarnings = soldListings.reduce((sum, l) => sum + (l.totalQuantityKg * l.askingPricePerKg), 0);
-    const directPendingEscrow = reservedListings.reduce((sum, l) => sum + (l.totalQuantityKg * l.askingPricePerKg), 0);
+    const directOrderListingIds = new Set((directOrders || []).map(o => o.listingId));
+    const nonDirectSold = soldListings.filter(l => !directOrderListingIds.has(l.id));
+    const nonDirectReserved = reservedListings.filter(l => !directOrderListingIds.has(l.id));
+
+    const settledDirectOrders = (directOrders || []).filter(
+      o => o.settlementStatus === 'COMPLETED' || o.farmerPayoutStatus === 'RELEASED' || o.status === 'COMPLETED'
+    );
+    const escrowHeldDirectOrders = (directOrders || []).filter(
+      o => !(o.settlementStatus === 'COMPLETED' || o.farmerPayoutStatus === 'RELEASED' || o.status === 'COMPLETED')
+    );
+
+    const directOrderProduceValue = (o) => {
+      if (o.lockedTotalAmount != null) return Number(o.lockedTotalAmount);
+      if (o.agreedPriceTotal != null) return Number(o.agreedPriceTotal);
+      const qty = Number(o.agreedQuantityKg ?? o.quantityKg ?? o.requestedQtyKg ?? 0);
+      const rate = Number(o.lockedUnitPrice ?? o.proposedUnitPrice ?? 0);
+      return Math.round(qty * rate * 100) / 100;
+    };
+
+    const directCompletedEarnings =
+      nonDirectSold.reduce((sum, l) => sum + (l.totalQuantityKg * l.askingPricePerKg), 0) +
+      settledDirectOrders.reduce((sum, o) => sum + directOrderProduceValue(o), 0);
+    const directPendingEscrow =
+      nonDirectReserved.reduce((sum, l) => sum + (l.totalQuantityKg * l.askingPricePerKg), 0) +
+      escrowHeldDirectOrders.reduce((sum, o) => sum + directOrderProduceValue(o), 0);
 
     const bulkPaidEarnings = bulkSettlements.reduce((sum, s) => sum + (s.paidAmount || 0), 0);
     const bulkOutstandingEscrow = bulkSettlements.reduce((sum, s) => sum + (s.outstandingAmount || 0), 0);
@@ -723,8 +755,14 @@ const getEarnings = async (req, res, next) => {
     const totalCompletedEarnings = Math.round((directCompletedEarnings + bulkPaidEarnings) * 100) / 100;
     const pendingEscrow = Math.round((directPendingEscrow + bulkOutstandingEscrow) * 100) / 100;
 
-    const completedOrdersCount = soldListings.length + bulkSettlements.filter(s => s.status === 'PAID').length;
-    const pendingOrdersCount = reservedListings.length + bulkSettlements.filter(s => s.status !== 'PAID').length;
+    const completedOrdersCount =
+      nonDirectSold.length +
+      settledDirectOrders.length +
+      bulkSettlements.filter(s => s.status === 'PAID').length;
+    const pendingOrdersCount =
+      nonDirectReserved.length +
+      escrowHeldDirectOrders.length +
+      bulkSettlements.filter(s => s.status !== 'PAID').length;
 
     const formattedBulkSettlements = bulkSettlements.map(s => ({
       id: s.id,
@@ -745,6 +783,27 @@ const getEarnings = async (req, res, next) => {
       payments: s.payments
     }));
 
+    const formattedDirectOrderSettlements = (directOrders || []).map(o => {
+      const isSettled = o.settlementStatus === 'COMPLETED' || o.farmerPayoutStatus === 'RELEASED' || o.status === 'COMPLETED';
+      const qtyKg = Number(o.agreedQuantityKg ?? o.quantityKg ?? o.requestedQtyKg ?? 0);
+      const gross = directOrderProduceValue(o);
+      const rate = Number(o.lockedUnitPrice ?? o.proposedUnitPrice ?? (qtyKg > 0 ? Math.round((gross / qtyKg) * 100) / 100 : 0));
+      return {
+        id: `dir-${o.id}`,
+        orderNumber: o.directOrderNumber || o.requestNumber || `ORD-${o.id.slice(0, 8).toUpperCase()}`,
+        cropName: o.cropName || 'Produce',
+        quantityKg: qtyKg,
+        ratePerKg: rate,
+        grossAmount: gross,
+        platformFee: 0,
+        netPayout: gross,
+        status: isSettled ? 'SETTLED' : 'ESCROW_HELD',
+        settledDate: isSettled
+          ? (o.settledAt || o.deliveredAt || o.updatedAt).toISOString().split('T')[0]
+          : 'Awaiting Delivery Verification'
+      };
+    });
+
     return sendSuccess(res, {
       totalCompletedEarnings,
       pendingEscrow,
@@ -752,7 +811,8 @@ const getEarnings = async (req, res, next) => {
       pendingOrdersCount,
       settlements: [
         ...formattedBulkSettlements,
-        ...soldListings.map(l => ({
+        ...formattedDirectOrderSettlements,
+        ...nonDirectSold.map(l => ({
           id: `set-${l.id}`,
           orderNumber: `ORD-${l.id.slice(0, 8).toUpperCase()}`,
           cropName: l.cropName,
@@ -764,7 +824,7 @@ const getEarnings = async (req, res, next) => {
           status: 'SETTLED',
           settledDate: l.updatedAt.toISOString().split('T')[0]
         })),
-        ...reservedListings.map(l => ({
+        ...nonDirectReserved.map(l => ({
           id: `esc-${l.id}`,
           orderNumber: `ORD-${l.id.slice(0, 8).toUpperCase()}`,
           cropName: l.cropName,
@@ -1805,13 +1865,22 @@ const getMyPickups = async (req, res, next) => {
     });
 
     const pickups = await Promise.all(stops.map(async (stop) => {
-      const order = await prisma.order.findUnique({
-        where: { id: stop.shipment.orderId },
-        include: {
-          requirement: true,
-          fpoQuotation: { include: { fpo: true } }
-        }
-      });
+      let order = null;
+      let directOrder = null;
+      if (stop.shipment?.orderId) {
+        order = await prisma.order.findUnique({
+          where: { id: stop.shipment.orderId },
+          include: {
+            requirement: true,
+            fpoQuotation: { include: { fpo: true } }
+          }
+        });
+      } else if (stop.shipment?.directOrderId) {
+        directOrder = await prisma.directOrder.findUnique({
+          where: { id: stop.shipment.directOrderId },
+          include: { fpo: true }
+        });
+      }
 
       const isAssigned = stop.shipment.status !== 'UNASSIGNED';
       let vehicle = null;
@@ -1835,9 +1904,9 @@ const getMyPickups = async (req, res, next) => {
           id: stop.shipment.id,
           trackingNumber: stop.shipment.trackingNumber,
           status: stop.shipment.status,
-          orderNumber: order?.orderNumber || 'SV-ORD',
-          cropName: order?.requirement?.cropName || 'Fresh Produce',
-          fpoName: order?.fpoQuotation?.fpo?.fpoName || 'Cooperative FPO',
+          orderNumber: order?.orderNumber || directOrder?.directOrderNumber || directOrder?.requestNumber || 'SV-ORD',
+          cropName: order?.requirement?.cropName || directOrder?.cropName || stop.shipment.cropName || 'Fresh Produce',
+          fpoName: order?.fpoQuotation?.fpo?.fpoName || directOrder?.fpo?.fpoName || 'Direct Farm-Gate',
           transporter: isAssigned && vehicle ? {
             vehicleNumber: vehicle.vehicleNumber,
             driverName: vehicle.driverName,
@@ -2058,6 +2127,12 @@ const getFarmerDirectOrders = async (req, res, next) => {
         lockedUnitPrice: o.lockedUnitPrice != null ? Number(o.lockedUnitPrice) : null,
         status: shipOverlay.effectiveStatus,
         escrowStatus: o.escrowStatus || 'UNFUNDED',
+        escrowAmount: o.escrowAmount != null ? Number(o.escrowAmount) : null,
+        settlementStatus: o.settlementStatus || 'PENDING',
+        farmerPayoutStatus: o.farmerPayoutStatus || 'PENDING',
+        driverPayoutStatus: o.driverPayoutStatus || 'PENDING',
+        deliveredAt: o.deliveredAt || null,
+        settledAt: o.settledAt || null,
         pickupOtp: o.pickupOtp || null,
         deliveryOtp: o.deliveryOtp || null,
         deliveryDispatchStatus: shipOverlay.effectiveDispatchStatus,

@@ -91,14 +91,20 @@ function decryptDeliveryOtp4(payload) {
   }
 }
 
-function generateProtected4DigitOtp(ttlHours = 48) {
-  const rawOtp = String(crypto.randomInt(1000, 10000));
+const { hashOtp: hashShipmentOtp } = require('../utils/cryptoOtp');
+
+function buildProtected4DigitOtp(rawOtp, ttlHours = 48) {
+  const cleanOtp = String(rawOtp).trim();
   return {
-    rawOtp,
-    hash: hashDeliveryOtp4(rawOtp),
-    encrypted: encryptDeliveryOtp4(rawOtp),
+    rawOtp: cleanOtp,
+    hash: hashDeliveryOtp4(cleanOtp),
+    encrypted: encryptDeliveryOtp4(cleanOtp),
     expiresAt: new Date(Date.now() + ttlHours * 60 * 60 * 1000),
   };
+}
+
+function generateProtected4DigitOtp(ttlHours = 48) {
+  return buildProtected4DigitOtp(String(crypto.randomInt(1000, 10000)), ttlHours);
 }
 
 function generateDisputeTicketNumber() {
@@ -352,16 +358,32 @@ function buildDeliveryTimeline(order) {
     },
   ];
 
-  // Determine the current active index cleanly
+  // Determine the current active index cleanly; if a later stage is already completed,
+  // earlier intermediate/optional stages (like Pickup scheduled / Reached delivery location) are also marked COMPLETED.
+  const highestCompletedStep = stageOrder.reduce(
+    (maxStep, st) => (st.doneAt && st.step > maxStep ? st.step : maxStep),
+    0
+  );
+
   let foundPending = false;
   const milestones = stageOrder.map((st) => {
     const custom = getCustomEvent(st.key);
+    const passedByLaterStage = !st.doneAt && st.step < highestCompletedStep;
+    const laterDoneAt = passedByLaterStage
+      ? stageOrder.find((other) => other.step > st.step && other.doneAt)?.doneAt
+      : null;
+
     let state = 'PENDING';
-    let timestamp = st.doneAt ? new Date(st.doneAt).toISOString() : custom?.timestamp || null;
+    let timestamp = st.doneAt
+      ? new Date(st.doneAt).toISOString()
+      : custom?.timestamp || (laterDoneAt ? new Date(laterDoneAt).toISOString() : null);
     let message = custom?.message || st.defaultMsg;
 
-    if (st.doneAt) {
+    if (st.doneAt || passedByLaterStage) {
       state = 'COMPLETED';
+      if (passedByLaterStage && !custom?.message) {
+        message = `${st.title} completed.`;
+      }
     } else if (!foundPending) {
       foundPending = true;
       if (isDisputed) state = 'DISPUTED';
@@ -1042,7 +1064,11 @@ async function assignLogisticsDriverToDirectOrder(orderId, payload = {}, actorUs
   const now = new Date();
   const scheduledAt = payload.scheduledPickupAt ? new Date(payload.scheduledPickupAt) : null;
   const etaAt = payload.estimatedDeliveryAt ? new Date(payload.estimatedDeliveryAt) : null;
-  const otpObj = generateProtected4DigitOtp(payload.otpTtlHours || 48);
+  const candidateOtp = payload.deliveryOtp || order.deliveryOtp || order.shipment?.deliveryOtp;
+  const hasReusable4DigitOtp = Boolean(candidateOtp && /^\d{4}$/.test(String(candidateOtp).trim()));
+  const otpObj = hasReusable4DigitOtp
+    ? buildProtected4DigitOtp(candidateOtp, payload.otpTtlHours || 48)
+    : generateProtected4DigitOtp(payload.otpTtlHours || 48);
 
   const driverName = payload.driverName || vehicle?.driverName || 'Assigned Driver';
   const vehicleType = payload.vehicleType || vehicle?.vehicleType || 'Commercial Carrier';
@@ -1059,8 +1085,10 @@ async function assignLogisticsDriverToDirectOrder(orderId, payload = {}, actorUs
     message: `${driverName} (${vehicleType}${vehicleNumber ? ` · ${vehicleNumber}` : ''}) assigned to deliver this order.`,
     recordedByUserId: actorUserId,
     recordedByRole: 'LOGISTICS',
+    dedupeKey: payload.dedupeKey || undefined,
     extraData: {
       deliveryPartnerRequestedAt: order.deliveryPartnerRequestedAt || now,
+      deliveryDispatchStatus: scheduledAt ? 'PICKUP_SCHEDULED' : 'DRIVER_ASSIGNED',
       driverAssignedAt: now,
       assignedVehicleId: payload.vehicleId || vehicle?.id || null,
       assignedLogisticsId: payload.logisticsId || vehicle?.logisticsId || null,
@@ -1071,7 +1099,7 @@ async function assignLogisticsDriverToDirectOrder(orderId, payload = {}, actorUs
       ...(scheduledAt ? { scheduledPickupAt: scheduledAt } : {}),
       ...(etaAt ? { estimatedDeliveryAt: etaAt } : {}),
       ...(payload.logisticsCharges != null ? { logisticsCharges: Number(payload.logisticsCharges) } : {}),
-      ...(payload.shipmentId ? {} : {}),
+      deliveryOtp: otpObj.rawOtp,
       deliveryOtpHash: otpObj.hash,
       deliveryOtpEncrypted: otpObj.encrypted,
       deliveryOtpExpiresAt: otpObj.expiresAt,
@@ -1080,6 +1108,17 @@ async function assignLogisticsDriverToDirectOrder(orderId, payload = {}, actorUs
     notifyTitle: `Driver Assigned (${order.requestNumber})`,
     notifyMessage: `${driverName} (${vehicleType}) assigned. Your protected 4-digit Delivery OTP is now active.`,
   });
+
+  // Ensure linked Shipment.deliveryOtp accepts the exact same 4-digit OTP shown to the Buyer
+  const targetShipmentId = payload.shipmentId || order.shipment?.id;
+  if (!hasReusable4DigitOtp && targetShipmentId && !result.duplicateSuppressed && prisma.shipment?.update) {
+    await prisma.shipment
+      .update({
+        where: { id: targetShipmentId },
+        data: { deliveryOtp: hashShipmentOtp(otpObj.rawOtp) },
+      })
+      .catch((err) => logger.warn('Failed to sync Shipment deliveryOtp:', err.message));
+  }
 
   if (scheduledAt && !result.duplicateSuppressed) {
     await appendDeliveryMilestoneInternal(result.order, {
@@ -1116,20 +1155,39 @@ async function recordDirectOrderMilestone(orderId, { status, message, estimatedD
 
   if (status === 'PICKUP_SCHEDULED') {
     extraData.scheduledPickupAt = now;
+    extraData.deliveryDispatchStatus = 'PICKUP_SCHEDULED';
     auditAction = 'PICKUP_SCHEDULED';
     notifyTitle = `Pickup Scheduled (${order.requestNumber})`;
   } else if (status === 'PICKED_UP') {
+    extraData.scheduledPickupAt = order.scheduledPickupAt || now;
     extraData.pickedUpAt = now;
+    extraData.deliveryDispatchStatus = 'PICKED_UP';
     auditAction = 'PRODUCE_PICKED_UP';
     notifyTitle = `Produce Picked Up (${order.requestNumber})`;
   } else if (status === 'IN_TRANSIT') {
+    extraData.scheduledPickupAt = order.scheduledPickupAt || now;
+    extraData.pickedUpAt = order.pickedUpAt || now;
     extraData.inTransitAt = now;
+    extraData.deliveryDispatchStatus = 'IN_TRANSIT';
     auditAction = 'ORDER_IN_TRANSIT';
     notifyTitle = `Order In Transit (${order.requestNumber})`;
   } else if (status === 'REACHED_DELIVERY_LOCATION') {
     extraData.reachedDeliveryAt = now;
+    extraData.deliveryDispatchStatus = 'REACHED_DELIVERY_LOCATION';
     auditAction = 'REACHED_DELIVERY_LOCATION';
     notifyTitle = `Reached Delivery Location (${order.requestNumber})`;
+  } else if (status === 'DELIVERED') {
+    extraData.scheduledPickupAt = order.scheduledPickupAt || now;
+    extraData.pickedUpAt = order.pickedUpAt || now;
+    extraData.inTransitAt = order.inTransitAt || now;
+    extraData.reachedDeliveryAt = order.reachedDeliveryAt || now;
+    extraData.deliveredAt = order.deliveredAt || now;
+    extraData.deliveryOtpVerifiedAt = order.deliveryOtpVerifiedAt || now;
+    extraData.deliveryOtpStatus = 'VERIFIED';
+    extraData.deliveredQuantityKg = order.deliveredQuantityKg ?? order.agreedQuantityKg ?? order.requestedQty;
+    extraData.deliveryDispatchStatus = 'DELIVERED';
+    auditAction = 'DELIVERY_COMPLETED';
+    notifyTitle = `Order Delivered (${order.requestNumber})`;
   } else if (status === 'DELAYED') {
     milestoneKey = 'IN_TRANSIT';
     notifyTitle = `Delivery Delayed (${order.requestNumber})`;
@@ -1202,8 +1260,13 @@ async function verifyDirectOrderDeliveryOtp(orderId, otpInput, { deliveredQuanti
     extraData: {
       deliveryOtpStatus: 'VERIFIED',
       deliveryOtpVerifiedAt: now,
+      scheduledPickupAt: order.scheduledPickupAt || now,
+      pickedUpAt: order.pickedUpAt || now,
+      inTransitAt: order.inTransitAt || now,
+      reachedDeliveryAt: order.reachedDeliveryAt || now,
       deliveredAt: now,
       deliveredQuantityKg: deliveredQuantityKg ?? order.agreedQuantityKg ?? order.requestedQty,
+      deliveryDispatchStatus: 'DELIVERED',
     },
     notifyTitle: `Delivery OTP Verified (${order.requestNumber})`,
     notifyMessage: `Delivery OTP confirmed for ${order.cropName}.`,
@@ -1267,18 +1330,94 @@ async function recordDirectOrderSettlement(orderId, {
 }
 
 let eventsSubscribed = false;
+const shipmentEventQueue = new Map();
+
+function enqueueShipmentSync(shipmentId, fn) {
+  const prev = shipmentEventQueue.get(shipmentId) || Promise.resolve();
+  const next = prev
+    .then(fn)
+    .catch((err) => {
+      logger.warn('Phase 5 logisticsEvents listener error:', err.message);
+    })
+    .finally(() => {
+      if (shipmentEventQueue.get(shipmentId) === next) {
+        shipmentEventQueue.delete(shipmentId);
+      }
+    });
+  shipmentEventQueue.set(shipmentId, next);
+  return next;
+}
+
+async function completeDeliveryAndSettleFromShipment(linked, shipmentId, verifiedOtp = null) {
+  if (!linked.deliveredAt) {
+    let handledViaOtp = false;
+    if (verifiedOtp && linked.deliveryOtpStatus === 'ACTIVE' && linked.deliveryOtpHash) {
+      try {
+        await verifyDirectOrderDeliveryOtp(linked.id, verifiedOtp);
+        handledViaOtp = true;
+      } catch (otpErr) {
+        logger.warn('DirectOrder OTP sync fallback to milestone DELIVERED:', otpErr.message);
+      }
+    }
+    if (!handledViaOtp) {
+      await recordDirectOrderMilestone(linked.id, {
+        status: 'DELIVERED',
+        message: `Order delivered and OTP verified via shipment ${shipmentId}.`,
+        dedupeKey: `shipment:${shipmentId}:DELIVERED`,
+      });
+    }
+  }
+
+  const latest = await prisma.directOrder.findUnique({
+    where: { id: linked.id },
+    select: { id: true, status: true, deliveredAt: true, settlementStatus: true },
+  });
+  if (latest && latest.deliveredAt && latest.status !== 'DISPUTED' && latest.settlementStatus !== 'COMPLETED') {
+    await recordDirectOrderSettlement(latest.id, {
+      note: `Authoritative escrow settlement and farmer/driver payouts released upon verified delivery of shipment ${shipmentId}.`,
+    });
+  }
+}
+
 function subscribeLogisticsEvents() {
   if (eventsSubscribed) return;
   eventsSubscribed = true;
 
-  logisticsEvents.on('shipment.milestone', async (payload) => {
-    try {
-      if (!payload?.shipmentId) return;
+  logisticsEvents.on('shipment.milestone', (payload) => {
+    if (!payload?.shipmentId) return;
+    enqueueShipmentSync(payload.shipmentId, async () => {
       const linked = await prisma.directOrder.findFirst({
         where: { shipment: { id: payload.shipmentId } },
-        select: { id: true },
+        select: {
+          id: true,
+          status: true,
+          driverAssignedAt: true,
+          deliveryOtpStatus: true,
+          deliveryOtpEncrypted: true,
+          deliveryOtpHash: true,
+          deliveredAt: true,
+          settlementStatus: true,
+        },
       });
       if (!linked) return;
+
+      if (payload.milestone === 'ASSIGNED') {
+        const needsDriverSync =
+          !linked.driverAssignedAt || linked.deliveryOtpStatus !== 'ACTIVE' || !linked.deliveryOtpEncrypted;
+        if (needsDriverSync && ['ESCROW_FUNDED', 'DELIVERY_PARTNER_REQUESTED'].includes(linked.status)) {
+          await assignLogisticsDriverToDirectOrder(linked.id, {
+            vehicleId: payload.vehicleId || null,
+            shipmentId: payload.shipmentId,
+            dedupeKey: `shipment:${payload.shipmentId}:ASSIGNED`,
+          });
+        }
+        return;
+      }
+
+      if (payload.milestone === 'DELIVERED') {
+        await completeDeliveryAndSettleFromShipment(linked, payload.shipmentId, payload.verifiedOtp || null);
+        return;
+      }
 
       const mapStatus = {
         PICKUP: 'PICKED_UP',
@@ -1293,9 +1432,51 @@ function subscribeLogisticsEvents() {
         message: `Logistics milestone synced from shipment ${payload.shipmentId}: ${payload.milestone}`,
         dedupeKey: `shipment:${payload.shipmentId}:${payload.milestone}`,
       });
-    } catch (err) {
-      logger.warn('Phase 5 logisticsEvents shipment.milestone listener error:', err.message);
-    }
+    });
+  });
+
+  logisticsEvents.on('shipment.pickup_verified', (payload) => {
+    if (!payload?.shipmentId) return;
+    enqueueShipmentSync(payload.shipmentId, async () => {
+      const linked = await prisma.directOrder.findFirst({
+        where: { shipment: { id: payload.shipmentId } },
+        select: { id: true, escrowStatus: true },
+      });
+      if (!linked) return;
+
+      await recordDirectOrderMilestone(linked.id, {
+        status: 'PICKED_UP',
+        message: `Farm-gate Pickup OTP verified on shipment ${payload.shipmentId}.`,
+        dedupeKey: `shipment:${payload.shipmentId}:PICKUP`,
+      });
+
+      if (payload.escrowStatus === 'PICKUP_RELEASED' && linked.escrowStatus === 'ESCROW_HELD') {
+        await prisma.directOrder.update({
+          where: { id: linked.id },
+          data: { escrowStatus: 'PICKUP_RELEASED' },
+        });
+      }
+    });
+  });
+
+  logisticsEvents.on('shipment.delivered', (payload) => {
+    if (!payload?.shipmentId) return;
+    enqueueShipmentSync(payload.shipmentId, async () => {
+      const linked = await prisma.directOrder.findFirst({
+        where: { shipment: { id: payload.shipmentId } },
+        select: {
+          id: true,
+          status: true,
+          deliveryOtpStatus: true,
+          deliveryOtpHash: true,
+          deliveredAt: true,
+          settlementStatus: true,
+        },
+      });
+      if (!linked) return;
+
+      await completeDeliveryAndSettleFromShipment(linked, payload.shipmentId, payload.verifiedOtp || null);
+    });
   });
 }
 

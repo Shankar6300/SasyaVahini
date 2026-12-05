@@ -1,4 +1,4 @@
-const { AuthorizationError, NotFoundError, ConflictError } = require('../utils/errors');
+const { AuthorizationError, NotFoundError, ConflictError, BusinessRuleError } = require('../utils/errors');
 const prisma = require('../lib/prisma');
 const { checkShipmentAccess, checkOrderAccess } = require('../utils/logisticsAuth');
 const { shipmentRepo, orderRepo, reservationPort } = require('../adapters');
@@ -143,6 +143,10 @@ const acceptShipment = async (req, res, next) => {
     }
     if (targetVehicleId) {
       await checkVehicleAllocationEligibility(targetVehicleId, req.user);
+    } else if (prisma.vehicle) {
+      throw new BusinessRuleError(
+        'No verified commercial vehicle found for your logistics profile. Please register a vehicle and await DoCA verification before accepting trips.'
+      );
     }
     const result = await logisticsService.acceptShipment(
       req.params.id,

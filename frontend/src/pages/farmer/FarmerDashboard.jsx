@@ -450,7 +450,7 @@ const FarmerDashboard = () => {
                 <span className="text-[10px] font-bold text-[#07875B] bg-[#E8F5E9] px-2 py-0.5 rounded-full border border-emerald-200">{t('ml.modelBadge', 'ML Model')}</span>
               </div>
               <div>
-                <p className="text-lg font-black text-[#1F2937]">{t('crops.' + forecast.crop, forecast.crop)}: <span className="text-[#07875B]">{forecast.demand_level}</span> {t('ml.demand', 'Demand')}</p>
+                <p className="text-lg font-black text-[#1F2937]">{t('crops.' + (forecast.crop || 'Tomato'), forecast.crop || 'Tomato')}: <span className="text-[#07875B]">{forecast.demand_level}</span> {t('ml.demand', 'Demand')}</p>
                 <p className="text-xs text-[#64748B]">{t('ml.regionalEstimate', 'Regional estimate')}: {forecast.predicted_demand?.toLocaleString()} kg</p>
               </div>
               <ul className="space-y-1">

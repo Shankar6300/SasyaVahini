@@ -397,6 +397,16 @@ export default function QualityReportReviewModal({
                     </strong>
                   </div>
                   <div className="flex justify-between">
+                    <span className="text-[#68736B]">Agreed Logistics Fee:</span>
+                    <strong className="text-[#202820]">
+                      {pricing.logisticsCharges != null
+                        ? `₹${Number(pricing.logisticsCharges).toLocaleString('en-IN')}`
+                        : pricing.logisticsEstimateAmount != null
+                        ? `₹${Number(pricing.logisticsEstimateAmount).toLocaleString('en-IN')}`
+                        : '₹0'}
+                    </strong>
+                  </div>
+                  <div className="flex justify-between">
                     <span className="text-[#68736B]">
                       Platform Fee {pricing.platformFeePct != null ? `(${pricing.platformFeePct}%)` : ''}:
                     </span>

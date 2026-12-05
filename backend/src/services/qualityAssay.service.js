@@ -552,10 +552,15 @@ async function recordDirectOrderQualityAssay({ orderId, assayedByUserId, userRol
   const { assignedGrade, priceAdjustmentFactor, reason } = calculateQualityGrade(assayData);
   const previousGrade = order.negotiatedGrade || order.preferredGrade || null;
 
-  // Determine locked unit price from produce listing's 3-tier grade prices
+  // Determine locked unit price: preserve agreed Phase 3 lockedUnitPrice when assayed grade matches negotiated grade;
+  // otherwise resolve from produce listing's 3-tier grade prices.
   const listing = order.listing;
+  const negotiatedGradeBeforeAssay = order.negotiatedGrade || order.preferredGrade || null;
+  const hasAgreedUnitPrice = order.lockedUnitPrice != null && Number(order.lockedUnitPrice) > 0;
   let lockedUnitPrice = null;
-  if (assignedGrade === 'GRADE_A') {
+  if (hasAgreedUnitPrice && (!negotiatedGradeBeforeAssay || assignedGrade === negotiatedGradeBeforeAssay)) {
+    lockedUnitPrice = Number(order.lockedUnitPrice);
+  } else if (assignedGrade === 'GRADE_A') {
     lockedUnitPrice = listing.gradeAPrice !== null && listing.gradeAPrice !== undefined
       ? Number(listing.gradeAPrice)
       : Number(listing.askingPricePerKg);

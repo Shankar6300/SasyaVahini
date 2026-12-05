@@ -36,6 +36,7 @@ export default function ShipmentList() {
   const [offers, setOffers] = useState([]);
   const [shipments, setShipments] = useState([]);
   const [vehicles, setVehicles] = useState([]);
+  const [partnerProfile, setPartnerProfile] = useState(null);
   const [selectedVehicleByOffer, setSelectedVehicleByOffer] = useState({});
   const [loading, setLoading] = useState(true);
   const [filterStatus, setFilterStatus] = useState('ALL');
@@ -46,17 +47,18 @@ export default function ShipmentList() {
   const loadDispatchData = async () => {
     try {
       setLoading(true);
-      setActionError(null);
-      const [offersRes, shpRes, vehRes] = await Promise.all([
+      const [offersRes, shpRes, vehRes, profRes] = await Promise.all([
         logisticsApi.getAvailableShipments().catch(() => []),
         logisticsApi.getShipments({
           status: filterStatus === 'ALL' ? undefined : filterStatus,
         }).catch(() => ({ shipments: [] })),
         logisticsApi.getVehicles().catch(() => []),
+        logisticsApi.getProfile().catch(() => null),
       ]);
 
       const vehList = Array.isArray(vehRes) ? vehRes : [];
       setVehicles(vehList);
+      setPartnerProfile(profRes?.profile || profRes || null);
       const offerList = Array.isArray(offersRes) ? offersRes : [];
       setOffers(offerList);
       setShipments(shpRes?.shipments || []);
@@ -86,9 +88,11 @@ export default function ShipmentList() {
   }, [filterStatus]);
 
   const handleAcceptShipment = async (offer) => {
-    const vehicleId = selectedVehicleByOffer[offer.id] || vehicles[0]?.id;
+    const verifiedVehicles = vehicles.filter((v) => v.verificationStatus === 'VERIFIED');
+    const vehicleId = selectedVehicleByOffer[offer.id] || verifiedVehicles[0]?.id || vehicles[0]?.id;
     try {
       setActionError(null);
+      setActionNotice(null);
       await logisticsApi.acceptShipment(offer.id, {
         vehicleId,
         driverNotes: 'Accepted trip offer via Logistics Dispatch Center',
@@ -111,7 +115,7 @@ export default function ShipmentList() {
       setOffers((prev) => prev.filter((o) => o.id !== offerId));
       setActionNotice('Trip offer declined and returned to nearby dispatch pool.');
     } catch (err) {
-      setActionError(err?.response?.data?.message || 'Failed to decline offer');
+      setActionError(err?.response?.data?.message || err?.message || 'Failed to decline offer');
     }
   };
 
@@ -139,9 +143,30 @@ export default function ShipmentList() {
   };
 
   const eligibleVehicles = vehicles.filter((v) => v.verificationStatus !== 'REJECTED');
+  const verifiedVehiclesCount = vehicles.filter((v) => v.verificationStatus === 'VERIFIED').length;
+  const isProfilePending = partnerProfile && partnerProfile.verificationStatus && partnerProfile.verificationStatus !== 'VERIFIED';
 
   return (
     <div className="main-content space-y-6">
+      {(isProfilePending || (!loading && verifiedVehiclesCount === 0)) && (
+        <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-semibold flex items-start gap-2.5">
+          <AlertTriangle size={16} className="text-amber-700 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            {isProfilePending ? (
+              <p>
+                <strong>DoCA Verification Pending:</strong> Your Logistics Partner account is currently{' '}
+                <span className="font-mono">{partnerProfile.verificationStatus}</span>. Have an Admin approve your profile &amp; vehicle in{' '}
+                <strong>Admin Portal (/admin/fleet)</strong> before accepting shipments.
+              </p>
+            ) : (
+              <p>
+                <strong>No Verified Vehicle Available:</strong> Add a vehicle in <strong>Logistics Fleet</strong> and have Admin approve it in{' '}
+                <strong>/admin/fleet</strong> before accepting trips.
+              </p>
+            )}
+          </div>
+        </div>
+      )}
       {actionNotice && (
         <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-900 text-xs font-semibold flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">

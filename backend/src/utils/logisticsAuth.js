@@ -83,6 +83,14 @@ async function checkShipmentAccess(user, shipment, options = {}) {
           throw new AuthorizationError('Access denied: You do not own the order for this shipment');
         }
       }
+    } else if (shipment.directOrderId && prisma.directOrder) {
+      const directOrder = await prisma.directOrder.findUnique({
+        where: { id: shipment.directOrderId },
+        include: { buyer: { select: { userId: true } } },
+      });
+      if (directOrder && directOrder.buyer?.userId !== user.id) {
+        throw new AuthorizationError('Access denied: You do not own the direct order for this shipment');
+      }
     }
     return true;
   }
