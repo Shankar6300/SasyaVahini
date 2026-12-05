@@ -16,6 +16,7 @@ const crypto = require('crypto');
 const prisma = require('../lib/prisma');
 const logger = require('../utils/logger');
 const notificationService = require('./notification.service');
+const { loadFreightRateContext, estimateDirectOrderFreight } = require('../utils/farmerFreight');
 const {
   ValidationError,
   NotFoundError,
@@ -115,7 +116,7 @@ function formatReservationMeta(order, now = new Date()) {
   };
 }
 
-function formatDirectOrder(order, now = new Date()) {
+function formatDirectOrder(order, now = new Date(), rateContext = null) {
   if (!order) return null;
   const reservation = formatReservationMeta(order, now);
   const farmerName =
@@ -126,6 +127,13 @@ function formatDirectOrder(order, now = new Date()) {
     order.buyer?.organizationName ||
     order.buyer?.user?.name ||
     'Registered Buyer';
+  const freightEstimate = rateContext ? estimateDirectOrderFreight(order, rateContext) : null;
+  const resolvedLogisticsCharges =
+    order.logisticsCharges != null
+      ? round2(order.logisticsCharges)
+      : order.latestTermsJson?.logisticsCharges != null
+      ? round2(order.latestTermsJson.logisticsCharges)
+      : freightEstimate?.logisticsCharges ?? null;
 
   return {
     id: order.id,
@@ -138,6 +146,14 @@ function formatDirectOrder(order, now = new Date()) {
     preferredGrade: order.preferredGrade,
     proposedUnitPrice: order.proposedUnitPrice,
     estimatedProduceAmount: order.estimatedProduceAmount,
+    logisticsCharges: resolvedLogisticsCharges,
+    ...(freightEstimate
+      ? {
+          estimatedLogisticsFee: freightEstimate.estimatedLogisticsFee,
+          logisticsDistanceKm: freightEstimate.distanceKm,
+          freightEstimate,
+        }
+      : {}),
     deliveryAddressId: order.deliveryAddressId,
     deliveryAddressJson: order.deliveryAddressJson,
     deliveryAddressText: order.deliveryAddressText,
@@ -813,14 +829,17 @@ async function getBuyerDirectOrderById(buyerUserId, orderId) {
 
   await expireDirectOrderIfElapsed(orderId, 'Order detail refresh check');
 
-  const full = await prisma.directOrder.findUnique({
-    where: { id: orderId },
-    include: {
-      ...DIRECT_ORDER_INCLUDE,
-      messages: { orderBy: { createdAt: 'asc' } },
-    },
-  });
-  return formatDirectOrder(full, new Date());
+  const [full, rateContext] = await Promise.all([
+    prisma.directOrder.findUnique({
+      where: { id: orderId },
+      include: {
+        ...DIRECT_ORDER_INCLUDE,
+        messages: { orderBy: { createdAt: 'asc' } },
+      },
+    }),
+    loadFreightRateContext().catch(() => ({})),
+  ]);
+  return formatDirectOrder(full, new Date(), rateContext);
 }
 
 /**
@@ -1119,17 +1138,25 @@ async function getOrderMessages(actorUser, orderId) {
   await authorizeOrderParticipant(actorUser, orderId);
   await expireDirectOrderIfElapsed(orderId, 'Discussion fetch check');
 
-  const full = await prisma.directOrder.findUnique({
-    where: { id: orderId },
-    include: {
-      ...DIRECT_ORDER_INCLUDE,
-      messages: { orderBy: { createdAt: 'asc' } },
-    },
-  });
+  const [full, rateContext] = await Promise.all([
+    prisma.directOrder.findUnique({
+      where: { id: orderId },
+      include: {
+        ...DIRECT_ORDER_INCLUDE,
+        messages: { orderBy: { createdAt: 'asc' } },
+      },
+    }),
+    loadFreightRateContext().catch(() => ({})),
+  ]);
   const now = new Date();
+  const formattedOrder = formatDirectOrder(full, now, rateContext);
   return {
     serverTime: now.toISOString(),
-    order: formatDirectOrder(full, now),
+    order: formattedOrder,
+    freightEstimate: formattedOrder?.freightEstimate || null,
+    logisticsCharges: formattedOrder?.logisticsCharges ?? null,
+    estimatedLogisticsFee: formattedOrder?.estimatedLogisticsFee ?? null,
+    logisticsDistanceKm: formattedOrder?.logisticsDistanceKm ?? null,
     messages: full.messages || [],
   };
 }
@@ -1270,6 +1297,15 @@ async function proposeNegotiatedTerms(actorUser, orderId, payload) {
       ? payload.grade
       : (prevTerms.grade || order.preferredGrade);
 
+    let nextLogistics = prevTerms.logisticsCharges ?? order.logisticsCharges ?? null;
+    if (payload.logisticsCharges !== undefined && payload.logisticsCharges !== null && payload.logisticsCharges !== '') {
+      const parsedLogistics = Number(payload.logisticsCharges);
+      if (!Number.isFinite(parsedLogistics) || parsedLogistics < 0) {
+        throw new ValidationError('Negotiated logistics fee must be zero or positive.');
+      }
+      nextLogistics = round2(parsedLogistics);
+    }
+
     // Adjust locked inventory atomically if negotiated quantity changed
     const deltaKg = round2(nextQtyKg - Number(row.reservedQtyKg || 0));
     if (deltaKg !== 0) {
@@ -1299,6 +1335,7 @@ async function proposeNegotiatedTerms(actorUser, orderId, payload) {
       quantity: nextQty,
       quantityKg: nextQtyKg,
       unit: nextUnit,
+      ...(nextLogistics != null ? { logisticsCharges: nextLogistics } : {}),
       packaging: payload.packaging !== undefined ? payload.packaging : prevTerms.packaging,
       loadingArrangements: payload.loadingArrangements !== undefined ? payload.loadingArrangements : prevTerms.loadingArrangements,
       pickupWindow: payload.pickupWindow !== undefined ? payload.pickupWindow : prevTerms.pickupWindow,
@@ -1320,6 +1357,7 @@ async function proposeNegotiatedTerms(actorUser, orderId, payload) {
         termsVersion: nextVersion,
         previousTermsJson: prevTerms,
         latestTermsJson: nextTerms,
+        ...(nextLogistics != null ? { logisticsCharges: nextLogistics } : {}),
         lastTermsProposedBy: auth.actorRole,
         reservedQtyKg: nextQtyKg,
         isAgreedByBuyer: false,
@@ -1342,7 +1380,7 @@ async function proposeNegotiatedTerms(actorUser, orderId, payload) {
         senderRole: auth.actorRole,
         message:
           payload.summaryNote ||
-          `Proposed revised terms (v${nextVersion}): ${nextQty} ${nextUnit} · ${nextGrade.replace('GRADE_', 'Grade ')} @ ₹${nextUnitPrice}/${nextUnit}. Prior confirmations reset.`,
+          `Proposed revised terms (v${nextVersion}): ${nextQty} ${nextUnit} · ${nextGrade.replace('GRADE_', 'Grade ')} @ ₹${nextUnitPrice}/${nextUnit}${nextLogistics != null ? ` · Logistics ₹${nextLogistics}` : ''}. Prior confirmations reset.`,
         termsVersion: nextVersion,
         proposedTermsJson: nextTerms,
         isAgreedByBuyer: false,
@@ -1459,6 +1497,12 @@ async function confirmFinalAgreement(actorUser, orderId, { termsVersion } = {}) 
     const lockedPrice = Number(latestTerms.unitPrice ?? order.proposedUnitPrice);
     const lockedGrade = latestTerms.grade || order.preferredGrade;
     const lockedTotal = round2(lockedQty * lockedPrice);
+    const lockedLogistics =
+      latestTerms.logisticsCharges != null
+        ? round2(latestTerms.logisticsCharges)
+        : order.logisticsCharges != null
+        ? round2(order.logisticsCharges)
+        : null;
 
     const saved = await tx.directOrder.update({
       where: { id: orderId },
@@ -1475,6 +1519,7 @@ async function confirmFinalAgreement(actorUser, orderId, { termsVersion } = {}) 
         lockedUnitPrice: bothConfirmed ? lockedPrice : null,
         agreedQuantityKg: bothConfirmed ? lockedQtyKg : null,
         lockedTotalAmount: bothConfirmed ? lockedTotal : null,
+        ...(bothConfirmed && lockedLogistics != null ? { logisticsCharges: lockedLogistics } : {}),
         agreementConfirmedAt: bothConfirmed ? now : null,
         lastDiscussionAt: now,
       },

@@ -663,30 +663,21 @@ export const logisticsApi = {
     const preview = previewCall(() => [...previewOffersState]);
     if (preview) return preview;
 
-    try {
-      const res = await api.get('/logistics/available-shipments', { params });
-      if (res.data?.data && Array.isArray(res.data.data)) {
-        return res.data.data;
-      }
-    } catch {
-      // fallback to sample offers when API is offline
-    }
-    return [...previewOffersState];
+    const res = await api.get('/logistics/available-shipments', { params });
+    return Array.isArray(res.data?.data) ? res.data.data : [];
   },
 
   // Accept shipment and assign selected verified vehicle (unlocks exact farm gate coordinates & phone)
   acceptShipment: async (shipmentId, { vehicleId, driverNotes } = {}) => {
-    const activeData = getActiveData();
-    const chosenVeh = activeData.vehicles.find((v) => v.id === vehicleId) || activeData.vehicles[0] || {
-      id: vehicleId || 'veh_patil_7434',
-      vehicleNumber: 'MH-14-AZ-7434',
-      driverName: 'Kailash Jadhav',
-      driverPhone: '+919822099881',
-    };
-
-    const chosenVehicleId = vehicleId || chosenVeh.id;
-
     const previewAccept = () => {
+      const activeData = getActiveData();
+      const chosenVeh = activeData.vehicles.find((v) => v.id === vehicleId) || activeData.vehicles[0] || {
+        id: vehicleId || 'veh_patil_7434',
+        vehicleNumber: 'MH-14-AZ-7434',
+        driverName: 'Kailash Jadhav',
+        driverPhone: '+919822099881',
+      };
+      const chosenVehicleId = vehicleId || chosenVeh.id;
       const offer = previewOffersState.find((o) => o.id === shipmentId || o.trackingNumber === shipmentId);
       const stored = getStoredShipments() || [getActiveShipment()];
       if (offer) {
@@ -730,21 +721,12 @@ export const logisticsApi = {
     const previewRes = previewCall(previewAccept);
     if (previewRes) return previewRes;
 
-    try {
-      const res = await api.post(`/logistics/shipments/${shipmentId}/accept`, {
-        vehicleId: chosenVehicleId,
-        driverNotes: driverNotes || 'Accepted via Logistics Dispatch Center',
-      });
-      if (res.data?.data) {
-        return res.data.data;
-      }
-    } catch (err) {
-      if (err?.response?.status && err.response.status < 500) {
-        throw err;
-      }
-    }
-
-    return previewAccept();
+    const payload = {
+      driverNotes: driverNotes || 'Accepted via Logistics Dispatch Center',
+      ...(vehicleId ? { vehicleId } : {}),
+    };
+    const res = await api.post(`/logistics/shipments/${shipmentId}/accept`, payload);
+    return res.data?.data || res.data;
   },
 
   // Reject / Decline offered shipment
@@ -754,13 +736,9 @@ export const logisticsApi = {
       return { success: true, shipmentId, declined: true };
     });
     if (preview) return preview;
-    try {
-      const res = await api.post(`/logistics/shipments/${shipmentId}/decline`, { reason });
-      if (res.data?.data) return res.data.data;
-    } catch {
-      // fallback
-    }
-    return { success: true, shipmentId, declined: true };
+
+    const res = await api.post(`/logistics/shipments/${shipmentId}/decline`, { reason });
+    return res.data?.data || { success: true, shipmentId, declined: true };
   },
 
   // Reject / Decline offered shipment
@@ -990,19 +968,12 @@ export const logisticsApi = {
     const preview = previewCall(getPreviewList);
     if (preview) return preview;
 
-    try {
-      const res = await api.get('/logistics/shipments', { params });
-      if (res.data?.data && Array.isArray(res.data.data)) {
-        return {
-          shipments: res.data.data,
-          meta: res.data.meta || { total: res.data.data.length, page: 1, limit: params.limit || 10 },
-        };
-      }
-    } catch (err) {
-      // fallback to multi-tenant scoped list
-    }
-
-    return getPreviewList();
+    const res = await api.get('/logistics/shipments', { params });
+    const list = Array.isArray(res.data?.data) ? res.data.data : [];
+    return {
+      shipments: list,
+      meta: res.data?.meta || { total: list.length, page: 1, limit: params.limit || 10 },
+    };
   },
 
   // Single shipment detail
@@ -1022,7 +993,8 @@ export const logisticsApi = {
         await logisticsApi.getShipmentById(requestedId);
         return requestedId;
       } catch (err) {
-        if (err.response?.status !== 404) throw err;
+        const errStatus = err?.status ?? err?.response?.status;
+        if (errStatus !== 404) throw err;
       }
     }
 

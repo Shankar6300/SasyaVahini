@@ -1,7 +1,19 @@
 import React from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { useCompare } from '@/context/CompareContext';
 import { Scale, X, ArrowRight, Trash2, AlertCircle, AlertTriangle } from 'lucide-react';
+
+const HIDDEN_COMPARE_TRAY_PREFIXES = [
+  '/buyer/order-requests',
+  '/buyer/orders',
+  '/buyer/deliveries',
+  '/buyer/checkout',
+  '/buyer/cart',
+  '/buyer/invoices',
+  '/buyer/transactions',
+  '/buyer/profile',
+  '/buyer/settings',
+];
 
 /**
  * ComparisonSelectionBar Component (Version 2 — Phase 2)
@@ -10,6 +22,7 @@ import { Scale, X, ArrowRight, Trash2, AlertCircle, AlertTriangle } from 'lucide
  */
 export default function ComparisonSelectionBar({ onOpenModal }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const {
     selectedListings,
     removeFromCompare,
@@ -22,7 +35,11 @@ export default function ComparisonSelectionBar({ onOpenModal }) {
     isCompareModalOpen,
   } = useCompare();
 
-  if (isCompareModalOpen || !selectedListings || selectedListings.length === 0) return null;
+  const isHiddenRoute = HIDDEN_COMPARE_TRAY_PREFIXES.some((prefix) =>
+    location.pathname.startsWith(prefix),
+  );
+
+  if (isHiddenRoute || isCompareModalOpen || !selectedListings || selectedListings.length === 0) return null;
 
   const handleCompareClick = () => {
     if (!canCompare) return;

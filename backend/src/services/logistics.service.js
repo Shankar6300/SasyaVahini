@@ -1196,7 +1196,8 @@ class LogisticsService {
     return {
       shipmentId: shipment.id,
       trackingNumber: shipment.trackingNumber,
-      orderId: shipment.orderId,
+      orderId: shipment.orderId || shipment.directOrderId || null,
+      directOrderId: shipment.directOrderId || null,
       status: shipment.status,
       cropName: driverPayload.cropName,
       verifiedGrade: driverPayload.verifiedGrade,

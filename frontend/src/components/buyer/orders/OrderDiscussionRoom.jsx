@@ -159,10 +159,12 @@ export default function OrderDiscussionRoom({ orderId, onBack, onReturnMarketpla
 
   // Revise terms composer
   const [showTermsEditor, setShowTermsEditor] = useState(false);
+  const [freightEstimate, setFreightEstimate] = useState(null);
   const [termsDraft, setTermsDraft] = useState({
     grade: 'GRADE_A',
     unitPrice: '',
     quantity: '',
+    logisticsCharges: '',
     packaging: '',
     loadingArrangements: '',
     pickupWindow: '',
@@ -196,11 +198,22 @@ export default function OrderDiscussionRoom({ orderId, onBack, onReturnMarketpla
     }
 
     const lt = o.negotiation?.latestTerms || {};
+    const resolvedFreight = payload?.freightEstimate || o.freightEstimate || null;
+    setFreightEstimate(resolvedFreight);
+
+    const resolvedLogisticsFee =
+      lt.logisticsCharges ??
+      payload?.logisticsCharges ??
+      o.logisticsCharges ??
+      resolvedFreight?.estimatedLogisticsFee ??
+      '';
+
     setTermsDraft((prev) => ({
       ...prev,
       grade: lt.grade || o.preferredGrade || 'GRADE_A',
       unitPrice: String(lt.unitPrice ?? o.proposedUnitPrice ?? ''),
       quantity: String(lt.quantity ?? o.requestedQty ?? ''),
+      logisticsCharges: resolvedLogisticsFee !== '' && resolvedLogisticsFee != null ? String(resolvedLogisticsFee) : '',
       packaging: lt.packaging ?? o.packagingRequirements ?? '',
       loadingArrangements: lt.loadingArrangements ?? o.loadingExpectations ?? '',
       pickupWindow: lt.pickupWindow ?? o.schedulingPreference ?? '',
@@ -309,6 +322,14 @@ export default function OrderDiscussionRoom({ orderId, onBack, onReturnMarketpla
       toast?.error?.('Enter a valid positive quantity.');
       return;
     }
+    let logisticsChargesNum;
+    if (termsDraft.logisticsCharges !== '' && termsDraft.logisticsCharges != null) {
+      logisticsChargesNum = Number(termsDraft.logisticsCharges);
+      if (!Number.isFinite(logisticsChargesNum) || logisticsChargesNum < 0) {
+        toast?.error?.('Enter a valid non-negative logistics fee.');
+        return;
+      }
+    }
 
     setSubmittingTerms(true);
     try {
@@ -316,6 +337,7 @@ export default function OrderDiscussionRoom({ orderId, onBack, onReturnMarketpla
         grade: termsDraft.grade,
         unitPrice: unitPriceNum,
         quantity: qtyNum,
+        ...(logisticsChargesNum !== undefined ? { logisticsCharges: logisticsChargesNum } : {}),
         packaging: termsDraft.packaging,
         loadingArrangements: termsDraft.loadingArrangements,
         pickupWindow: termsDraft.pickupWindow,
@@ -407,6 +429,17 @@ export default function OrderDiscussionRoom({ orderId, onBack, onReturnMarketpla
     Boolean(negotiation.isAgreedByBuyer) && negotiation.buyerAgreedVersion === negotiation.termsVersion;
   const farmerConfirmedCurrent =
     Boolean(negotiation.isAgreedByFarmer) && negotiation.farmerAgreedVersion === negotiation.termsVersion;
+  const effectiveFreight = freightEstimate || order.freightEstimate || null;
+  const agreedLogisticsFee =
+    latestTerms.logisticsCharges ?? order.logisticsCharges ?? effectiveFreight?.logisticsCharges ?? null;
+  const displayLogisticsFee = agreedLogisticsFee ?? effectiveFreight?.estimatedLogisticsFee ?? null;
+  const logisticsDistanceKm = effectiveFreight?.distanceKm ?? order.logisticsDistanceKm ?? null;
+  const produceSubtotal =
+    Math.round(
+      Number(latestTerms.quantity ?? order.requestedQty) *
+        Number(latestTerms.unitPrice ?? order.proposedUnitPrice) *
+        100,
+    ) / 100;
 
   return (
     <div className="space-y-5 buyer-animate-in">
@@ -661,6 +694,9 @@ export default function OrderDiscussionRoom({ orderId, onBack, onReturnMarketpla
                       <div className="mt-2 pt-1.5 border-t border-[#DDE5DC]/70 text-[10px] text-[#68736B]">
                         Terms snapshot v{m.termsVersion}: {m.proposedTermsJson.quantity} {m.proposedTermsJson.unit || order.unit} ·{' '}
                         {String(m.proposedTermsJson.grade || '').replace('GRADE_', 'Grade ')} @ ₹{m.proposedTermsJson.unitPrice}/{m.proposedTermsJson.unit || order.unit}
+                        {m.proposedTermsJson.logisticsCharges != null && (
+                          <> · Logistics ₹{Number(m.proposedTermsJson.logisticsCharges).toLocaleString('en-IN')}</>
+                        )}
                       </div>
                     )}
                     {(m.isAgreedByBuyer || m.isAgreedByFarmer) && (
@@ -782,6 +818,27 @@ export default function OrderDiscussionRoom({ orderId, onBack, onReturnMarketpla
                   </div>
                 </div>
                 <div>
+                  <label className="block text-[10px] font-bold text-[#68736B] mb-0.5">
+                    Fair Logistics Fee (₹)
+                    {effectiveFreight?.estimatedLogisticsFee != null
+                      ? ` · Fair Est. ₹${Number(effectiveFreight.estimatedLogisticsFee).toLocaleString('en-IN')}${logisticsDistanceKm ? ` (${logisticsDistanceKm} km)` : ''}`
+                      : ''}
+                  </label>
+                  <input
+                    type="number"
+                    step="1"
+                    min="0"
+                    value={termsDraft.logisticsCharges}
+                    onChange={(e) => setTermsDraft((p) => ({ ...p, logisticsCharges: e.target.value }))}
+                    placeholder={
+                      effectiveFreight?.estimatedLogisticsFee != null
+                        ? String(effectiveFreight.estimatedLogisticsFee)
+                        : 'e.g. 500'
+                    }
+                    className="w-full px-2.5 py-1.5 border border-[#DDE5DC] rounded-lg"
+                  />
+                </div>
+                <div>
                   <label className="block text-[10px] font-bold text-[#68736B] mb-0.5">Packaging</label>
                   <input
                     type="text"
@@ -842,9 +899,28 @@ export default function OrderDiscussionRoom({ orderId, onBack, onReturnMarketpla
                 <div className="flex justify-between pt-1.5 border-t border-[#DDE5DC]">
                   <dt className="text-[#68736B] font-bold">Total Produce Value:</dt>
                   <dd className="font-black text-[#245C43]">
-                    ₹{Math.round(Number(latestTerms.quantity ?? order.requestedQty) * Number(latestTerms.unitPrice ?? order.proposedUnitPrice) * 100) / 100}
+                    ₹{produceSubtotal.toLocaleString('en-IN')}
                   </dd>
                 </div>
+                {displayLogisticsFee != null && (
+                  <div className="flex justify-between">
+                    <dt className="text-[#68736B]">
+                      Logistics Fee {agreedLogisticsFee != null ? '(Agreed)' : '(Fair Est.)'}
+                      {logisticsDistanceKm ? ` · ${logisticsDistanceKm} km` : ''}:
+                    </dt>
+                    <dd className="font-bold text-indigo-800">
+                      ₹{Number(displayLogisticsFee).toLocaleString('en-IN')}
+                    </dd>
+                  </div>
+                )}
+                {displayLogisticsFee != null && (
+                  <div className="flex justify-between pt-1 border-t border-dashed border-[#DDE5DC]">
+                    <dt className="text-[#202820] font-bold">Est. Produce + Logistics:</dt>
+                    <dd className="font-black text-[#202820]">
+                      ₹{Math.round((produceSubtotal + Number(displayLogisticsFee)) * 100) / 100}
+                    </dd>
+                  </div>
+                )}
                 <div className="pt-2 border-t border-[#DDE5DC] space-y-1 text-[11px]">
                   <p><strong className="text-[#68736B]">Packaging:</strong> {latestTerms.packaging || order.packagingRequirements}</p>
                   <p><strong className="text-[#68736B]">Loading:</strong> {latestTerms.loadingArrangements || order.loadingExpectations}</p>

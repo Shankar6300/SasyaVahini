@@ -178,6 +178,7 @@ const proposeTermsSchema = z.object({
   loadingArrangements: z.string().trim().max(400).optional().nullable(),
   pickupWindow: z.string().trim().max(250).optional().nullable(),
   logisticsCoordination: z.string().trim().max(400).optional().nullable(),
+  logisticsCharges: z.coerce.number().min(0, 'Logistics fee cannot be negative').optional().nullable(),
   notes: z.string().trim().max(1000).optional().nullable(),
   summaryNote: z.string().trim().max(500).optional().nullable(),
   expectedTermsVersion: z.number().int().positive().optional(),

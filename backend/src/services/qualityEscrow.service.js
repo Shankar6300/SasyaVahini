@@ -221,10 +221,13 @@ async function calculateVerifiedPricing(order, listing, assay) {
     };
   }
 
+  const rawLogistics = order.logisticsCharges ?? order.latestTermsJson?.logisticsCharges ?? 0;
+  const logisticsCharges =
+    Number.isFinite(Number(rawLogistics)) && Number(rawLogistics) >= 0 ? round2(Number(rawLogistics)) : 0;
   const finalProduceAmount = round2(verifiedUnitPrice * agreedQtyInUnit);
   const platformFeeAmount = feeMeta.feePct != null ? round2(finalProduceAmount * feeMeta.feePct) : 0;
-  // DirectOrder Phase 4 escrow covers verified produce + platform fee (logistics settled in dispatch phase unless previously locked)
-  const finalPayableAmount = round2(finalProduceAmount + platformFeeAmount);
+  // DirectOrder Phase 4 escrow covers verified produce + agreed fair logistics fee + platform fee
+  const finalPayableAmount = round2(finalProduceAmount + logisticsCharges + platformFeeAmount);
 
   return {
     canApprove: !priceConflict,
@@ -243,8 +246,12 @@ async function calculateVerifiedPricing(order, listing, assay) {
     gradeDiffers,
     priceDeltaPerUnit: round2(verifiedUnitPrice - negotiatedUnitPrice),
     finalProduceAmount,
-    logisticsEstimateAmount: null,
-    logisticsNote: 'Logistics settlement calculated during Phase 5 dispatch confirmation.',
+    logisticsCharges,
+    logisticsEstimateAmount: logisticsCharges,
+    logisticsNote:
+      logisticsCharges > 0
+        ? 'Agreed fair logistics fee included in escrow before driver dispatch.'
+        : 'No separate logistics fee agreed in terms.',
     platformFeePct: feeMeta.feePercentDisplay,
     platformFeeSource: feeMeta.source,
     platformFeeAmount,
@@ -1001,6 +1008,7 @@ async function verifyDirectOrderEscrowPayment(
         negotiatedGrade: pricingJson.verifiedGrade || order.negotiatedGrade,
         lockedUnitPrice: pricingJson.verifiedUnitPrice ?? order.lockedUnitPrice,
         lockedTotalAmount: pricingJson.finalProduceAmount ?? order.lockedTotalAmount,
+        ...(pricingJson.logisticsCharges != null ? { logisticsCharges: Number(pricingJson.logisticsCharges) } : {}),
       },
     });
 

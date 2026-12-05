@@ -1029,6 +1029,12 @@ class VehicleService {
         },
         include: { user: { select: { id: true, name: true, phone: true, email: true } }, vehicles: true },
       });
+      if (isApproved && updated?.userId) {
+        await prisma.user.update({
+          where: { id: updated.userId },
+          data: { status: 'ACTIVE' },
+        }).catch(() => {});
+      }
       return updated;
     } catch (err) {
       return {
