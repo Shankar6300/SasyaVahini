@@ -30,9 +30,9 @@ async function main() {
   const adminPw = await hashPw(DEMO_PASSWORD);
   const admin = await prisma.user.upsert({
     where: { email: 'admin@demo.sasyavahini.in' },
-    update: {},
+    update: { name: 'Admin' },
     create: {
-      name: 'Dr. Priya Sharma',
+      name: 'Admin',
       email: 'admin@demo.sasyavahini.in',
       phone: '+919800000001',
       passwordHash: adminPw,

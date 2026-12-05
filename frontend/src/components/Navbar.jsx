@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { Leaf, LogOut, Menu, X, UserCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -6,7 +6,6 @@ import { useAuth } from '../context/AuthContext';
 import RoleBadge from './RoleBadge';
 import LanguageSelector from './LanguageSelector';
 import NotificationBell from './NotificationBell';
-import { useState } from 'react';
 
 export default function Navbar({
   logisticsNavOpen = false,
@@ -17,6 +16,10 @@ export default function Navbar({
   const { t } = useTranslation();
   const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
+  // Admin Portal runs completely standalone; never render public navbar on /admin or for Admin users
+  if (location.pathname.startsWith('/admin') || user?.role === 'ADMIN') {
+    return null;
+  }
   const ROLE_NAV = {
     FARMER: [
       { label: t('nav.dashboard', 'Dashboard'), to: '/farmer' },
@@ -34,11 +37,6 @@ export default function Navbar({
       { label: t('buyer.browse', 'Marketplace'), to: '/buyer/marketplace' },
     ],
     LOGISTICS: [],
-    ADMIN: [
-      { label: t('nav.dashboard', 'Admin Center'), to: '/admin' },
-      { label: t('nav.marketIntelligence', 'Market Intelligence'), to: '/market-intelligence' },
-      { label: t('nav.logistics', 'Fleet Operations'), to: '/logistics' },
-    ],
   };
 
   const navItems = isAuthenticated && user?.role ? ROLE_NAV[user.role] ?? [] : [];
@@ -81,11 +79,6 @@ export default function Navbar({
                 <li>
                   <NavLink to="/logistics/login" className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}>
                     🚚 {t('nav.logisticsPortal', 'Logistics Portal')}
-                  </NavLink>
-                </li>
-                <li>
-                  <NavLink to="/admin" className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}>
-                    🏛️ {t('nav.adminPortal', 'Admin Portal')}
                   </NavLink>
                 </li>
               </>

@@ -25,6 +25,7 @@ import AdminDisputesPage      from './pages/admin/AdminDisputesPage';
 import AdminAuditLogsPage     from './pages/admin/AdminAuditLogsPage';
 import AdminQualityAssaysPage from './pages/admin/AdminQualityAssaysPage';
 import AdminConfigPage        from './pages/admin/AdminConfigPage';
+import AdminLoginPage         from './pages/admin/AdminLoginPage';
 import MarketIntelligencePage from './pages/MarketIntelligencePage';
 
 // Buyer auth pages (Phase 1)
@@ -90,6 +91,9 @@ export default function App() {
         <Route path="/logistics/login"      element={<LogisticsLoginPage />} />
         <Route path="/logistics/register"   element={<RegisterPage />} />
 
+        {/* ── Isolated Admin Auth route (no public website navigation) ─ */}
+        <Route path="/admin/login"          element={<AdminLoginPage />} />
+
         {/* Farmer — Member 2 will add child routes */}
         <Route
           path="/farmer/*"
@@ -149,6 +153,7 @@ export default function App() {
           <Route path="fleet" element={<AdminFleetPage />} />
           <Route path="disputes" element={<AdminDisputesPage />} />
           <Route path="governance-config" element={<AdminConfigPage />} />
+          <Route path="config" element={<Navigate to="/admin/governance-config" replace />} />
           <Route path="audit-logs" element={<AdminAuditLogsPage />} />
           <Route path="*" element={<Navigate to="/admin" replace />} />
         </Route>

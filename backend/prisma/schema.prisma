@@ -1604,7 +1604,7 @@ model LocationPing {
 }
 
 // =============================================================================
-// FPO CONSOLIDATED PRODUCE LOTS (PHASE 4)
+// FPO CONSOLIDATED PRODUCE LOTS, ASSAYS, SETTLEMENTS, CREDIT, DIRECT ORDERS & ADMIN GOVERNANCE
 // =============================================================================
 
 model ProduceLot {
@@ -1665,61 +1665,112 @@ model ProduceLotContribution {
 }
 
 // =============================================================================
-// FPO QUALITY ASSAYS & INSPECTION CERTIFICATES (PHASE 8)
+// ADMIN ACCREDITED FIELD INSPECTORS & QUALITY ASSAYS
 // =============================================================================
 
+model FieldInspector {
+  id                    String         @id @default(uuid())
+  name                  String
+  email                 String?
+  phone                 String?
+  organization          String
+  inspectorType         String         @default("THIRD_PARTY_LAB") // "FPO_GRADER" | "THIRD_PARTY_LAB" | "DOCA_FIELD_OFFICER"
+  certificationNo       String         @unique
+  assignedDistricts     String[]       @default([])
+  cropsCertified        String[]       @default([])
+  verificationStatus    String         @default("PENDING") // "PENDING" | "VERIFIED" | "REJECTED" | "SUSPENDED"
+  verificationNotes     String?
+  totalAssaysConducted  Int            @default(0)
+  anomalyCount          Int            @default(0)
+  verifiedAt            DateTime?
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt
+
+  assays                QualityAssay[]
+
+  @@index([verificationStatus])
+  @@index([inspectorType])
+}
+
 model QualityAssay {
-  id                    String                   @id @default(uuid())
-  produceLotId          String?
-  produceLot            ProduceLot?              @relation(fields: [produceLotId], references: [id], onDelete: Cascade)
-  directOrderId         String?
-  directOrder           DirectOrder?             @relation("DirectOrderAssays", fields: [directOrderId], references: [id], onDelete: Cascade)
-  directOrderReport     DirectOrder?             @relation("DirectOrderQualityReport")
-  assayerRole           String                   @default("SELF_FPO") // "SELF_FPO" | "CERTIFIED_INSPECTOR"
-  contributionId        String?
-  contribution          ProduceLotContribution?  @relation(fields: [contributionId], references: [id], onDelete: SetNull)
-  assayedByUserId       String?
-  assayedByUser         User?                    @relation(fields: [assayedByUserId], references: [id], onDelete: SetNull)
+  id                          String                   @id @default(uuid())
+  produceLotId                String?
+  produceLot                  ProduceLot?              @relation(fields: [produceLotId], references: [id], onDelete: Cascade)
+  directOrderId               String?
+  directOrder                 DirectOrder?             @relation("DirectOrderAssays", fields: [directOrderId], references: [id], onDelete: Cascade)
+  directOrderReport           DirectOrder?             @relation("DirectOrderQualityReport")
+  assayerRole                 String                   @default("SELF_FPO") // "SELF_FPO" | "CERTIFIED_INSPECTOR"
+  contributionId              String?
+  contribution                ProduceLotContribution?  @relation(fields: [contributionId], references: [id], onDelete: SetNull)
+  assayedByUserId             String?
+  assayedByUser               User?                    @relation(fields: [assayedByUserId], references: [id], onDelete: SetNull)
 
-  moisturePercent       Float?
-  foreignMatterPercent  Float?
-  sizeUniformityScore   Int?                     // 1-100 (FPO Phase 8)
-  colorMaturityScore    Int?                     // 1-100 (FPO Phase 8)
-  defectRatePercent     Float?
-  sizeUniformity        String?                  // Buyer v2 Phase 4
-  visualDefects         String?                  // Buyer v2 Phase 4
-
-  assignedGrade         QualityGrade             @default(GRADE_A)
-  previousGrade         QualityGrade?
-  priceAdjustmentFactor Decimal                  @default(1.00) @db.Decimal(5, 2)
-  verifiedUnitPrice     Float?
-
-  certificateCode       String                   @unique
-  photoUrls             String[]                 @default([])
-  evidenceAttachments   Json?
-  readingsJson          Json?
-  inspectorNotes        String?
-
+  sourceType                  String                   @default("DIRECT_ORDER") // "DIRECT_ORDER" | "FPO_LOT"
+  orderNumber                 String?
+  orderId                     String?
+  cropName                    String?
+  district                    String?
+  supplierName                String?
+  supplierRole                String                   @default("FARMER")
+  buyerName                   String?
   inspectorId                 String?
+  inspector                   FieldInspector?          @relation(fields: [inspectorId], references: [id], onDelete: SetNull)
   inspectorName               String?
   inspectorRole               String?
-  isInspectorVerified         Boolean            @default(false)
+  isInspectorVerified         Boolean                  @default(false)
   inspectorVerificationSource String?
 
-  isSuperseded          Boolean                  @default(false)
-  supersededById        String?
-  inspectedAt           DateTime                 @default(now())
-  assayedAt             DateTime                 @default(now())
+  quantityKg                  Float?
+  moisturePercent             Float?
+  foreignMatterPercent        Float?                   @default(0)
+  sizeUniformityScore         Int?                     // 1-100 (FPO Phase 8)
+  sizeUniformityPercent       Float?                   // Admin telemetry field
+  colorMaturityScore          Int?                     // 1-100 (FPO Phase 8)
+  defectRatePercent           Float?
+  sizeUniformity              String?                  // Buyer v2 Phase 4
+  visualDefects               String?                  // Buyer v2 Phase 4
+  visualDefectsNotes          String?
+  meterReadingRef             String?
 
-  disputeTickets        DisputeTicket[]
+  assumedGrade                QualityGrade?            @default(GRADE_A)
+  assignedGrade               QualityGrade             @default(GRADE_A)
+  previousGrade               QualityGrade?
+  priceAdjustmentFactor       Decimal                  @default(1.00) @db.Decimal(5, 2)
+  gradePrices                 Json?
+  lockedUnitPrice             Float?
+  verifiedUnitPrice           Float?
 
-  createdAt             DateTime                 @default(now())
-  updatedAt             DateTime                 @updatedAt
+  certificateCode             String                   @unique
+  photoUrls                   String[]                 @default([])
+  evidenceAttachments         Json?
+  readingsJson                Json?
+  inspectorNotes              String?
+
+  buyerSignOffStatus          String                   @default("PENDING_BUYER_REVIEW")
+  auditStatus                 String                   @default("PENDING_AUDIT") // "PENDING_AUDIT" | "AUDIT_VERIFIED" | "FLAGGED_ANOMALY" | "ESCALATED"
+  anomalyFlags                String[]                 @default([])
+  severity                    String                   @default("NONE")
+  adminAuditNotes             String?
+  auditedBy                   String?
+  auditedAt                   DateTime?
+
+  isSuperseded                Boolean                  @default(false)
+  supersededById              String?
+  inspectedAt                 DateTime                 @default(now())
+  assayedAt                   DateTime                 @default(now())
+
+  disputeTickets              DisputeTicket[]
+
+  createdAt                   DateTime                 @default(now())
+  updatedAt                   DateTime                 @updatedAt
 
   @@index([produceLotId])
   @@index([directOrderId])
   @@index([contributionId])
   @@index([assayedByUserId])
+  @@index([inspectorId])
+  @@index([orderId])
+  @@index([auditStatus])
   @@index([certificateCode])
   @@index([assignedGrade])
   @@index([assayedAt])
@@ -2113,24 +2164,39 @@ model DisputeTicket {
   orderId              String?
   order                DirectOrder?  @relation("FarmerDisputes", fields: [orderId], references: [id], onDelete: SetNull)
   legacyOrderId        String?
+  orderNumber          String?
+  ticketOrigin         String        @default("BUYER_DELIVERY_CLAIM")
   shipmentId           String?
   lotId                String?
   lot                  ProduceLot?   @relation(fields: [lotId], references: [id], onDelete: SetNull)
   qualityAssayId       String?
   qualityAssay         QualityAssay? @relation(fields: [qualityAssayId], references: [id], onDelete: SetNull)
 
-  raisedByUserId       String
+  raisedByUserId       String?
   raisedByUser         User?         @relation("DisputesRaised", fields: [raisedByUserId], references: [id], onDelete: Restrict)
+  raisedByRole         String        @default("BUYER")
   againstUserId        String?
   againstUser          User?         @relation("DisputesAgainst", fields: [againstUserId], references: [id], onDelete: SetNull)
 
-  category             String        // Buyer DisputeCategory or Farmer/Admin categories
-  description          String
+  category             String?       // Buyer DisputeCategory or Farmer/Admin categories
+  disputeReason        String?
+  description          String?
+  disputeDescription   String?
   evidenceUrls         String[]      @default([])
-  status               String        @default("OPEN")
+  discussionLogs       Json?
+  qualityAssaySummary  Json?
+  logisticsTelemetry   Json?
+  escrowStatus         String        @default("DISPUTED")
+  escrowDepositRef     String?
+  escrowSnapshotStatus String?
+  status               String        @default("OPEN") // "OPEN" | "RESOLVED_FARMER" | "RESOLVED_BUYER" | "SPLIT_SETTLEMENT"
+  arbitrationVerdict   String?
+  splitBuyerPercent    Int?
+  arbitrationRemarks   String?
   resolutionNotes      String?
   adminResolutionNotes String?
-  escrowSnapshotStatus String?
+  resolvedBy           String?
+  resolvedAt           DateTime?
 
   createdAt            DateTime      @default(now())
   updatedAt            DateTime      @updatedAt
@@ -2145,15 +2211,26 @@ model DisputeTicket {
 }
 
 model PlatformConfig {
-  id                      String   @id @default(uuid())
-  key                     String   @unique @default("DEFAULT")
-  maxFpoCommissionPercent Decimal  @default(10.00) @db.Decimal(5, 2)
-  platformFeePercent      Float    @default(2.0)
-  platformFeePct          Float    @default(0.02)
-  baseFreightRatePerKm    Decimal  @default(15.00) @db.Decimal(8, 2)
-  spoilageTempThresholdC  Decimal  @default(28.00) @db.Decimal(5, 2)
-  escrowReleasePolicy     String   @default("POST_DELIVERY_OTP")
-  isActive                Boolean  @default(true)
-  createdAt               DateTime @default(now())
-  updatedAt               DateTime @updatedAt
+  id                          String   @id @default(uuid())
+  key                         String   @unique @default("DEFAULT")
+  baseFreightRatePerKm        Float    @default(28.0)
+  platformFeePct              Float    @default(0.02) // Decimal fraction (e.g. 0.02 = 2%)
+  platformFeePercent          Float    @default(2.0)
+  maxFpoCommissionPercent     Float    @default(5.0)
+  perTonKmRate                Float    @default(2.5)
+  reeferSurchargePercent      Float    @default(18.0)
+  detentionRatePerHour        Float    @default(250.0)
+  spoilageTempThresholdC      Float    @default(10.0)
+  maxMoistureTolerancePercent Float    @default(14.0)
+  maxForeignMatterPercent     Float    @default(2.5)
+  gradeDowngradeAnomalyAlert  Boolean  @default(true)
+  escrowReleasePolicy         String   @default("POST_DELIVERY_OTP")
+  isActive                    Boolean  @default(true)
+  cropTempThresholds          Json?
+  mspOverrides                Json?
+  history                     Json?
+  version                     Int      @default(1)
+  updatedBy                   String?
+  createdAt                   DateTime @default(now())
+  updatedAt                   DateTime @updatedAt
 }

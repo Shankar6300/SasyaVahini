@@ -5,12 +5,13 @@ import { PageSpinner } from './Spinner';
 
 /**
  * Wraps a route to require authentication and optionally a specific role.
- * 
+ * Production & local environments always enforce real DB authentication.
+ *
  * Usage:
  *   <Route path="/farmer" element={<ProtectedRoute roles={['FARMER']}><FarmerDashboard /></ProtectedRoute>} />
  */
 export default function ProtectedRoute({ children, roles }) {
-  const { isAuthenticated, isLoading, user, adminPreviewLogin } = useAuth();
+  const { isAuthenticated, isLoading, user } = useAuth();
   const location = useLocation();
 
   if (isLoading) {
@@ -18,11 +19,14 @@ export default function ProtectedRoute({ children, roles }) {
   }
 
   if (!isAuthenticated) {
-    if (import.meta.env.DEV && roles && roles.includes('ADMIN') && location.pathname.startsWith('/admin')) {
-      adminPreviewLogin();
-      return children;
-    }
-    return <Navigate to="/login" state={{ from: location }} replace />;
+    const loginPath = location.pathname.startsWith('/admin')
+      ? '/admin/login'
+      : location.pathname.startsWith('/buyer')
+      ? '/buyer/login'
+      : location.pathname.startsWith('/logistics')
+      ? '/logistics/login'
+      : '/login';
+    return <Navigate to={loginPath} state={{ from: location }} replace />;
   }
 
   if (roles && !roles.includes(user?.role)) {

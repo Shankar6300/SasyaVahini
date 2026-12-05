@@ -12,7 +12,7 @@ import OtpVerificationModal from '../components/OtpVerificationModal';
 import api from '../services/api';
 
 export default function LoginPage() {
-  const { login, loginWithOtpSession, requestOtp, adminPreviewLogin } = useAuth();
+  const { login, logout, loginWithOtpSession, requestOtp } = useAuth();
   const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
@@ -43,7 +43,6 @@ export default function LoginPage() {
     FPO:       '/fpo',
     BUYER:     '/buyer',
     LOGISTICS: '/logistics',
-    ADMIN:     '/admin',
   };
 
   const validate = () => {
@@ -88,20 +87,25 @@ export default function LoginPage() {
         if (!data?.accessToken || !data?.user) {
           throw new Error('Could not complete OTP sign-in for this account.');
         }
+        if (data.user.role === 'ADMIN') {
+          await logout();
+          setApiError('Invalid portal: please sign in with a Farmer, FPO, Buyer, or Logistics account.');
+          return;
+        }
         loginWithOtpSession(data);
         const dest = from || ROLE_REDIRECTS[data.user.role] || '/';
         navigate(dest, { replace: true });
       } else {
         const user = await login(form.email.trim(), form.password);
+        if (user.role === 'ADMIN') {
+          await logout();
+          setApiError('Invalid portal: please sign in with a Farmer, FPO, Buyer, or Logistics account.');
+          return;
+        }
         const dest = from || ROLE_REDIRECTS[user.role] || '/';
         navigate(dest, { replace: true });
       }
     } catch (err) {
-      if (form.email.trim().toLowerCase().includes('admin')) {
-        adminPreviewLogin();
-        navigate('/admin', { replace: true });
-        return;
-      }
       setApiError(err.message || t('auth.loginFailed', 'Login failed. Please try again.'));
     } finally {
       setLoading(false);
@@ -130,8 +134,13 @@ export default function LoginPage() {
     }
   };
 
-  const handleOtpVerified = (data) => {
+  const handleOtpVerified = async (data) => {
     if (data?.user && data?.accessToken) {
+      if (data.user.role === 'ADMIN') {
+        await logout();
+        setApiError('Invalid portal: please sign in with a Farmer, FPO, Buyer, or Logistics account.');
+        return;
+      }
       loginWithOtpSession(data);
       const dest = from || ROLE_REDIRECTS[data.user.role] || '/';
       navigate(dest, { replace: true });
@@ -295,23 +304,6 @@ export default function LoginPage() {
               Logistics & Fleet Portal →
             </Link>
           </div>
-        </div>
-
-        {/* Admin Demo Access */}
-        <div className="mt-3 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-center">
-          <p className="text-xs text-emerald-800 font-medium mb-2">
-            Administrator / Evaluator Access
-          </p>
-          <button
-            type="button"
-            onClick={() => {
-              adminPreviewLogin();
-              navigate('/admin');
-            }}
-            className="w-full py-2 px-3 text-xs font-bold text-white bg-emerald-800 hover:bg-emerald-900 rounded-lg shadow-sm transition"
-          >
-            🏛️ Launch Admin Portal (Demo Mode) →
-          </button>
         </div>
       </div>
     </div>

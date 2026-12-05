@@ -116,7 +116,9 @@ api.interceptors.response.use(
                              pathname.includes('/reset-password');
 
         if (!isAuthMe && !isPublicPath) {
-          if (pathname.startsWith('/buyer')) {
+          if (pathname.startsWith('/admin')) {
+            window.location.href = '/admin/login';
+          } else if (pathname.startsWith('/buyer')) {
             window.location.href = '/buyer/login';
           } else if (pathname.startsWith('/logistics')) {
             window.location.href = '/logistics/login';

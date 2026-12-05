@@ -58,7 +58,7 @@ const DEV_PREVIEW_USER = PERSONA_USERS.VEHICLE_OWNER;
 
 const DEV_ADMIN_USER = {
   id: 'dev-admin-preview',
-  name: 'DoCA Senior Administrator',
+  name: 'Admin',
   email: 'admin@demo.sasyavahini.in',
   role: 'ADMIN',
 };
@@ -101,26 +101,29 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     const restoreSession = async () => {
       dispatch({ type: AUTH_ACTIONS.RESTORE_START });
-      const storedUser = getStoredUser();
-      const accessToken = getAccessToken();
-      const refreshToken = getRefreshToken();
+      try {
+        const storedUser = getStoredUser();
+        const accessToken = getAccessToken();
+        const refreshToken = getRefreshToken();
 
-      if (storedUser && (accessToken || refreshToken)) {
-        if (import.meta.env.DEV && accessToken === 'preview_access_token_dev') {
+        if (storedUser && (accessToken || refreshToken)) {
+          // Validate stored credentials with /auth/me (short timeout so UI never hangs)
+          const { data } = await api.get('/auth/me', { timeout: 5000 });
+          const me = data.data;
+          const mergedUser =
+            storedUser.id === me.id
+              ? { ...storedUser, ...me }
+              : { ...me, ...(me.role === 'ADMIN' ? { name: 'Admin' } : {}) };
+          setStoredUser(mergedUser);
+          dispatch({ type: AUTH_ACTIONS.RESTORE_DONE, payload: mergedUser });
+        } else if (import.meta.env.DEV && storedUser && storedUser.id !== 'dev-admin-preview' && isPreviewSession()) {
           dispatch({ type: AUTH_ACTIONS.RESTORE_DONE, payload: storedUser });
-          return;
-        }
-        // If access token exists, validate it with /me
-        try {
-          const { data } = await api.get('/auth/me');
-          dispatch({ type: AUTH_ACTIONS.RESTORE_DONE, payload: data.data });
-        } catch {
-          // Access token invalid — clearSession is handled by api interceptor
+        } else {
+          clearSession();
           dispatch({ type: AUTH_ACTIONS.RESTORE_DONE, payload: null });
         }
-      } else if (storedUser && isPreviewSession()) {
-        dispatch({ type: AUTH_ACTIONS.RESTORE_DONE, payload: storedUser });
-      } else {
+      } catch {
+        clearSession();
         dispatch({ type: AUTH_ACTIONS.RESTORE_DONE, payload: null });
       }
     };
@@ -132,6 +135,7 @@ export function AuthProvider({ children }) {
     try {
       const { data } = await api.post('/auth/login', { email, password });
       const { user, accessToken, refreshToken } = data.data;
+      clearSession();
       setTokens(accessToken, refreshToken);
       setStoredUser(user);
       dispatch({ type: AUTH_ACTIONS.LOGIN_SUCCESS, payload: user });
@@ -207,6 +211,9 @@ export function AuthProvider({ children }) {
   }, []);
 
   const adminPreviewLogin = useCallback(() => {
+    if (!import.meta.env.DEV) {
+      throw new Error('Admin preview login is disabled in production builds.');
+    }
     setPreviewSession();
     setStoredUser(DEV_ADMIN_USER);
     dispatch({ type: AUTH_ACTIONS.LOGIN_SUCCESS, payload: DEV_ADMIN_USER });
