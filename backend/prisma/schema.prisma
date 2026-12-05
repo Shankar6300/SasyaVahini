@@ -1155,3 +1155,124 @@ model LocationPing {
   @@index([shipmentId])
   @@index([recordedAt])
 }
+
+// =============================================================================
+// ===== ADMIN PORTAL & GOVERNANCE (Member 2 / Member 4) =======================
+// =============================================================================
+
+model PlatformConfig {
+  id                          String   @id @default(uuid())
+  key                         String   @unique @default("DEFAULT")
+  baseFreightRatePerKm        Float    @default(28.0)
+  platformFeePct              Float    @default(0.02) // Decimal fraction (e.g. 0.02 = 2%)
+  maxFpoCommissionPercent     Float    @default(5.0)
+  perTonKmRate                Float    @default(2.5)
+  reeferSurchargePercent      Float    @default(18.0)
+  detentionRatePerHour        Float    @default(250.0)
+  spoilageTempThresholdC      Float    @default(10.0)
+  maxMoistureTolerancePercent Float    @default(14.0)
+  maxForeignMatterPercent     Float    @default(2.5)
+  gradeDowngradeAnomalyAlert  Boolean  @default(true)
+  cropTempThresholds          Json?
+  mspOverrides                Json?
+  history                     Json?
+  version                     Int      @default(1)
+  updatedBy                   String?
+  createdAt                   DateTime @default(now())
+  updatedAt                   DateTime @updatedAt
+}
+
+model FieldInspector {
+  id                    String         @id @default(uuid())
+  name                  String
+  email                 String?
+  phone                 String?
+  organization          String
+  inspectorType         String         @default("THIRD_PARTY_LAB") // "FPO_GRADER" | "THIRD_PARTY_LAB" | "DOCA_FIELD_OFFICER"
+  certificationNo       String         @unique
+  assignedDistricts     String[]       @default([])
+  cropsCertified        String[]       @default([])
+  verificationStatus    String         @default("PENDING") // "PENDING" | "VERIFIED" | "REJECTED" | "SUSPENDED"
+  verificationNotes     String?
+  totalAssaysConducted  Int            @default(0)
+  anomalyCount          Int            @default(0)
+  verifiedAt            DateTime?
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt
+
+  assays                QualityAssay[]
+
+  @@index([verificationStatus])
+  @@index([inspectorType])
+}
+
+model QualityAssay {
+  id                    String          @id @default(uuid())
+  certificateCode       String          @unique
+  sourceType            String          @default("DIRECT_ORDER") // "DIRECT_ORDER" | "FPO_LOT"
+  orderNumber           String?
+  orderId               String?
+  produceLotId          String?
+  cropName              String
+  district              String?
+  supplierName          String
+  supplierRole          String          @default("FARMER")
+  buyerName             String?
+  inspectorId           String?
+  inspector             FieldInspector? @relation(fields: [inspectorId], references: [id])
+  inspectorName         String?
+  quantityKg            Float
+  assumedGrade          QualityGrade    @default(GRADE_A)
+  assignedGrade         QualityGrade    @default(GRADE_A)
+  gradePrices           Json?
+  lockedUnitPrice       Float
+  moisturePercent       Float
+  foreignMatterPercent  Float           @default(0)
+  sizeUniformityPercent Float?
+  visualDefectsNotes    String?
+  meterReadingRef       String?
+  photoUrls             String[]        @default([])
+  buyerSignOffStatus    String          @default("PENDING_BUYER_REVIEW")
+  auditStatus           String          @default("PENDING_AUDIT") // "PENDING_AUDIT" | "AUDIT_VERIFIED" | "FLAGGED_ANOMALY" | "ESCALATED"
+  anomalyFlags          String[]        @default([])
+  severity              String          @default("NONE")
+  adminAuditNotes       String?
+  auditedBy             String?
+  auditedAt             DateTime?
+  createdAt             DateTime        @default(now())
+  updatedAt             DateTime        @updatedAt
+
+  @@index([auditStatus])
+  @@index([orderId])
+  @@index([inspectorId])
+}
+
+model DisputeTicket {
+  id                  String    @id @default(uuid())
+  ticketNumber        String    @unique
+  orderId             String?
+  orderNumber         String?
+  ticketOrigin        String    @default("BUYER_DELIVERY_CLAIM")
+  raisedByUserId      String?
+  raisedByRole        String    @default("BUYER")
+  againstUserId       String?
+  disputeReason       String
+  disputeDescription  String
+  evidenceUrls        String[]  @default([])
+  discussionLogs      Json?
+  qualityAssaySummary Json?
+  logisticsTelemetry  Json?
+  escrowStatus        String    @default("DISPUTED")
+  escrowDepositRef    String?
+  status              String    @default("OPEN") // "OPEN" | "RESOLVED_FARMER" | "RESOLVED_BUYER" | "SPLIT_SETTLEMENT"
+  arbitrationVerdict  String?
+  splitBuyerPercent   Int?
+  arbitrationRemarks  String?
+  resolvedBy          String?
+  resolvedAt          DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@index([status])
+  @@index([orderId])
+}

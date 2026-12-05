@@ -45,7 +45,7 @@ export default function AdminDisputesPage() {
       setDisputes(Array.isArray(res) ? res : res?.disputes || []);
     } catch (err) {
       console.error('Failed to load disputes:', err);
-      setFeedback({ type: 'error', message: 'Failed to retrieve dispute arbitration records.' });
+      setFeedback({ type: 'error', message: err.message || 'Failed to retrieve dispute arbitration records.' });
     } finally {
       setLoading(false);
     }
@@ -362,14 +362,14 @@ export default function AdminDisputesPage() {
                     <td className="py-3 px-4 font-bold text-slate-900">
                       <div>{d.orderNumber}</div>
                       <div className="text-[10px] font-mono text-slate-500 font-normal">
-                        {d.ticketId || 'TKT-PENDING'} • {d.createdAt ? new Date(d.createdAt).toLocaleDateString() : 'Active'}
+                        {d.ticketId || '—'} • {d.createdAt ? new Date(d.createdAt).toLocaleDateString() : '—'}
                       </div>
                     </td>
 
                     <td className="py-3 px-4">
-                      <div className="font-semibold text-slate-800">{d.commodity || 'Agricultural Produce'} ({d.totalQuantityKg} kg)</div>
+                      <div className="font-semibold text-slate-800">{d.commodity || '—'} ({d.totalQuantityKg != null ? `${d.totalQuantityKg} kg` : '—'})</div>
                       <div className="text-[11px] text-slate-500">
-                        {d.supplierName || 'FPO'} ↔ {d.buyer?.organizationName || d.buyer?.user?.name || 'Buyer'}
+                        {d.supplierName || '—'} ↔ {d.buyer?.organizationName || d.buyer?.user?.name || '—'}
                       </div>
                     </td>
 
@@ -502,22 +502,22 @@ export default function AdminDisputesPage() {
                     <span className="font-bold text-slate-900 flex items-center gap-1.5">
                       <Truck size={14} className="text-emerald-700" /> Supplier & Escrow Ledger
                     </span>
-                    <span className="font-mono text-[10px] text-slate-500">{selectedDispute.escrowDepositRef || 'ESCROW-LOCKED'}</span>
+                    <span className="font-mono text-[10px] text-slate-500">{selectedDispute.escrowDepositRef || '—'}</span>
                   </div>
 
                   <div className="bg-white p-3 rounded-lg border border-slate-200 space-y-1">
                     <div className="text-[11px] text-slate-500">Supplier Farmer / FPO:</div>
-                    <div className="font-bold text-slate-900">{selectedDispute.supplierName || 'Farmer / FPO Producer'}</div>
-                    <div className="text-[11px] text-slate-500">Contracted Weight: {selectedDispute.totalQuantityKg} kg</div>
+                    <div className="font-bold text-slate-900">{selectedDispute.supplierName || '—'}</div>
+                    <div className="text-[11px] text-slate-500">Contracted Weight: {selectedDispute.totalQuantityKg != null ? `${selectedDispute.totalQuantityKg} kg` : '—'}</div>
                   </div>
 
                   <div className="bg-white p-3 rounded-lg border border-slate-200 space-y-1">
                     <div className="text-[11px] text-slate-500">Logistics Partner:</div>
                     <div className="font-bold text-slate-900">
-                      {selectedDispute.delivery?.logistics?.companyName || 'Assigned Carrier'}
+                      {selectedDispute.delivery?.logistics?.companyName || 'Unassigned'}
                     </div>
                     <div className="text-[11px] text-slate-500">
-                      Vehicle: {selectedDispute.delivery?.vehicle?.vehicleNumber || 'On File'}
+                      Vehicle: {selectedDispute.delivery?.vehicle?.vehicleNumber || '—'}
                     </div>
                   </div>
                 </div>
@@ -872,11 +872,11 @@ export default function AdminDisputesPage() {
                   <CheckCircle size={15} /> Case Arbitrated & Closed
                 </div>
                 <p className="text-slate-700">
-                  Settlement verdict: <strong>{selectedDispute.arbitrationVerdict || 'RESOLVED'}</strong> • Escrow State:{' '}
-                  <strong>{selectedDispute.escrowStatus || 'SETTLED'}</strong>
+                  Settlement verdict: <strong>{selectedDispute.arbitrationVerdict || selectedDispute.status}</strong> • Escrow State:{' '}
+                  <strong>{selectedDispute.escrowStatus || selectedDispute.payment?.status || '—'}</strong>
                 </p>
                 <div className="text-[11px] text-slate-500 italic">
-                  Remarks: {selectedDispute.arbitrationRemarks || 'Settled under DoCA Governance.'}
+                  Remarks: {selectedDispute.arbitrationRemarks || '—'}
                 </div>
               </div>
             )}

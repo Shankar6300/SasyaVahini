@@ -29,7 +29,7 @@ export default function AdminQualityAssaysPage() {
   // Quality Assays state
   const [assays, setAssays] = useState([]);
   const [assayStats, setAssayStats] = useState({ total: 0, flaggedAnomalies: 0, pendingAudit: 0, auditVerified: 0, gradeDowngrades: 0 });
-  const [thresholds, setThresholds] = useState({ maxMoistureTolerancePercent: 14, maxForeignMatterPercent: 2.5 });
+  const [thresholds, setThresholds] = useState({ maxMoistureTolerancePercent: null, maxForeignMatterPercent: null });
   const [auditFilter, setAuditFilter] = useState('ALL');
   const [anomalyOnly, setAnomalyOnly] = useState(false);
   const [sourceFilter, setSourceFilter] = useState('ALL');
@@ -49,8 +49,8 @@ export default function AdminQualityAssaysPage() {
     organization: '',
     inspectorType: 'THIRD_PARTY_LAB',
     certificationNo: '',
-    assignedDistricts: 'Pune, Nashik',
-    cropsCertified: 'Tomato, Onion, Potato',
+    assignedDistricts: '',
+    cropsCertified: '',
   });
 
   const fetchData = useCallback(async () => {
@@ -80,7 +80,7 @@ export default function AdminQualityAssaysPage() {
       }
     } catch (err) {
       console.error('Failed to load quality assay & inspector console:', err);
-      setFeedback({ type: 'error', message: 'Failed to retrieve quality assay audit data.' });
+      setFeedback({ type: 'error', message: err.message || 'Failed to retrieve quality assay audit data.' });
     } finally {
       setLoading(false);
     }
@@ -154,8 +154,8 @@ export default function AdminQualityAssaysPage() {
         organization: '',
         inspectorType: 'THIRD_PARTY_LAB',
         certificationNo: '',
-        assignedDistricts: 'Pune, Nashik',
-        cropsCertified: 'Tomato, Onion, Potato',
+        assignedDistricts: '',
+        cropsCertified: '',
       });
       await fetchData();
     } catch (err) {
@@ -276,7 +276,11 @@ export default function AdminQualityAssaysPage() {
             <AlertTriangle size={16} />
           </div>
           <div className="text-2xl font-bold text-rose-900">{assayStats.flaggedAnomalies || 0}</div>
-          <div className="text-[11px] text-rose-700 mt-0.5">Moisture {'>'} {thresholds.maxMoistureTolerancePercent}% or 2-tier drop</div>
+          <div className="text-[11px] text-rose-700 mt-0.5">
+            {thresholds?.maxMoistureTolerancePercent != null
+              ? `Moisture > ${thresholds.maxMoistureTolerancePercent}% or 2-tier drop`
+              : 'Configure thresholds in Platform Config'}
+          </div>
         </div>
 
         <div
@@ -802,6 +806,7 @@ export default function AdminQualityAssaysPage() {
                 <input
                   value={newInspector.assignedDistricts}
                   onChange={(e) => setNewInspector({ ...newInspector, assignedDistricts: e.target.value })}
+                  placeholder="e.g., Pune, Nashik"
                   className="form-input w-full rounded-lg border border-slate-200 p-2 text-xs"
                 />
               </div>
@@ -810,6 +815,7 @@ export default function AdminQualityAssaysPage() {
                 <input
                   value={newInspector.cropsCertified}
                   onChange={(e) => setNewInspector({ ...newInspector, cropsCertified: e.target.value })}
+                  placeholder="e.g., Tomato, Onion, Potato"
                   className="form-input w-full rounded-lg border border-slate-200 p-2 text-xs"
                 />
               </div>

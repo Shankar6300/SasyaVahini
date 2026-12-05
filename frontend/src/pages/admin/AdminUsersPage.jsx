@@ -30,8 +30,14 @@ export default function AdminUsersPage() {
 
   // Filters & Search
   const [roleFilter, setRoleFilter] = useState('ALL');
-  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [statusFilter, setStatusFilter] = useState('ALL'); // 'ALL' | 'UNVERIFIED' | 'PENDING_VERIFICATION' | 'ACTIVE' | 'SUSPENDED'
   const [searchTerm, setSearchTerm] = useState('');
+  const [summary, setSummary] = useState({
+    unverifiedQueueCount: 0,
+    pendingVerificationCount: 0,
+    activeCount: 0,
+    suspendedCount: 0,
+  });
 
   // Inspection & Action Modal
   const [selectedUser, setSelectedUser] = useState(null);
@@ -47,9 +53,10 @@ export default function AdminUsersPage() {
         search: searchTerm,
       });
       setUsers(res.users || []);
+      if (res.summary) setSummary(res.summary);
     } catch (err) {
       console.error('Failed to load admin users:', err);
-      setFeedback({ type: 'error', message: 'Failed to retrieve user directory.' });
+      setFeedback({ type: 'error', message: err.message || 'Failed to retrieve user directory.' });
     } finally {
       setLoading(false);
     }
@@ -122,11 +129,18 @@ export default function AdminUsersPage() {
     }
   };
 
-  // Metrics counts
+  // Metrics counts from DB summary + current list
   const totalCount = users.length;
-  const pendingCount = users.filter((u) => u.status === 'PENDING_VERIFICATION').length;
-  const activeCount = users.filter((u) => u.status === 'ACTIVE').length;
-  const suspendedCount = users.filter((u) => u.status === 'SUSPENDED').length;
+  const pendingCount = summary.unverifiedQueueCount ?? users.filter((u) => u.status === 'PENDING_VERIFICATION').length;
+  const activeCount = summary.activeCount ?? users.filter((u) => u.status === 'ACTIVE').length;
+  const suspendedCount = summary.suspendedCount ?? users.filter((u) => u.status === 'SUSPENDED').length;
+
+  const isProfileUnverified = (u) =>
+    u.status === 'PENDING_VERIFICATION' ||
+    (u.farmerProfile && !u.farmerProfile.aadhaarVerified) ||
+    (u.fpoProfile && !u.fpoProfile.registrationCertVerified) ||
+    (u.logisticsProfile && u.logisticsProfile.verificationStatus !== 'VERIFIED') ||
+    (u.buyerProfile && !['VERIFIED'].includes(u.buyerProfile.verificationStatus));
 
   return (
     <div className="space-y-6">
@@ -182,18 +196,18 @@ export default function AdminUsersPage() {
         </div>
 
         <div
-          onClick={() => setStatusFilter(statusFilter === 'PENDING_VERIFICATION' ? 'ALL' : 'PENDING_VERIFICATION')}
+          onClick={() => setStatusFilter(statusFilter === 'UNVERIFIED' ? 'ALL' : 'UNVERIFIED')}
           className={`rounded-xl p-4 border shadow-sm cursor-pointer transition-all ${
-            statusFilter === 'PENDING_VERIFICATION'
+            statusFilter === 'UNVERIFIED'
               ? 'bg-amber-100/70 border-amber-400 ring-2 ring-amber-300'
               : 'bg-amber-50/50 border-amber-200 hover:bg-amber-50'
           }`}
         >
           <div className="text-[11px] font-semibold text-amber-800 uppercase tracking-wider flex items-center gap-1">
-            <Clock size={13} /> Pending Verification
+            <Clock size={13} /> Onboarding Queue
           </div>
           <div className="text-2xl font-bold text-amber-900 mt-1">{pendingCount}</div>
-          <div className="text-[11px] text-amber-700 mt-0.5">Awaiting DoCA audit</div>
+          <div className="text-[11px] text-amber-700 mt-0.5">Unverified Users, FPOs & Drivers</div>
         </div>
 
         <div
@@ -262,9 +276,9 @@ export default function AdminUsersPage() {
         </div>
 
         {/* Status Filter Sub-strip */}
-        <div className="flex items-center gap-2 pt-2 border-t border-slate-100 text-xs">
+        <div className="flex items-center gap-2 pt-2 border-t border-slate-100 text-xs flex-wrap">
           <span className="text-slate-400 font-semibold text-[11px]">Filter Status:</span>
-          {['ALL', 'PENDING_VERIFICATION', 'ACTIVE', 'SUSPENDED'].map((st) => (
+          {['ALL', 'UNVERIFIED', 'PENDING_VERIFICATION', 'ACTIVE', 'SUSPENDED'].map((st) => (
             <button
               key={st}
               type="button"
@@ -275,7 +289,7 @@ export default function AdminUsersPage() {
                   : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
               }`}
             >
-              {st === 'ALL' ? 'Any Status' : st.replace('_', ' ')}
+              {st === 'ALL' ? 'Any Status' : st === 'UNVERIFIED' ? 'Unverified / Onboarding Queue' : st.replace('_', ' ')}
             </button>
           ))}
         </div>
@@ -316,13 +330,13 @@ export default function AdminUsersPage() {
 
                   const identifier =
                     farmer
-                      ? `Aadhaar: ${farmer.aadhaarVerified ? 'Verified ✓' : 'Self-declared'} • Land: ${farmer.landSizeAcres || 1} ac`
+                      ? `Aadhaar: ${farmer.aadhaarVerified ? 'Verified ✓' : 'Pending'} • Land: ${farmer.landSizeAcres ?? '—'} ac`
                       : fpo
-                      ? `Reg: ${fpo.registrationNo || 'On File'} • ${fpo.memberCount || 0} members`
+                      ? `Reg: ${fpo.registrationNo || '—'} • ${fpo.memberCount ?? 0} members • Cert: ${fpo.registrationCertVerified ? 'Verified ✓' : 'Pending'}`
                       : buyer
-                      ? `GSTIN: ${buyer.gstNumber || 'Unregistered'} • ${buyer.buyerType || 'Trader'}`
+                      ? `GSTIN: ${buyer.gstNumber || 'Unregistered'} • ${buyer.verificationStatus}`
                       : logi
-                      ? `License: ${logi.licenseNo || 'On File'} • ${logi.partnerType}`
+                      ? `License: ${logi.licenseNo || logi.drivingLicenceNo || '—'} • KYC: ${logi.verificationStatus}`
                       : 'Platform System Admin';
 
                   const location =
@@ -331,8 +345,10 @@ export default function AdminUsersPage() {
                       : fpo?.district
                       ? `${fpo.district}, ${fpo.state}`
                       : buyer?.deliveryDistrict
-                      ? `${buyer.deliveryDistrict}, ${buyer.deliveryState || 'MH'}`
-                      : logi?.serviceDistricts?.join(', ') || 'National Hub';
+                      ? `${buyer.deliveryDistrict}, ${buyer.deliveryState || ''}`
+                      : logi?.serviceDistricts?.length
+                      ? logi.serviceDistricts.join(', ')
+                      : '—';
 
                   return (
                     <tr key={u.id} className="hover:bg-slate-50/80 transition-colors">
@@ -365,9 +381,14 @@ export default function AdminUsersPage() {
                       <td className="py-3 px-4">
                         <div className="space-y-1">
                           {getStatusBadge(u.status)}
-                          {u.status === 'ACTIVE' && (
+                          {!isProfileUnverified(u) && u.status === 'ACTIVE' && (
                             <div className="text-[10px] font-semibold text-emerald-700 flex items-center gap-0.5">
-                              <BadgeCheck size={11} /> Verified by Admin
+                              <BadgeCheck size={11} /> Profile & Account Verified
+                            </div>
+                          )}
+                          {isProfileUnverified(u) && u.status === 'ACTIVE' && (
+                            <div className="text-[10px] font-semibold text-amber-700">
+                              Profile Onboarding Pending Approval
                             </div>
                           )}
                           {u.status === 'SUSPENDED' && u.role === 'BUYER' && (
@@ -387,7 +408,7 @@ export default function AdminUsersPage() {
                             <Eye size={12} /> Inspect
                           </button>
 
-                          {u.status !== 'ACTIVE' && (
+                          {(u.status !== 'ACTIVE' || isProfileUnverified(u)) && (
                             <button
                               type="button"
                               disabled={actionLoading}
@@ -398,7 +419,7 @@ export default function AdminUsersPage() {
                             </button>
                           )}
 
-                          {u.status !== 'SUSPENDED' && (
+                          {u.status !== 'SUSPENDED' && u.role !== 'ADMIN' && (
                             <button
                               type="button"
                               disabled={actionLoading}
@@ -516,13 +537,13 @@ export default function AdminUsersPage() {
                     <div>
                       <span className="text-slate-500 block">Location</span>
                       <span className="font-bold text-slate-900">
-                        {selectedUser.farmerProfile.village}, {selectedUser.farmerProfile.district}, {selectedUser.farmerProfile.state}
+                        {[selectedUser.farmerProfile.village, selectedUser.farmerProfile.district, selectedUser.farmerProfile.state].filter(Boolean).join(', ') || '—'}
                       </span>
                     </div>
                     <div className="col-span-2">
                       <span className="text-slate-500 block">Crops Cultivated</span>
                       <span className="font-bold text-slate-900">
-                        {(selectedUser.farmerProfile.produceTypes || []).join(', ') || 'Seasonal vegetables'}
+                        {(selectedUser.farmerProfile.produceTypes || []).join(', ') || '—'}
                       </span>
                     </div>
                   </div>
@@ -547,9 +568,9 @@ export default function AdminUsersPage() {
                       <span className="font-bold text-slate-900">{selectedUser.fpoProfile.memberCount} Members</span>
                     </div>
                     <div>
-                      <span className="text-slate-500 block">FPO Commission Rate</span>
-                      <span className="font-bold text-emerald-800">
-                        {selectedUser.fpoProfile.commissionPercent ?? 4.0}% (Within 5% Cap ✓)
+                      <span className="text-slate-500 block">Registration KYC Status</span>
+                      <span className={`font-bold ${selectedUser.fpoProfile.registrationCertVerified ? 'text-emerald-800' : 'text-amber-700'}`}>
+                        {selectedUser.fpoProfile.registrationCertVerified ? 'Verified ✓' : 'Pending Verification'}
                       </span>
                     </div>
                     <div className="col-span-2">
@@ -582,7 +603,7 @@ export default function AdminUsersPage() {
                     <div className="col-span-3">
                       <span className="text-slate-500 block">Delivery & Fulfillment Hub</span>
                       <span className="font-bold text-slate-900">
-                        {selectedUser.buyerProfile.deliveryAddress || 'Standard Warehouse'}, {selectedUser.buyerProfile.deliveryDistrict}
+                        {[selectedUser.buyerProfile.deliveryAddress, selectedUser.buyerProfile.deliveryDistrict].filter(Boolean).join(', ') || '—'}
                       </span>
                     </div>
                   </div>
@@ -604,12 +625,12 @@ export default function AdminUsersPage() {
                     </div>
                     <div>
                       <span className="text-slate-500 block">Commercial Transport License</span>
-                      <span className="font-bold font-mono text-slate-900">{selectedUser.logisticsProfile.licenseNo || 'On File'}</span>
+                      <span className="font-bold font-mono text-slate-900">{selectedUser.logisticsProfile.licenseNo || 'Not Submitted'}</span>
                     </div>
                     <div className="col-span-3">
                       <span className="text-slate-500 block">Authorized Operating Districts</span>
                       <span className="font-bold text-slate-900">
-                        {(selectedUser.logisticsProfile.serviceDistricts || []).join(', ') || 'Pune, Nashik'}
+                        {(selectedUser.logisticsProfile.serviceDistricts || []).join(', ') || 'None Specified'}
                       </span>
                     </div>
                   </div>
@@ -628,7 +649,7 @@ export default function AdminUsersPage() {
               </button>
 
               <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
-                {selectedUser.status !== 'SUSPENDED' && (
+                {selectedUser.status !== 'SUSPENDED' && selectedUser.role !== 'ADMIN' && (
                   <button
                     type="button"
                     disabled={actionLoading}
@@ -641,7 +662,7 @@ export default function AdminUsersPage() {
                   </button>
                 )}
 
-                {selectedUser.status !== 'ACTIVE' && (
+                {(selectedUser.status !== 'ACTIVE' || isProfileUnverified(selectedUser)) && (
                   <button
                     type="button"
                     disabled={actionLoading}
