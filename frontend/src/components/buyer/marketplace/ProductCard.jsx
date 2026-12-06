@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import ProductCompareButton from '@/components/buyer/comparison/ProductCompareButton';
-import AddToCartButton from '@/components/buyer/cart/AddToCartButton';
 import RequestOrderModal from '@/components/buyer/orders/RequestOrderModal';
 import {
   MapPin, Sparkles, Building2, User, CheckCircle, Clock,
@@ -241,7 +240,6 @@ export default function ProductCard({ product, buyerType = 'INDIVIDUAL' }) {
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 flex-shrink-0">
               <ProductCompareButton product={product} compact />
-              <AddToCartButton product={product} compact />
             </div>
 
             <Link

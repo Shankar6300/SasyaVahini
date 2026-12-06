@@ -2,17 +2,14 @@ import React, { useState, useEffect } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Scale,
-  LayoutDashboard, Search, ShoppingCart, ShoppingBag, ClipboardList, Truck,
+  LayoutDashboard, Search, ShoppingBag, ClipboardList, Truck,
   Heart, MapPin, FileText, Bell, Settings,
-  Package, TrendingUp, Clock, Leaf, ShieldCheck, CheckCircle,
-  Building2, User, ArrowRight, Sparkles, Filter, RefreshCw,
+  Clock, Leaf, ShieldCheck, CheckCircle,
+  Building2, User, ArrowRight, Filter, RefreshCw,
   SlidersHorizontal, Phone, Check, ChevronRight, ChevronLeft, Layers, Navigation, CreditCard
 } from 'lucide-react';
-import { useAuth } from '@/context/AuthContext';
-import RoleBadge from '@/components/RoleBadge';
-import MarketIntelligenceWidget from '@/components/ml/MarketIntelligenceWidget';
-import BuyerMarketplaceIntelligence from '@/components/buyer/BuyerMarketplaceIntelligence';
 import marketplaceApi from '@/services/marketplaceApi';
+import directDeliveryApi from '@/services/directDeliveryApi';
 import BuyerProfilePage from './BuyerProfilePage';
 import BuyerAddressesPage from './BuyerAddressesPage';
 import BuyerSettingsPage from './BuyerSettingsPage';
@@ -22,20 +19,17 @@ import SupplierProfilePage from './marketplace/SupplierProfilePage';
 import ComparisonPage from './comparison/ComparisonPage';
 import ComparisonSelectionBar from '@/components/buyer/comparison/ComparisonSelectionBar';
 import CompareListingsModal from '@/components/buyer/comparison/CompareListingsModal';
-import CartPage from './cart/CartPage';
-import CheckoutPage from './checkout/CheckoutPage';
 import InvoicesPage from './invoices/InvoicesPage';
 import TransactionHistoryPage from './transactions/TransactionHistoryPage';
 import OrdersPage from './orders/OrdersPage';
 import OrderDetailPage from './orders/OrderDetailPage';
-import OrderTrackingPage from './orders/OrderTrackingPage';
+import TwoTierLogisticsPage from './orders/TwoTierLogisticsPage';
 import OrderRequestsPage from './orders/OrderRequestsPage';
+import RequestOrderModal from '@/components/buyer/orders/RequestOrderModal';
 import DirectOrderDeliveryView from '@/components/buyer/orders/DirectOrderDeliveryView';
 import { useCompare } from '@/context/CompareContext';
-import { useCart } from '@/context/CartContext';
 import '@/styles/buyer-auth.css';
 import '@/styles/marketplace.css';
-import '@/styles/cart.css';
 import '@/styles/payment.css';
 
 /* ── Fallback demo produce lots seeded in database ───────────────────────── */
@@ -147,9 +141,7 @@ const DEMO_PRODUCE_FALLBACK = [
 ];
 
 export default function BuyerDashboard() {
-  const { user } = useAuth();
   const { count: compareCount, isCompareModalOpen, closeCompareModal } = useCompare();
-  const { cartCount, addToCart } = useCart();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -161,10 +153,10 @@ export default function BuyerDashboard() {
   const [trackingOrderId, setTrackingOrderId] = useState(null);
   const [produceListings, setProduceListings] = useState([]);
   const [loadingProduce, setLoadingProduce] = useState(false);
+  const [activeDeliveries, setActiveDeliveries] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
-  const [cartItems, setCartItems] = useState([]);
-  const [notification, setNotification] = useState(null);
+  const [requestOrderProduct, setRequestOrderProduct] = useState(null);
 
   // Sidebar collapsed state with localStorage persistence
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => {
@@ -206,11 +198,9 @@ export default function BuyerDashboard() {
     else if (p.includes('/compare')) setActiveTab('COMPARE');
     else if (p.includes('/tracking')) {
       const match = p.match(/\/tracking\/([^/?]+)/);
-      if (match) setTrackingOrderId(match[1]);
+      setTrackingOrderId(match ? match[1] : null);
       setActiveTab('TRACKING');
     }
-    else if (p.includes('/checkout')) setActiveTab('CHECKOUT');
-    else if (p.includes('/cart')) setActiveTab('CART');
     else if (p.includes('/invoices')) setActiveTab('INVOICES');
     else if (p.includes('/transactions')) setActiveTab('TRANSACTIONS');
     else if (p.includes('/deliveries/')) {
@@ -225,7 +215,7 @@ export default function BuyerDashboard() {
     }
     else if (p.includes('/orders')) {
       const match = p.match(/\/orders\/([^/?]+)/);
-      if (match) setSelectedOrderId(match[1]);
+      setSelectedOrderId(match ? match[1] : null);
       setActiveTab('ORDERS');
     }
     else if (p.includes('/profile')) setActiveTab('PROFILE');
@@ -255,6 +245,15 @@ export default function BuyerDashboard() {
     loadProduce();
   }, []);
 
+  useEffect(() => {
+    if (activeTab === 'OVERVIEW') {
+      directDeliveryApi
+        .getDeliveries()
+        .then((res) => setActiveDeliveries(Array.isArray(res?.deliveries) ? res.deliveries : []))
+        .catch(() => setActiveDeliveries([]));
+    }
+  }, [activeTab]);
+
   // Filter produce
   const filteredProduce = produceListings.filter((item) => {
     const matchesSearch =
@@ -266,40 +265,10 @@ export default function BuyerDashboard() {
     return matchesSearch && matchesCategory;
   });
 
-  const handleAddToCart = (produce) => {
-    setCartItems((prev) => {
-      const exists = prev.find((item) => item.id === produce.id);
-      if (exists) {
-        return prev.map((item) =>
-          item.id === produce.id ? { ...item, orderQtyKg: item.orderQtyKg + 50 } : item
-        );
-      }
-      return [...prev, { ...produce, orderQtyKg: 100 }];
-    });
-    setNotification(`Added 100 kg of ${produce.cropName} to order cart!`);
-    setTimeout(() => setNotification(null), 3500);
-  };
-
-  const cartTotalAmount = cartItems.reduce(
-    (sum, item) => sum + item.askingPricePerKg * item.orderQtyKg,
-    0
-  );
-
   return (
     <div className="buyer-dashboard-layout">
       {/* ── Left Sidebar Navigation ─────────────────────────────────── */}
       <aside className={`buyer-sidebar ${isSidebarCollapsed ? 'collapsed' : ''}`}>
-        <div className="buyer-sidebar-header">
-          <p className="buyer-sidebar-greeting">Signed in as,</p>
-          <p className="buyer-sidebar-name">{user?.name || 'Verified Buyer'}</p>
-          <div className="buyer-sidebar-role flex items-center gap-2 mt-2">
-            <RoleBadge role="BUYER" />
-            <span className="text-[11px] font-semibold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full border border-emerald-300">
-              Direct Access
-            </span>
-          </div>
-        </div>
-
         <nav className="buyer-sidebar-nav">
           <div className="buyer-sidebar-section">
             <p className="buyer-sidebar-section-title">Overview</p>
@@ -322,14 +291,6 @@ export default function BuyerDashboard() {
 
           <div className="buyer-sidebar-section">
             <p className="buyer-sidebar-section-title">Procurement & Intelligence</p>
-            <NavLink
-              to="/market-intelligence"
-              className="buyer-sidebar-link"
-            >
-              <TrendingUp size={18} className="buyer-sidebar-link-icon" />
-              <span>AI Mandi Price Brain</span>
-              <span className="buyer-sidebar-badge" style={{ background: '#E8F5E9', color: '#1B5E20' }}>AI Powered</span>
-            </NavLink>
             <button
               onClick={() => { setActiveTab('COMPARE'); navigate('/buyer/compare'); }}
               className={`buyer-sidebar-link${activeTab === 'COMPARE' ? ' active' : ''}`}
@@ -339,18 +300,6 @@ export default function BuyerDashboard() {
               {compareCount > 0 && (
                 <span className="buyer-sidebar-badge" style={{ background: '#245C43', color: 'white' }}>
                   {compareCount}
-                </span>
-              )}
-            </button>
-            <button
-              onClick={() => { setActiveTab('CART'); navigate('/buyer/cart'); }}
-              className={`buyer-sidebar-link${activeTab === 'CART' || activeTab === 'CHECKOUT' ? ' active' : ''}`}
-            >
-              <ShoppingCart size={18} className="buyer-sidebar-link-icon" />
-              <span>Procurement Cart</span>
-              {cartCount > 0 && (
-                <span className="buyer-sidebar-badge" style={{ background: '#245C43', color: 'white' }}>
-                  {cartCount}
                 </span>
               )}
             </button>
@@ -378,7 +327,11 @@ export default function BuyerDashboard() {
               <span>My Orders</span>
             </button>
             <button
-              onClick={() => { setActiveTab('TRACKING'); navigate('/buyer/tracking'); }}
+              onClick={() => {
+                setTrackingOrderId(null);
+                setActiveTab('TRACKING');
+                navigate('/buyer/tracking');
+              }}
               className={`buyer-sidebar-link${activeTab === 'TRACKING' ? ' active' : ''}`}
             >
               <Truck size={18} className="buyer-sidebar-link-icon" />
@@ -447,14 +400,6 @@ export default function BuyerDashboard() {
 
       {/* ── Main Content Area ────────────────────────────────────────── */}
       <main className="buyer-main-content">
-        {/* Floating Notification */}
-        {notification && (
-          <div className="buyer-alert buyer-alert-success buyer-animate-in mb-4" style={{ position: 'sticky', top: 10, zIndex: 50, boxShadow: '0 4px 14px rgba(0,0,0,0.1)' }}>
-            <CheckCircle size={18} className="buyer-alert-icon" />
-            <span>{notification}</span>
-          </div>
-        )}
-
         {/* ══════════════════════════════════════════════════════════════
             DEDICATED BUYER DASHBOARD TOP HEADER BAR
             (Prominently positioned at the top corner & top middle)
@@ -500,13 +445,9 @@ export default function BuyerDashboard() {
               </div>
             </div>
 
-            {/* Top-Right Corner: Ticker & Actions */}
-            <div className="buyer-header-right-badges">
-              <div className="buyer-live-ticker-badge" title="Real-time Agmarknet / e-NAM benchmark comparison">
-                <span className="buyer-live-indicator-dot" />
-                <span>APMC Pune Avg: ₹28.5/kg · Farm Direct Savings: ~14.5%</span>
-              </div>
-              {compareCount > 0 && (
+            {/* Top-Right Corner: Compare Action */}
+            {compareCount > 0 && (
+              <div className="buyer-header-right-badges">
                 <button
                   type="button"
                   onClick={() => { setActiveTab('COMPARE'); navigate('/buyer/compare'); }}
@@ -517,86 +458,16 @@ export default function BuyerDashboard() {
                   <Scale size={15} />
                   <span>Compare ({compareCount})</span>
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => { setActiveTab('CART'); navigate('/buyer/cart'); }}
-                className="buyer-btn buyer-btn-secondary"
-                style={{ padding: '8px 14px', fontSize: 13 }}
-              >
-                <ShoppingCart size={15} />
-                <span>Cart ({cartItems.length})</span>
-              </button>
-            </div>
+              </div>
+            )}
           </div>
         </header>
 
         {/* ══════════════════════════════════════════════════════════════
-            TAB 1: OVERVIEW & STATS
+            TAB 1: OVERVIEW
             ══════════════════════════════════════════════════════════════ */}
         {activeTab === 'OVERVIEW' && (
           <div className="buyer-animate-in">
-            {/* Stats Row */}
-            <div className="buyer-stats-grid">
-              <div className="buyer-stat-card">
-                <div className="buyer-stat-card-header">
-                  <p className="buyer-stat-card-label">Active Orders</p>
-                  <div className="buyer-stat-card-icon" style={{ background: '#E8F0E8', color: '#245C43' }}>
-                    <Package size={18} />
-                  </div>
-                </div>
-                <p className="buyer-stat-card-value">1</p>
-                <p className="buyer-stat-card-change text-emerald-700 font-medium">In Transit via Two-Tier Logistics</p>
-              </div>
-
-              <div className="buyer-stat-card">
-                <div className="buyer-stat-card-header">
-                  <p className="buyer-stat-card-label">Farm Produce Available</p>
-                  <div className="buyer-stat-card-icon" style={{ background: '#F5F0E4', color: '#C7A96B' }}>
-                    <TrendingUp size={18} />
-                  </div>
-                </div>
-                <p className="buyer-stat-card-value">7,300 kg</p>
-                <p className="buyer-stat-card-change">Across 4 verified FPO lots</p>
-              </div>
-
-              <div className="buyer-stat-card">
-                <div className="buyer-stat-card-header">
-                  <p className="buyer-stat-card-label">Direct Farm Savings</p>
-                  <div className="buyer-stat-card-icon" style={{ background: '#EFF6FF', color: '#2563EB' }}>
-                    <Sparkles size={18} />
-                  </div>
-                </div>
-                <p className="buyer-stat-card-value">14.5%</p>
-                <p className="buyer-stat-card-change">Compared to APMC terminal mandis</p>
-              </div>
-
-              <div className="buyer-stat-card">
-                <div className="buyer-stat-card-header">
-                  <p className="buyer-stat-card-label">Escrow Security</p>
-                  <div className="buyer-stat-card-icon" style={{ background: '#ECFDF3', color: '#247A48' }}>
-                    <ShieldCheck size={18} />
-                  </div>
-                </div>
-                <p className="buyer-stat-card-value">100%</p>
-                <p className="buyer-stat-card-change">Delivery-verified payout release</p>
-              </div>
-            </div>
-
-            {/* AI Mandi Intelligence & Price Prediction */}
-            <div style={{ marginBottom: 24 }}>
-              <div className="flex items-center justify-between mb-3">
-                <div className="flex items-center gap-2">
-                  <Sparkles size={18} className="text-indigo-600" />
-                  <h3 className="font-bold text-[#202820] text-base">
-                    AI Buyer Procurement Optimizer & Landed Cost Intelligence
-                  </h3>
-                </div>
-                <span className="text-xs text-[#68736B]">102-D Quantile Model (v0.5.0) • Valley Detector</span>
-              </div>
-              <BuyerMarketplaceIntelligence initialDestination="Mumbai" />
-            </div>
-
             {/* ── Version 2 Phase 1: Location-First Delivery Reference Bar on Dashboard ── */}
             <div className="bg-[#E8F0E8] border border-[#DDE5DC] rounded-xl px-4 py-3 mb-6 flex flex-wrap items-center justify-between gap-3 shadow-xs">
               <div className="flex items-center gap-2.5">
@@ -716,11 +587,11 @@ export default function BuyerDashboard() {
                                 View Details
                               </button>
                               <button
-                                onClick={() => handleAddToCart(lot)}
+                                onClick={() => setRequestOrderProduct(lot)}
                                 className="buyer-btn buyer-btn-primary"
                                 style={{ padding: '5px 10px', fontSize: 11 }}
                               >
-                                Add Lot
+                                Request Order
                               </button>
                             </div>
                           </div>
@@ -736,46 +607,85 @@ export default function BuyerDashboard() {
                 <div className="buyer-content-card-header">
                   <h3 className="buyer-content-card-title flex items-center gap-2">
                     <Truck size={18} className="text-blue-700" />
-                    <span>Two-Tier Logistics Status (Intelligent Routing)</span>
+                    <span>Two-Tier Logistics Status</span>
                   </h3>
-                  <span className="buyer-feature-badge">Active Shipment</span>
+                  <span className="buyer-feature-badge">
+                    {activeDeliveries.length > 0 ? `${activeDeliveries.length} Active` : 'Live Sync'}
+                  </span>
                 </div>
                 <div className="buyer-content-card-body">
-                  <div className="p-3 bg-blue-50/50 rounded-lg border border-blue-100 mb-3">
-                    <div className="flex justify-between items-center text-xs text-blue-900 font-semibold mb-1">
-                      <span>Shipment #SV-2026-00101</span>
-                      <span className="px-2 py-0.5 bg-blue-100 text-blue-800 rounded-full font-bold">IN TRANSIT</span>
+                  {activeDeliveries.length === 0 ? (
+                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-3">
+                      <p className="font-semibold text-slate-800">No active two-tier shipments right now.</p>
+                      <p>Once an order request completes quality approval and escrow funding, live shipment milestones will appear here.</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTrackingOrderId(null);
+                          setActiveTab('TRACKING');
+                          navigate('/buyer/tracking');
+                        }}
+                        className="w-full py-2 text-xs font-bold text-[#245C43] bg-[#E8F0E8] hover:bg-[#dce8dc] rounded-lg transition-colors border border-[#DDE5DC]"
+                      >
+                        Open Two-Tier Logistics →
+                      </button>
                     </div>
-                    <p className="text-xs text-slate-600">
-                      Vehicle: <strong className="text-slate-800">MH-12-QX-4012 (2.5T Refrigerated)</strong>
-                    </p>
-                  </div>
+                  ) : (() => {
+                    const latestDel = activeDeliveries[0];
+                    const delOrd = latestDel.orderInfo || {};
+                    const delInfo = latestDel.deliveryInfo || {};
+                    const delPartner = latestDel.deliveryPartner || {};
+                    const msList = Array.isArray(latestDel.milestones) ? latestDel.milestones : [];
+                    const completedMs = msList.filter((m) => m.state === 'COMPLETED').slice(-2);
+                    const inProgressMs = msList.find((m) => m.state === 'IN_PROGRESS');
 
-                  {/* 3-Tier Route Timeline */}
-                  <div className="space-y-3 pl-2 border-l-2 border-emerald-500 my-4 text-xs">
-                    <div className="relative pl-3">
-                      <div className="absolute -left-[19px] top-0 w-3 h-3 rounded-full bg-emerald-600 ring-2 ring-white" />
-                      <p className="font-bold text-slate-800">1. Farm Gate Pickup (Manchar Village)</p>
-                      <p className="text-slate-500">Collected 1,500 kg Tomatoes · Verified with Farmer OTP</p>
-                    </div>
-                    <div className="relative pl-3">
-                      <div className="absolute -left-[19px] top-0 w-3 h-3 rounded-full bg-blue-600 ring-2 ring-white" />
-                      <p className="font-bold text-slate-800">2. FPO Hub Aggregation (Chakan Center)</p>
-                      <p className="text-slate-500">Quality-grade sorting & cross-docking complete</p>
-                    </div>
-                    <div className="relative pl-3">
-                      <div className="absolute -left-[19px] top-0 w-3 h-3 rounded-full bg-amber-500 ring-2 ring-white animate-pulse" />
-                      <p className="font-bold text-slate-800">3. Terminal Buyer Delivery (Pune FreshBasket Hub)</p>
-                      <p className="text-slate-500">ETA: 45 minutes · Delivery OTP Handshake required</p>
-                    </div>
-                  </div>
+                    return (
+                      <>
+                        <div className="p-3 bg-blue-50/50 rounded-lg border border-blue-100 mb-3">
+                          <div className="flex justify-between items-center text-xs text-blue-900 font-semibold mb-1">
+                            <span>{latestDel.requestNumber} · {delOrd.cropName} ({delOrd.confirmedQuantity} {delOrd.unit})</span>
+                            <span className="px-2 py-0.5 bg-blue-100 text-blue-800 rounded-full font-bold">
+                              {String(latestDel.status || '').replace(/_/g, ' ')}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-600">
+                            {delPartner.assigned
+                              ? <>Driver: <strong className="text-slate-800">{delPartner.driverName}</strong>{delPartner.vehicleNumber ? ` (${delPartner.vehicleType || 'Carrier'} · ${delPartner.vehicleNumber})` : ''}</>
+                              : <>Route: <strong className="text-slate-800">{delInfo.pickupLocation?.hubName || 'Origin Hub'} → {delInfo.buyerDeliveryAddress}</strong></>}
+                          </p>
+                        </div>
 
-                  <button
-                    onClick={() => setActiveTab('TRACKING')}
-                    className="w-full mt-2 py-2 text-xs font-bold text-blue-800 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors border border-blue-200"
-                  >
-                    View Real-Time Fleet Map & Telematics →
-                  </button>
+                        <div className="space-y-3 pl-2 border-l-2 border-emerald-500 my-4 text-xs">
+                          {completedMs.map((m) => (
+                            <div key={m.key} className="relative pl-3">
+                              <div className="absolute -left-[19px] top-0 w-3 h-3 rounded-full bg-emerald-600 ring-2 ring-white" />
+                              <p className="font-bold text-slate-800">{m.step}. {m.title}</p>
+                              <p className="text-slate-500">{m.message}</p>
+                            </div>
+                          ))}
+                          {inProgressMs && (
+                            <div className="relative pl-3">
+                              <div className="absolute -left-[19px] top-0 w-3 h-3 rounded-full bg-amber-500 ring-2 ring-white animate-pulse" />
+                              <p className="font-bold text-slate-800">{inProgressMs.step}. {inProgressMs.title}</p>
+                              <p className="text-slate-500">{inProgressMs.message}</p>
+                            </div>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTrackingOrderId(latestDel.id);
+                            setActiveTab('TRACKING');
+                            navigate(`/buyer/tracking/${latestDel.id}`);
+                          }}
+                          className="w-full mt-2 py-2 text-xs font-bold text-[#245C43] bg-[#E8F0E8] hover:bg-[#dce8dc] rounded-lg transition-colors border border-[#DDE5DC]"
+                        >
+                          Track Shipment →
+                        </button>
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
             </div>
@@ -817,70 +727,26 @@ export default function BuyerDashboard() {
             ══════════════════════════════════════════════════════════════ */}
         {activeTab === 'TRACKING' && (
           trackingOrderId ? (
-            <OrderTrackingPage
+            <DirectOrderDeliveryView
               orderId={trackingOrderId}
+              backLabel="Back to Shipments"
               onBack={() => {
                 setTrackingOrderId(null);
-                setActiveTab('ORDERS');
-                navigate('/buyer/orders');
+                navigate('/buyer/tracking');
               }}
             />
           ) : (
-            <div className="space-y-6">
-              <div className="p-5 bg-white rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-                <div>
-                  <h2 className="text-base font-bold text-slate-800">Two-Tier Agricultural Logistics & Tracking</h2>
-                  <p className="text-xs text-slate-500">Select any active order to monitor real verified milestones</p>
-                </div>
-                <NavLink
-                  to="/logistics"
-                  className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition-all inline-flex items-center gap-1.5"
-                >
-                  <Truck size={14} />
-                  <span>Logistics Console</span>
-                </NavLink>
-              </div>
-
-              <OrdersPage
-                onSelectOrder={(id) => {
-                  setSelectedOrderId(id);
-                  setActiveTab('ORDERS');
-                  navigate(`/buyer/orders/${id}`);
-                }}
-                onTrackOrder={(id) => {
-                  setTrackingOrderId(id);
-                  navigate(`/buyer/tracking/${id}`);
-                }}
-                onOpenDirectDelivery={(id) => {
-                  setSelectedDeliveryId(id);
-                  setActiveTab('DIRECT_DELIVERY');
-                  navigate(`/buyer/deliveries/${id}`);
-                }}
-                onBrowseMarketplace={() => {
-                  setActiveTab('MARKETPLACE');
-                  navigate('/buyer/marketplace');
-                }}
-              />
-            </div>
+            <TwoTierLogisticsPage
+              onTrackShipment={(id) => {
+                setTrackingOrderId(id);
+                navigate(`/buyer/tracking/${id}`);
+              }}
+              onBrowseMarketplace={() => {
+                setActiveTab('MARKETPLACE');
+                navigate('/buyer/marketplace');
+              }}
+            />
           )
-        )}
-
-        {activeTab === 'CART' && (
-          <CartPage
-            onProceedToCheckout={() => {
-              setActiveTab('CHECKOUT');
-              navigate('/buyer/checkout');
-            }}
-          />
-        )}
-
-        {activeTab === 'CHECKOUT' && (
-          <CheckoutPage
-            onBackToCart={() => {
-              setActiveTab('CART');
-              navigate('/buyer/cart');
-            }}
-          />
         )}
 
         {/* ══════════════════════════════════════════════════════════════
@@ -934,27 +800,12 @@ export default function BuyerDashboard() {
                 setSelectedOrderId(null);
                 navigate('/buyer/orders');
               }}
-              onTrack={(id) => {
-                setTrackingOrderId(id);
-                setActiveTab('TRACKING');
-                navigate(`/buyer/tracking/${id}`);
-              }}
             />
           ) : (
             <OrdersPage
               onSelectOrder={(id) => {
                 setSelectedOrderId(id);
                 navigate(`/buyer/orders/${id}`);
-              }}
-              onTrackOrder={(id) => {
-                setTrackingOrderId(id);
-                setActiveTab('TRACKING');
-                navigate(`/buyer/tracking/${id}`);
-              }}
-              onOpenDirectDelivery={(id) => {
-                setSelectedDeliveryId(id);
-                setActiveTab('DIRECT_DELIVERY');
-                navigate(`/buyer/deliveries/${id}`);
               }}
               onBrowseMarketplace={() => {
                 setActiveTab('MARKETPLACE');
@@ -982,6 +833,13 @@ export default function BuyerDashboard() {
             ══════════════════════════════════════════════════════════════ */}
         {activeTab === 'SETTINGS' && <BuyerSettingsPage />}
       </main>
+      {requestOrderProduct && (
+        <RequestOrderModal
+          isOpen={Boolean(requestOrderProduct)}
+          onClose={() => setRequestOrderProduct(null)}
+          product={requestOrderProduct}
+        />
+      )}
       {/* Phase 2 Floating Comparison Selection Tray & Modal */}
       {activeTab !== 'COMPARE' && (
         <>

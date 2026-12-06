@@ -5,30 +5,7 @@ import {
   Calendar, KeyRound, AlertTriangle, RefreshCw
 } from 'lucide-react';
 import orderApi from '@/services/orderApi';
-
-const getStatusBadge = (status) => {
-  switch (status) {
-    case 'CONFIRMED':
-      return { bg: 'bg-emerald-50', text: 'text-emerald-700', border: 'border-emerald-200', label: 'Order Confirmed' };
-    case 'PROCESSING':
-      return { bg: 'bg-blue-50', text: 'text-blue-700', border: 'border-blue-200', label: 'Supplier Processing' };
-    case 'READY_FOR_DISPATCH':
-      return { bg: 'bg-indigo-50', text: 'text-indigo-700', border: 'border-indigo-200', label: 'Ready for Dispatch' };
-    case 'PICKED_UP':
-    case 'IN_TRANSIT':
-    case 'SHIPPED':
-      return { bg: 'bg-amber-50', text: 'text-amber-800', border: 'border-amber-200', label: 'In Transit' };
-    case 'OUT_FOR_DELIVERY':
-      return { bg: 'bg-purple-50', text: 'text-purple-700', border: 'border-purple-200', label: 'Out for Delivery' };
-    case 'DELIVERED':
-    case 'DELIVERY_VERIFIED':
-      return { bg: 'bg-emerald-100', text: 'text-emerald-800', border: 'border-emerald-300', label: 'Delivered' };
-    case 'CANCELLED':
-      return { bg: 'bg-rose-50', text: 'text-rose-700', border: 'border-rose-200', label: 'Cancelled' };
-    default:
-      return { bg: 'bg-slate-100', text: 'text-slate-700', border: 'border-slate-200', label: status };
-  }
-};
+import { getOrderStatusBadge } from '@/utils/orderStatusBadge';
 
 const OrderDetailPage = ({ orderId, onBack, onTrack }) => {
   const [order, setOrder] = useState(null);
@@ -45,8 +22,26 @@ const OrderDetailPage = ({ orderId, onBack, onTrack }) => {
     try {
       setLoading(true);
       setError(null);
-      const data = await orderApi.getOrderDetails(orderId);
-      setOrder(data);
+      try {
+        const data = await orderApi.getOrderDetails(orderId);
+        setOrder(data);
+        return;
+      } catch (primaryErr) {
+        // Backend getOrderById treats non-UUID identifiers as orderNumber; resolve non-UUID ids via list lookup
+        const listRes = await orderApi.getOrders({ limit: 50 }).catch(() => null);
+        const list = Array.isArray(listRes) ? listRes : (listRes?.orders || []);
+        const matched = list.find((o) => o.id === orderId || o.orderNumber === orderId);
+        if (matched?.orderNumber && matched.orderNumber !== orderId) {
+          const resolved = await orderApi.getOrderDetails(matched.orderNumber);
+          setOrder(resolved);
+          return;
+        }
+        if (matched) {
+          setOrder(matched);
+          return;
+        }
+        throw primaryErr;
+      }
     } catch (err) {
       console.error('Failed to load order details:', err);
       setError('Unable to load order details. Please verify your connection.');
@@ -98,7 +93,7 @@ const OrderDetailPage = ({ orderId, onBack, onTrack }) => {
     );
   }
 
-  const badge = getStatusBadge(order.status);
+  const badge = getOrderStatusBadge(order.status);
   const isCancellable = ['CONFIRMED', 'PROCESSING'].includes(order.status);
   const breakdown = order.priceBreakdownJson || {};
 
@@ -202,54 +197,89 @@ const OrderDetailPage = ({ orderId, onBack, onTrack }) => {
             </div>
 
             <div className="space-y-4">
-              {order.supplierOrders?.map((so) => (
-                <div key={so.id} className="border border-slate-200 rounded-xl p-4.5 bg-slate-50/60 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-2.5">
-                    <div className="flex items-center gap-2">
-                      <Building2 className="w-4 h-4 text-emerald-700" />
-                      <span className="text-xs font-bold text-slate-800">{so.supplierName}</span>
-                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-600">
-                        {so.supplierType}
+              {order.supplierOrders?.length > 0 ? (
+                order.supplierOrders.map((so) => (
+                  <div key={so.id} className="border border-slate-200 rounded-xl p-4.5 bg-slate-50/60 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-2.5">
+                      <div className="flex items-center gap-2">
+                        <Building2 className="w-4 h-4 text-emerald-700" />
+                        <span className="text-xs font-bold text-slate-800">{so.supplierName}</span>
+                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-600">
+                          {so.supplierType}
+                        </span>
+                      </div>
+
+                      <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-white border border-slate-200 text-slate-700">
+                        Status: {so.status}
                       </span>
                     </div>
 
-                    <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-white border border-slate-200 text-slate-700">
-                      Status: {so.status}
-                    </span>
-                  </div>
+                    <div className="text-[11px] text-slate-500 flex items-center gap-1">
+                      <MapPin className="w-3.5 h-3.5 text-slate-400" />
+                      <span>Pickup Origin: {so.pickupAddress || `${so.pickupDistrict}, Maharashtra`}</span>
+                    </div>
 
-                  <div className="text-[11px] text-slate-500 flex items-center gap-1">
-                    <MapPin className="w-3.5 h-3.5 text-slate-400" />
-                    <span>Pickup Origin: {so.pickupAddress || `${so.pickupDistrict}, Maharashtra`}</span>
-                  </div>
-
-                  {/* Items in this supplier group */}
-                  <div className="divide-y divide-slate-200/60 pt-1">
-                    {so.items?.map((item) => (
-                      <div key={item.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center shrink-0 overflow-hidden">
-                            {item.imageUrl ? (
-                              <img src={item.imageUrl} alt={item.productName} className="w-full h-full object-cover" />
-                            ) : (
-                              <Package className="w-4 h-4 text-slate-400" />
-                            )}
+                    {/* Items in this supplier group */}
+                    <div className="divide-y divide-slate-200/60 pt-1">
+                      {so.items?.map((item) => (
+                        <div key={item.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center shrink-0 overflow-hidden">
+                              {item.imageUrl ? (
+                                <img src={item.imageUrl} alt={item.productName} className="w-full h-full object-cover" />
+                              ) : (
+                                <Package className="w-4 h-4 text-slate-400" />
+                              )}
+                            </div>
+                            <div>
+                              <span className="font-bold text-slate-800 block truncate">{item.productName}</span>
+                              <span className="text-[10px] text-slate-500">
+                                {item.qualityGrade || 'Grade A'} • {item.quantityKg} kg @ ₹{item.unitPrice}/kg
+                              </span>
+                            </div>
                           </div>
-                          <div>
-                            <span className="font-bold text-slate-800 block truncate">{item.productName}</span>
-                            <span className="text-[10px] text-slate-500">
-                              {item.qualityGrade || 'Grade A'} • {item.quantityKg} kg @ ₹{item.unitPrice}/kg
-                            </span>
-                          </div>
+                          <span className="font-bold text-slate-900 shrink-0">
+                            ₹{Number(item.totalPrice).toLocaleString('en-IN')}
+                          </span>
                         </div>
-                        <span className="font-bold text-slate-900 shrink-0">
-                          ₹{Number(item.totalPrice).toLocaleString('en-IN')}
+                      ))}
+                    </div>
+                  </div>
+                ))
+              ) : order.items?.length > 0 ? (
+                <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/60 divide-y divide-slate-200/60">
+                  {order.items.map((item) => (
+                    <div key={item.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                      <div>
+                        <span className="font-bold text-slate-800 block">{item.productName}</span>
+                        <span className="text-[10px] text-slate-500">
+                          {item.qualityGrade || 'Grade A'} • {item.quantityKg} kg @ ₹{item.unitPrice}/kg
                         </span>
                       </div>
-                    ))}
-                  </div>
+                      <span className="font-bold text-slate-900 shrink-0">
+                        ₹{Number(item.totalPrice).toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                  ))}
                 </div>
-              ))}
+              ) : (
+                <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/60 text-xs space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-slate-800">
+                      Consolidated Order Batch ({order.totalQuantityKg || 0} kg)
+                    </span>
+                    <span className="font-bold text-emerald-700">
+                      ₹{Number(order.agreedPriceTotal || 0).toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                  {order.shipment?.stops?.filter((s) => s.stopType === 'PICKUP').map((stop) => (
+                    <p key={stop.id} className="text-[11px] text-slate-600 flex items-center gap-1.5">
+                      <MapPin className="w-3.5 h-3.5 text-emerald-700" />
+                      <span>{stop.stopName} ({stop.address}) · {stop.quantityKg} kg</span>
+                    </p>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 
@@ -280,19 +310,44 @@ const OrderDetailPage = ({ orderId, onBack, onTrack }) => {
           <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
             <h3 className="text-sm font-bold text-slate-800">Order Audit Trail & Transition Log</h3>
             <div className="space-y-3">
-              {order.statusHistory?.map((ev, idx) => (
-                <div key={ev.id || idx} className="flex items-start gap-3 text-xs border-l-2 border-emerald-500 pl-3 py-1">
-                  <div className="space-y-0.5">
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-slate-800">{ev.toStatus}</span>
-                      <span className="text-[11px] text-slate-400">
-                        {new Date(ev.createdAt).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' })}
-                      </span>
+              {order.statusHistory?.length > 0 ? (
+                order.statusHistory.map((ev, idx) => (
+                  <div key={ev.id || idx} className="flex items-start gap-3 text-xs border-l-2 border-emerald-500 pl-3 py-1">
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-slate-800">{ev.toStatus}</span>
+                        <span className="text-[11px] text-slate-400">
+                          {new Date(ev.createdAt).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' })}
+                        </span>
+                      </div>
+                      <p className="text-slate-500 text-[11px]">{ev.reason || 'Status milestone recorded'}</p>
                     </div>
-                    <p className="text-slate-500 text-[11px]">{ev.reason || 'Status milestone recorded'}</p>
+                  </div>
+                ))
+              ) : order.shipment?.milestoneHistory?.length > 0 ? (
+                order.shipment.milestoneHistory.map((ms, idx) => (
+                  <div key={ms.id || idx} className="flex items-start gap-3 text-xs border-l-2 border-emerald-500 pl-3 py-1">
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-slate-800">{ms.milestone || ms.status}</span>
+                        {ms.recordedAt && (
+                          <span className="text-[11px] text-slate-400">
+                            {new Date(ms.recordedAt).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' })}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-slate-500 text-[11px]">{ms.notes || 'Milestone recorded'}</p>
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <div className="flex items-start gap-3 text-xs border-l-2 border-emerald-500 pl-3 py-1">
+                  <div className="space-y-0.5">
+                    <span className="font-bold text-slate-800">{order.status}</span>
+                    <p className="text-slate-500 text-[11px]">Order recorded on {new Date(order.createdAt).toLocaleString('en-IN')}</p>
                   </div>
                 </div>
-              ))}
+              )}
             </div>
           </div>
         </div>
@@ -306,7 +361,7 @@ const OrderDetailPage = ({ orderId, onBack, onTrack }) => {
               <div className="flex justify-between py-1 text-slate-600">
                 <span>Produce Net Subtotal:</span>
                 <span className="font-bold text-slate-800">
-                  ₹{Number(order.subtotal || breakdown.subtotal || 0).toLocaleString('en-IN')}
+                  ₹{Number(order.subtotal ?? breakdown.productSubtotal ?? breakdown.subtotal ?? order.agreedPriceTotal ?? 0).toLocaleString('en-IN')}
                 </span>
               </div>
               <div className="flex justify-between py-1 text-slate-600">

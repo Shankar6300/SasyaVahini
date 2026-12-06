@@ -63,7 +63,7 @@ const MILESTONE_STYLES = {
 /**
  * DirectOrderDeliveryView — Version 2 Phase 5 Dedicated Buyer Delivery, Tracking, OTP & Settlement Workspace
  */
-export default function DirectOrderDeliveryView({ orderId, onBack }) {
+export default function DirectOrderDeliveryView({ orderId, onBack, backLabel = 'Back to Orders' }) {
   const toast = useToast();
   const [delivery, setDelivery] = useState(null);
   const [tracking, setTracking] = useState(null);
@@ -155,7 +155,7 @@ export default function DirectOrderDeliveryView({ orderId, onBack }) {
             onClick={onBack}
             className="px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-700"
           >
-            Back to Orders
+            {backLabel}
           </button>
         </div>
       </div>
@@ -178,7 +178,7 @@ export default function DirectOrderDeliveryView({ orderId, onBack }) {
           onClick={onBack}
           className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 hover:text-slate-900"
         >
-          <ArrowLeft size={15} /> Back to Orders
+          <ArrowLeft size={15} /> {backLabel}
         </button>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -192,7 +192,7 @@ export default function DirectOrderDeliveryView({ orderId, onBack }) {
             <span>Refresh Tracking</span>
           </button>
 
-          {!activeDeliveryIssue && !['CANCELLED'].includes(delivery.status) && (
+          {!activeDeliveryIssue && !['CANCELLED'].includes(delivery.status) && delivery.orderSource !== 'ORDER' && (
             <button
               type="button"
               onClick={() => setShowIssueModal(true)}

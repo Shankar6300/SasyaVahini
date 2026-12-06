@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -14,11 +14,18 @@ import {
   CheckCircle2,
   Loader2,
   ArrowRight,
+  Plus,
+  ExternalLink,
 } from 'lucide-react';
 import directOrderApi from '@/services/directOrderApi';
 import marketplaceApi from '@/services/marketplaceApi';
 import { buyerApi } from '@/services/buyerApi';
 import { useToast } from '@/components/Toast';
+import AddressModal from '@/components/buyer/AddressModal';
+
+const LOT_SIZE_KG = 10;
+const MIN_LOTS = 1;
+const MIN_ORDER_KG = LOT_SIZE_KG * MIN_LOTS;
 
 function generateIdempotencyKey(prefix = 'v2req') {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -70,6 +77,41 @@ export default function RequestOrderModal({
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
   const [createdOrder, setCreatedOrder] = useState(null);
+  const [isAddAddressOpen, setIsAddAddressOpen] = useState(false);
+  const [savingAddress, setSavingAddress] = useState(false);
+  const [addressModalError, setAddressModalError] = useState('');
+  const skipNextSubmitRef = useRef(false);
+
+  const loadSavedAddresses = useCallback(async (selectAddressId = '') => {
+    setLoadingAddresses(true);
+    try {
+      const addrList = await buyerApi.getAddresses();
+      const list = Array.isArray(addrList) ? addrList : [];
+      setAddresses(list);
+      let storedAddrId = '';
+      try {
+        const saved = JSON.parse(localStorage.getItem('sasyavahini_buyer_delivery_location') || 'null');
+        storedAddrId = saved?.addressId || '';
+      } catch {
+        storedAddrId = '';
+      }
+      const preferred =
+        (selectAddressId && list.find((a) => a.id === selectAddressId)) ||
+        list.find((a) => a.id === storedAddrId) ||
+        list.find((a) => a.isDefault) ||
+        list[0];
+      if (preferred?.id) {
+        setDeliveryAddressId(preferred.id);
+      } else {
+        setDeliveryAddressId('');
+      }
+      return list;
+    } catch {
+      return [];
+    } finally {
+      setLoadingAddresses(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!isOpen || !product?.id) return;
@@ -79,10 +121,15 @@ export default function RequestOrderModal({
     setCreatedOrder(null);
     setIdempotencyKey(generateIdempotencyKey());
 
+    const avail = Number(product.availableQtyKg || product.totalQuantityKg || 50);
     const defaultQty =
       initialQuantity && Number(initialQuantity) > 0
         ? String(initialQuantity)
-        : String(Math.min(100, Number(product.availableQtyKg || product.totalQuantityKg || 50)));
+        : String(
+            avail >= MIN_ORDER_KG
+              ? Math.min(100, Math.max(MIN_ORDER_KG, Math.floor(avail / LOT_SIZE_KG) * LOT_SIZE_KG))
+              : avail,
+          );
     setQuantity(defaultQty);
     setPreferredGrade(initialGrade || product.assumedGrade || product.qualityGrade || 'GRADE_A');
     setListing(product);
@@ -111,34 +158,29 @@ export default function RequestOrderModal({
       });
 
     // Load buyer saved addresses
-    setLoadingAddresses(true);
-    buyerApi
-      .getAddresses()
-      .then((addrList) => {
-        if (!active) return;
-        const list = Array.isArray(addrList) ? addrList : [];
-        setAddresses(list);
-        let storedAddrId = '';
-        try {
-          const saved = JSON.parse(localStorage.getItem('sasyavahini_buyer_delivery_location') || 'null');
-          storedAddrId = saved?.addressId || '';
-        } catch {
-          storedAddrId = '';
-        }
-        const preferred = list.find((a) => a.id === storedAddrId) || list.find((a) => a.isDefault) || list[0];
-        if (preferred?.id) {
-          setDeliveryAddressId(preferred.id);
-        }
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (active) setLoadingAddresses(false);
-      });
+    loadSavedAddresses();
 
     return () => {
       active = false;
     };
-  }, [isOpen, product, initialQuantity, initialGrade]);
+  }, [isOpen, product, initialQuantity, initialGrade, loadSavedAddresses]);
+
+  const handleInstantAddressCreate = async (addressPayload) => {
+    setSavingAddress(true);
+    setAddressModalError('');
+    try {
+      const created = await buyerApi.createAddress(addressPayload);
+      await loadSavedAddresses(created?.id || '');
+      setIsAddAddressOpen(false);
+      toast?.success?.('Address saved to Saved Addresses and selected.');
+    } catch (err) {
+      const msg = err?.response?.data?.error?.message || err?.message || 'Failed to save address.';
+      setAddressModalError(msg);
+      toast?.error?.(msg);
+    } finally {
+      setSavingAddress(false);
+    }
+  };
 
   const tierPrices = useMemo(() => getTierPrices(listing), [listing]);
   const availableQty = useMemo(() => {
@@ -158,10 +200,22 @@ export default function RequestOrderModal({
   const selectedUnitPrice = tierPrices[preferredGrade];
 
   const qtyNum = Number(quantity);
+  const minQtyAllowed = availableQty >= MIN_ORDER_KG ? MIN_ORDER_KG : 1;
+  const isQtyBelowMin = quantity === '' || !Number.isFinite(qtyNum) || qtyNum < minQtyAllowed;
+  const maxLots = Math.floor(availableQty / LOT_SIZE_KG);
+  const currentLots = Number.isFinite(qtyNum) && qtyNum > 0 ? qtyNum / LOT_SIZE_KG : 0;
+  const isWholeLot = Number.isFinite(qtyNum) && qtyNum >= MIN_ORDER_KG && qtyNum % LOT_SIZE_KG === 0;
   const estimatedProduceAmount =
     Number.isFinite(qtyNum) && qtyNum > 0 && selectedUnitPrice != null
       ? Math.round((qtyNum * selectedUnitPrice + Number.EPSILON) * 100) / 100
       : null;
+
+  const adjustLots = (deltaLots) => {
+    const baseLots = Number.isFinite(qtyNum) && qtyNum > 0 ? Math.round(qtyNum / LOT_SIZE_KG) : MIN_LOTS;
+    const nextLots = Math.max(MIN_LOTS, Math.min(Math.max(MIN_LOTS, maxLots), baseLots + deltaLots));
+    setQuantity(String(nextLots * LOT_SIZE_KG));
+    setFormError('');
+  };
 
   if (!isOpen || !product) return null;
 
@@ -171,6 +225,12 @@ export default function RequestOrderModal({
     }
     if (qtyNum > availableQty) {
       return `Requested quantity (${qtyNum} ${unit}) exceeds available stock (${availableQty} ${unit}).`;
+    }
+    if (availableQty >= MIN_ORDER_KG && qtyNum < MIN_ORDER_KG) {
+      return `Minimum order quantity is ${MIN_LOTS} lot (${MIN_ORDER_KG} ${unit}).`;
+    }
+    if (availableQty >= MIN_ORDER_KG && qtyNum % LOT_SIZE_KG !== 0) {
+      return `Please enter quantity in multiples of ${LOT_SIZE_KG} ${unit}.`;
     }
     if (selectedUnitPrice == null || selectedUnitPrice <= 0) {
       return `Selected grade (${preferredGrade.replace('GRADE_', 'Grade ')}) does not have an active price on this listing.`;
@@ -189,6 +249,10 @@ export default function RequestOrderModal({
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (skipNextSubmitRef.current) {
+      skipNextSubmitRef.current = false;
+      return;
+    }
     if (submitting) return;
 
     const err = validateForm();
@@ -395,23 +459,72 @@ export default function RequestOrderModal({
 
               <div className="grid sm:grid-cols-2 gap-4">
                 <div>
-                  <label htmlFor="v2-req-qty" className="block text-xs font-bold text-[#202820] mb-1">
-                    Required Quantity ({unit}) *
-                  </label>
-                  <input
-                    id="v2-req-qty"
-                    type="number"
-                    min="1"
-                    max={availableQty || undefined}
-                    step="any"
-                    value={quantity}
-                    onChange={(e) => setQuantity(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-[#DDE5DC] rounded-lg focus:outline-none focus:border-[#245C43]"
-                    required
-                  />
-                  <span className="text-[10px] text-[#68736B] mt-0.5 block">
-                    Maximum available right now: {availableQty} {unit}
-                  </span>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label htmlFor="v2-req-qty" className="block text-xs font-bold text-[#202820]">
+                      Required Quantity ({unit}) *
+                    </label>
+                    <span className="text-[10px] font-bold text-[#245C43] bg-[#E8F0E8] px-2 py-0.5 rounded-full border border-[#DDE5DC]">
+                      Min: 1 lot ({MIN_ORDER_KG} {unit})
+                    </span>
+                  </div>
+                  <div className="flex items-stretch gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => adjustLots(-1)}
+                      disabled={!Number.isFinite(qtyNum) || qtyNum <= minQtyAllowed}
+                      className="px-2.5 py-2 rounded-lg border border-[#DDE5DC] bg-[#F8FAF8] hover:bg-[#E8F0E8] disabled:opacity-40 text-xs font-bold text-[#245C43] flex-shrink-0 cursor-pointer"
+                      aria-label="Decrease by 1 lot (10 kg)"
+                      title="Decrease by 1 lot (10 kg)"
+                    >
+                      − 1 lot
+                    </button>
+                    <input
+                      id="v2-req-qty"
+                      type="number"
+                      min={minQtyAllowed}
+                      max={availableQty || undefined}
+                      step={LOT_SIZE_KG}
+                      value={quantity}
+                      onChange={(e) => {
+                        const nextVal = e.target.value;
+                        if (nextVal !== '' && Number(nextVal) < 0) return;
+                        setQuantity(nextVal);
+                      }}
+                      onBlur={() => {
+                        if (quantity === '' || !Number.isFinite(qtyNum) || qtyNum < minQtyAllowed) {
+                          setQuantity(String(minQtyAllowed));
+                        }
+                      }}
+                      className={`w-full min-w-0 px-3 py-2 text-sm font-semibold border rounded-lg focus:outline-none ${
+                        isQtyBelowMin
+                          ? 'border-red-400 focus:border-red-600'
+                          : 'border-[#DDE5DC] focus:border-[#245C43]'
+                      }`}
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => adjustLots(1)}
+                      disabled={availableQty < MIN_ORDER_KG || (Number.isFinite(qtyNum) && qtyNum + LOT_SIZE_KG > availableQty)}
+                      className="px-2.5 py-2 rounded-lg border border-[#DDE5DC] bg-[#F8FAF8] hover:bg-[#E8F0E8] disabled:opacity-40 text-xs font-bold text-[#245C43] flex-shrink-0 cursor-pointer"
+                      aria-label="Increase by 1 lot (10 kg)"
+                      title="Increase by 1 lot (10 kg)"
+                    >
+                      + 1 lot
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-[#68736B] mt-1">
+                    <span className={isQtyBelowMin ? 'text-red-700 font-semibold' : ''}>
+                      {isQtyBelowMin
+                        ? `Minimum order quantity is ${MIN_LOTS} lot (${minQtyAllowed} ${unit}).`
+                        : isWholeLot
+                          ? `${currentLots} ${currentLots === 1 ? 'lot' : 'lots'} (${qtyNum} ${unit})`
+                          : `Min: 1 lot (${MIN_ORDER_KG} ${unit})`}
+                    </span>
+                    <span>
+                      Max available: {availableQty} {unit} ({maxLots} lots)
+                    </span>
+                  </div>
                 </div>
 
                 <div>
@@ -438,26 +551,62 @@ export default function RequestOrderModal({
               </div>
 
               <div>
-                <label htmlFor="v2-req-address" className="block text-xs font-bold text-[#202820] mb-1">
-                  Preferred Delivery Address
-                </label>
-                <select
-                  id="v2-req-address"
-                  value={deliveryAddressId}
-                  onChange={(e) => setDeliveryAddressId(e.target.value)}
-                  disabled={loadingAddresses}
-                  className="w-full px-3 py-2 text-xs border border-[#DDE5DC] rounded-lg bg-white focus:outline-none focus:border-[#245C43]"
-                >
-                  {addresses.length === 0 ? (
-                    <option value="">Use Primary Buyer Profile Delivery Location</option>
-                  ) : (
-                    addresses.map((addr) => (
-                      <option key={addr.id} value={addr.id}>
-                        {addr.recipientName} — {addr.addressLine1}, {addr.city}, {addr.state} ({addr.postalCode})
-                      </option>
-                    ))
-                  )}
-                </select>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label htmlFor="v2-req-address" className="block text-xs font-bold text-[#202820]">
+                    Preferred Delivery Address
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose?.();
+                      navigate('/buyer/addresses');
+                    }}
+                    className="text-[11px] font-semibold text-[#245C43] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <span>Saved Addresses ({addresses.length})</span>
+                    <ExternalLink size={11} />
+                  </button>
+                </div>
+
+                <div className="flex items-stretch gap-2">
+                  <select
+                    id="v2-req-address"
+                    value={deliveryAddressId}
+                    onChange={(e) => setDeliveryAddressId(e.target.value)}
+                    disabled={loadingAddresses}
+                    className="flex-1 min-w-0 px-3 py-2 text-xs border border-[#DDE5DC] rounded-lg bg-white focus:outline-none focus:border-[#245C43]"
+                  >
+                    {loadingAddresses ? (
+                      <option value="">Loading saved addresses...</option>
+                    ) : addresses.length === 0 ? (
+                      <option value="">No saved addresses — click Add Address</option>
+                    ) : (
+                      addresses.map((addr) => (
+                        <option key={addr.id} value={addr.id}>
+                          [{addr.addressType || 'DELIVERY'}] {addr.recipientName} — {addr.addressLine1}
+                          {addr.locality ? `, ${addr.locality}` : ''}, {addr.city}, {addr.state} ({addr.postalCode})
+                          {addr.isDefault ? ' ★ Default' : ''}
+                        </option>
+                      ))
+                    )}
+                  </select>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddressModalError('');
+                      setIsAddAddressOpen(true);
+                    }}
+                    className="px-3 py-2 rounded-lg bg-[#E8F0E8] hover:bg-[#d7e6d7] border border-[#245C43]/30 text-[#245C43] text-xs font-bold inline-flex items-center gap-1.5 flex-shrink-0 transition-colors cursor-pointer"
+                  >
+                    <Plus size={14} />
+                    <span>Add Address</span>
+                  </button>
+                </div>
+
+                <p className="text-[10px] text-[#68736B] mt-1">
+                  All addresses from your Saved Addresses book appear here. Add a new address anytime without leaving this order request.
+                </p>
               </div>
 
               <div className="grid sm:grid-cols-2 gap-4">
@@ -542,7 +691,8 @@ export default function RequestOrderModal({
                 </span>
                 {selectedUnitPrice != null && qtyNum > 0 && (
                   <span className="block text-[10px] text-[#68736B]">
-                    {qtyNum} {unit} × ₹{selectedUnitPrice}/{unit}
+                    {qtyNum} {unit}
+                    {isWholeLot ? ` (${currentLots} ${currentLots === 1 ? 'lot' : 'lots'})` : ''} × ₹{selectedUnitPrice}/{unit}
                   </span>
                 )}
               </div>
@@ -563,7 +713,12 @@ export default function RequestOrderModal({
                 <Truck size={13} className="text-[#245C43]" />
                 Applies a 15-minute server-authoritative inventory lock
               </span>
-              <div className="flex items-center gap-2">
+              <div
+                className="flex items-center gap-2"
+                onMouseDownCapture={() => {
+                  skipNextSubmitRef.current = isQtyBelowMin;
+                }}
+              >
                 <button
                   type="button"
                   onClick={onClose}
@@ -573,8 +728,8 @@ export default function RequestOrderModal({
                 </button>
                 <button
                   type="submit"
-                  disabled={submitting}
-                  className="px-5 py-2.5 rounded-xl bg-[#245C43] hover:bg-[#173F30] disabled:opacity-60 text-white text-xs font-bold flex items-center gap-2 shadow-sm"
+                  disabled={submitting || isQtyBelowMin}
+                  className="px-5 py-2.5 rounded-xl bg-[#245C43] hover:bg-[#173F30] disabled:opacity-60 disabled:cursor-not-allowed text-white text-xs font-bold flex items-center gap-2 shadow-sm"
                 >
                   {submitting ? (
                     <>
@@ -596,8 +751,34 @@ export default function RequestOrderModal({
     </div>
   );
 
+  const fullContent = (
+    <>
+      {modalNode}
+      <AddressModal
+        isOpen={isAddAddressOpen}
+        onClose={() => setIsAddAddressOpen(false)}
+        onSubmit={handleInstantAddressCreate}
+        isSubmitting={savingAddress}
+        submitError={addressModalError}
+        zIndex={1400}
+      />
+    </>
+  );
+
   if (typeof document !== 'undefined' && document.body) {
-    return createPortal(modalNode, document.body);
+    return (
+      <>
+        {createPortal(modalNode, document.body)}
+        <AddressModal
+          isOpen={isAddAddressOpen}
+          onClose={() => setIsAddAddressOpen(false)}
+          onSubmit={handleInstantAddressCreate}
+          isSubmitting={savingAddress}
+          submitError={addressModalError}
+          zIndex={1400}
+        />
+      </>
+    );
   }
-  return modalNode;
+  return fullContent;
 }
