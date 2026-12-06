@@ -63,11 +63,11 @@ export default function App() {
         <Route path="/register"    element={<RegisterPage />} />
         <Route path="/unauthorized" element={<UnauthorizedPage />} />
 
-        {/* Protected AI Market Intelligence (Seller / FPO / Ops roles) */}
+        {/* Protected Market Intelligence */}
         <Route
           path="/market-intelligence"
           element={
-            <ProtectedRoute roles={['FARMER', 'ADMIN', 'FPO', 'LOGISTICS']}>
+            <ProtectedRoute roles={['FARMER', 'BUYER', 'ADMIN', 'FPO', 'LOGISTICS']}>
               <MarketIntelligencePage />
             </ProtectedRoute>
           }
