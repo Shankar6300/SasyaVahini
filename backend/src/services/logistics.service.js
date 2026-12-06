@@ -284,7 +284,7 @@ class LogisticsService {
     const toleranceKg = Math.max(feederKg, linehaulKg) * config.twoTier.kgTolerancePct;
     const mismatchKg = Math.abs(feederKg - linehaulKg);
     const status = mismatchKg <= toleranceKg && feederOtp && linehaulOtp ? 'COMPLETED' : 'DISPUTED';
-    const event = await prisma.transferEvent.create({
+      const event = await prisma.transferEvent.create({
       data: {
         transferPointId,
         shipmentId,
@@ -299,6 +299,39 @@ class LogisticsService {
         linehaulConfirmedAt: linehaulOtp ? new Date() : null,
       },
     });
+    if (status === 'DISPUTED' && shipmentId) {
+      try {
+        const shp = await prisma.shipment.findUnique({ where: { id: shipmentId } });
+        if (shp?.orderId) {
+          const ord = await prisma.order.findUnique({ where: { id: shp.orderId }, include: { payment: true } });
+          if (ord && !['SETTLED', 'CANCELLED', 'DISPUTED'].includes(ord.status)) {
+            await prisma.$transaction(async (tx) => {
+              await tx.order.update({ where: { id: ord.id }, data: { status: 'DISPUTED' } });
+              if (ord.payment) {
+                await tx.payment.update({ where: { orderId: ord.id }, data: { status: 'DISPUTED' } });
+              }
+              await tx.disputeTicket.create({
+                data: {
+                  ticketNumber: `TKT-LOG-${Date.now().toString().slice(-6)}`,
+                  orderId: ord.id,
+                  orderNumber: ord.orderNumber,
+                  ticketOrigin: 'LOGISTICS_HANDOVER_MISMATCH',
+                  raisedByRole: 'LOGISTICS',
+                  disputeReason: 'HANDOVER_WEIGHT_MISMATCH',
+                  disputeDescription: `Transfer mismatch: Feeder ${feederKg} kg vs Linehaul ${linehaulKg} kg (Tolerance ${toleranceKg} kg).`,
+                  logisticsTelemetry: { transferEventId: event.id, feederKg, linehaulKg, toleranceKg, mismatchKg },
+                  escrowStatus: 'DISPUTED',
+                  escrowDepositRef: ord.payment?.providerRef || null,
+                  status: 'OPEN',
+                },
+              });
+            });
+          }
+        }
+      } catch (syncErr) {
+        logger.warn('Transfer dispute Admin ticket sync skipped', { error: syncErr.message });
+      }
+    }
     logisticsEvents.emit(status === 'DISPUTED' ? 'logistics.transfer.dispute' : 'logistics.transfer.completed', {
       transferEventId: event.id,
       shipmentId,

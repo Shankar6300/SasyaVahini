@@ -586,50 +586,157 @@ const getEarnings = async (req, res, next) => {
   try {
     const farmer = await getFarmerProfileOrThrow(req.user.id);
 
-    const soldListings = await prisma.produceListing.findMany({
-      where: { farmerId: farmer.id, status: 'SOLD' },
-      orderBy: { updatedAt: 'desc' }
+    const allocItems = await prisma.allocationItem.findMany({
+      where: { farmerId: farmer.id },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        listing: true,
+        proposal: {
+          include: {
+            reservation: {
+              include: {
+                order: { include: { payment: true } },
+              },
+            },
+          },
+        },
+      },
     });
 
-    const reservedListings = await prisma.produceListing.findMany({
-      where: { farmerId: farmer.id, status: 'RESERVED' },
-      orderBy: { updatedAt: 'desc' }
+    const orderItems = allocItems.filter((it) => it.proposal?.reservation?.order);
+    const linkedListingIds = new Set(orderItems.map((it) => it.listingId));
+    const orderIds = orderItems.map((it) => it.proposal.reservation.order.id);
+    const orderNumbers = orderItems.map((it) => it.proposal.reservation.order.orderNumber).filter(Boolean);
+
+    const disputeTickets =
+      orderIds.length || orderNumbers.length
+        ? await prisma.disputeTicket.findMany({
+            where: {
+              OR: [
+                ...(orderIds.length ? [{ orderId: { in: orderIds } }] : []),
+                ...(orderNumbers.length ? [{ orderNumber: { in: orderNumbers } }] : []),
+              ],
+            },
+            orderBy: { updatedAt: 'desc' },
+          })
+        : [];
+    const ticketByOrder = new Map();
+    disputeTickets.forEach((t) => {
+      if (t.orderId && !ticketByOrder.has(t.orderId)) ticketByOrder.set(t.orderId, t);
+      if (t.orderNumber && !ticketByOrder.has(t.orderNumber)) ticketByOrder.set(t.orderNumber, t);
     });
 
-    const completedEarnings = soldListings.reduce((sum, l) => sum + (l.totalQuantityKg * l.askingPricePerKg), 0);
-    const pendingEscrow = reservedListings.reduce((sum, l) => sum + (l.totalQuantityKg * l.askingPricePerKg), 0);
+    const settlements = [];
+    let completedEarnings = 0;
+    let pendingEscrow = 0;
+    let completedOrdersCount = 0;
+    let pendingOrdersCount = 0;
+
+    for (const item of orderItems) {
+      const ord = item.proposal.reservation.order;
+      const ticket = ticketByOrder.get(ord.id) || ticketByOrder.get(ord.orderNumber) || null;
+      const grossAmount = Number(item.allocatedQtyKg) * Number(item.proposedPricePerKg);
+      const escrowState = ticket?.escrowStatus || ord.payment?.status || 'ESCROW_HELD';
+      const splitBuyerPct = ticket?.splitBuyerPercent != null ? Number(ticket.splitBuyerPercent) : 0;
+
+      let netPayout = grossAmount;
+      let statusLabel = 'ESCROW_HELD';
+      let settledDate = 'Awaiting Delivery Verification';
+
+      if (ord.status === 'DISPUTED' || escrowState === 'DISPUTED') {
+        statusLabel = 'DISPUTED';
+        pendingEscrow += grossAmount;
+        pendingOrdersCount += 1;
+        settledDate = `Dispute Open (${ticket?.disputeReason || 'Under Admin Review'})`;
+      } else if (ord.status === 'CANCELLED' || escrowState === 'REFUNDED') {
+        statusLabel = 'REFUNDED';
+        netPayout = 0;
+        settledDate = ticket?.arbitrationRemarks || 'Refunded to Buyer';
+      } else if (ord.status === 'SETTLED' || escrowState === 'RELEASED') {
+        statusLabel = 'SETTLED';
+        if (ticket?.arbitrationVerdict === 'SPLIT_SETTLEMENT' && splitBuyerPct > 0) {
+          netPayout = Math.round(grossAmount * ((100 - splitBuyerPct) / 100) * 100) / 100;
+        }
+        completedEarnings += netPayout;
+        completedOrdersCount += 1;
+        settledDate = (ord.payment?.releasedAt || ord.updatedAt).toISOString().split('T')[0];
+      } else {
+        pendingEscrow += grossAmount;
+        pendingOrdersCount += 1;
+      }
+
+      settlements.push({
+        id: `ord-${ord.id}-${item.id}`,
+        orderNumber: ord.orderNumber,
+        cropName: item.listing?.cropName || 'Produce',
+        quantityKg: Number(item.allocatedQtyKg),
+        ratePerKg: Number(item.proposedPricePerKg),
+        grossAmount,
+        platformFee: 0,
+        netPayout,
+        status: statusLabel,
+        settledDate,
+        arbitrationVerdict: ticket?.arbitrationVerdict || null,
+        arbitrationRemarks: ticket?.arbitrationRemarks || null,
+      });
+    }
+
+    // Fallback for standalone RESERVED/SOLD listings not attached to an Order
+    const [soldListings, reservedListings] = await Promise.all([
+      prisma.produceListing.findMany({
+        where: { farmerId: farmer.id, status: 'SOLD' },
+        orderBy: { updatedAt: 'desc' },
+      }),
+      prisma.produceListing.findMany({
+        where: { farmerId: farmer.id, status: 'RESERVED' },
+        orderBy: { updatedAt: 'desc' },
+      }),
+    ]);
+
+    for (const l of soldListings) {
+      if (linkedListingIds.has(l.id)) continue;
+      const amt = l.totalQuantityKg * l.askingPricePerKg;
+      completedEarnings += amt;
+      completedOrdersCount += 1;
+      settlements.push({
+        id: `set-${l.id}`,
+        orderNumber: `ORD-${l.id.slice(0, 8).toUpperCase()}`,
+        cropName: l.cropName,
+        quantityKg: l.totalQuantityKg,
+        ratePerKg: l.askingPricePerKg,
+        grossAmount: amt,
+        platformFee: 0,
+        netPayout: amt,
+        status: 'SETTLED',
+        settledDate: l.updatedAt.toISOString().split('T')[0],
+      });
+    }
+
+    for (const l of reservedListings) {
+      if (linkedListingIds.has(l.id)) continue;
+      const amt = l.totalQuantityKg * l.askingPricePerKg;
+      pendingEscrow += amt;
+      pendingOrdersCount += 1;
+      settlements.push({
+        id: `esc-${l.id}`,
+        orderNumber: `ORD-${l.id.slice(0, 8).toUpperCase()}`,
+        cropName: l.cropName,
+        quantityKg: l.totalQuantityKg,
+        ratePerKg: l.askingPricePerKg,
+        grossAmount: amt,
+        platformFee: 0,
+        netPayout: amt,
+        status: 'ESCROW_HELD',
+        settledDate: 'Awaiting Delivery Verification',
+      });
+    }
 
     return sendSuccess(res, {
       totalCompletedEarnings: completedEarnings,
       pendingEscrow,
-      completedOrdersCount: soldListings.length,
-      pendingOrdersCount: reservedListings.length,
-      settlements: [
-        ...soldListings.map(l => ({
-          id: `set-${l.id}`,
-          orderNumber: `ORD-${l.id.slice(0, 8).toUpperCase()}`,
-          cropName: l.cropName,
-          quantityKg: l.totalQuantityKg,
-          ratePerKg: l.askingPricePerKg,
-          grossAmount: l.totalQuantityKg * l.askingPricePerKg,
-          platformFee: 0,
-          netPayout: l.totalQuantityKg * l.askingPricePerKg,
-          status: 'SETTLED',
-          settledDate: l.updatedAt.toISOString().split('T')[0]
-        })),
-        ...reservedListings.map(l => ({
-          id: `esc-${l.id}`,
-          orderNumber: `ORD-${l.id.slice(0, 8).toUpperCase()}`,
-          cropName: l.cropName,
-          quantityKg: l.totalQuantityKg,
-          ratePerKg: l.askingPricePerKg,
-          grossAmount: l.totalQuantityKg * l.askingPricePerKg,
-          platformFee: 0,
-          netPayout: l.totalQuantityKg * l.askingPricePerKg,
-          status: 'ESCROW_HELD',
-          settledDate: 'Awaiting Delivery Verification'
-        }))
-      ]
+      completedOrdersCount,
+      pendingOrdersCount,
+      settlements,
     });
   } catch (err) {
     next(err);

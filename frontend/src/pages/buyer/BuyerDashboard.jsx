@@ -13,6 +13,7 @@ import RoleBadge from '@/components/RoleBadge';
 import MarketIntelligenceWidget from '@/components/ml/MarketIntelligenceWidget';
 import BuyerMarketplaceIntelligence from '@/components/buyer/BuyerMarketplaceIntelligence';
 import marketplaceApi from '@/services/marketplaceApi';
+import buyerApi, { getBuyerCart, saveBuyerCart, addLotToBuyerCart } from '@/services/buyerApi';
 import BuyerProfilePage from './BuyerProfilePage';
 import BuyerAddressesPage from './BuyerAddressesPage';
 import BuyerSettingsPage from './BuyerSettingsPage';
@@ -25,86 +26,6 @@ import { useCompare } from '@/context/CompareContext';
 import '@/styles/buyer-auth.css';
 import '@/styles/marketplace.css';
 
-/* ── Fallback demo produce lots seeded in database ───────────────────────── */
-const DEMO_PRODUCE_FALLBACK = [
-  {
-    id: 'seed-listing-tomato-001',
-    cropName: 'Tomato',
-    category: 'Vegetables',
-    qualityGrade: 'GRADE_A',
-    askingPricePerKg: 24,
-    minPricePerKg: 18,
-    totalQuantityKg: 2000,
-    availableQtyKg: 2000,
-    state: 'Maharashtra',
-    district: 'Pune',
-    village: 'Manchar',
-    harvestDate: '2026-11-01',
-    description: 'Fresh Grade A vine-ripened tomatoes directly from farm cluster.',
-    farmer: { name: 'Ramesh Kulkarni', district: 'Pune', aadhaarVerified: true },
-    fpo: { name: 'Pune Sahakari Krishi FPO', district: 'Pune' },
-    mandiBenchmark: 28,
-    savingsPercent: 14.3,
-  },
-  {
-    id: 'seed-listing-onion-001',
-    cropName: 'Onion',
-    category: 'Vegetables',
-    qualityGrade: 'GRADE_A',
-    askingPricePerKg: 20,
-    minPricePerKg: 16,
-    totalQuantityKg: 100,
-    availableQtyKg: 100,
-    state: 'Maharashtra',
-    district: 'Pune',
-    village: 'Manchar',
-    harvestDate: '2026-11-02',
-    description: 'Medium-sized dry red onions, optimal for bulk storage.',
-    farmer: { name: 'Ramesh Kulkarni', district: 'Pune', aadhaarVerified: true },
-    fpo: { name: 'Pune Sahakari Krishi FPO', district: 'Pune' },
-    mandiBenchmark: 24,
-    savingsPercent: 16.7,
-  },
-  {
-    id: 'seed-listing-onion-002',
-    cropName: 'Onion (Lot B)',
-    category: 'Vegetables',
-    qualityGrade: 'GRADE_A',
-    askingPricePerKg: 25,
-    minPricePerKg: 20,
-    totalQuantityKg: 200,
-    availableQtyKg: 200,
-    state: 'Maharashtra',
-    district: 'Pune',
-    village: 'Manchar',
-    harvestDate: '2026-11-02',
-    description: 'Export-grade cured red onions, FPO pooled aggregation lot.',
-    farmer: { name: 'Manchar Farmer Collective', district: 'Pune', aadhaarVerified: true },
-    fpo: { name: 'Pune Sahakari Krishi FPO', district: 'Pune' },
-    mandiBenchmark: 29,
-    savingsPercent: 13.8,
-  },
-  {
-    id: 'demo-wheat-001',
-    cropName: 'Sharbati Wheat',
-    category: 'Grains',
-    qualityGrade: 'ORGANIC_PREMIUM',
-    askingPricePerKg: 34,
-    minPricePerKg: 30,
-    totalQuantityKg: 5000,
-    availableQtyKg: 5000,
-    state: 'Madhya Pradesh',
-    district: 'Sehore',
-    village: 'Ashta',
-    harvestDate: '2026-10-25',
-    description: 'Certified organic golden grain wheat, 100% pesticide-free.',
-    farmer: { name: 'Devendra Patel', district: 'Sehore', aadhaarVerified: true },
-    fpo: { name: 'Narmada Valley Farmers Producer Co.', district: 'Sehore' },
-    mandiBenchmark: 40,
-    savingsPercent: 15.0,
-  },
-];
-
 export default function BuyerDashboard() {
   const { user } = useAuth();
   const { count: compareCount } = useCompare();
@@ -114,11 +35,21 @@ export default function BuyerDashboard() {
   // Active sub-tab state
   const [activeTab, setActiveTab] = useState('OVERVIEW');
   const [produceListings, setProduceListings] = useState([]);
-  const [loadingProduce, setLoadingProduce] = useState(false);
+  const [orders, setOrders] = useState([]);
+  const [cartItems, setCartItems] = useState(() => getBuyerCart());
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('ALL');
-  const [cartItems, setCartItems] = useState([]);
   const [notification, setNotification] = useState(null);
+  const [errorBanner, setErrorBanner] = useState(null);
+  const [checkoutSubmitting, setCheckoutSubmitting] = useState(false);
+  const [deliveryAddressInput, setDeliveryAddressInput] = useState('');
+  const [disputeModalOrder, setDisputeModalOrder] = useState(null);
+  const [disputeForm, setDisputeForm] = useState({
+    disputeReason: 'WEIGHT_SHORTAGE',
+    deliveredWeightKg: '',
+    reportedGrade: 'GRADE_B',
+    disputeDescription: '',
+  });
+  const [disputeSubmitting, setDisputeSubmitting] = useState(false);
 
   // Sync tab with URL
   useEffect(() => {
@@ -136,56 +67,120 @@ export default function BuyerDashboard() {
     else setActiveTab('OVERVIEW');
   }, [location.pathname]);
 
-  // Load live produce from backend marketplace API
-  const loadProduce = async () => {
+  useEffect(() => {
+    if (activeTab === 'OVERVIEW' || activeTab === 'ORDERS') {
+      loadDashboardData();
+    }
+  }, [activeTab]);
+
+  // Load live produce and live orders from PostgreSQL
+  const loadDashboardData = async () => {
     try {
-      setLoadingProduce(true);
-      const res = await marketplaceApi.getProduceListings();
-      if (res && res.length > 0) {
-        setProduceListings(res);
-      } else {
-        setProduceListings(DEMO_PRODUCE_FALLBACK);
-      }
+      const [prodRes, ordRes] = await Promise.all([
+        marketplaceApi.getProduceListings(),
+        buyerApi.getOrders().catch(() => []),
+      ]);
+      setProduceListings(Array.isArray(prodRes) ? prodRes : []);
+      setOrders(Array.isArray(ordRes) ? ordRes : []);
     } catch {
-      setProduceListings(DEMO_PRODUCE_FALLBACK);
-    } finally {
-      setLoadingProduce(false);
+      setProduceListings([]);
     }
   };
 
   useEffect(() => {
-    loadProduce();
+    loadDashboardData();
+    const syncCart = () => setCartItems(getBuyerCart());
+    window.addEventListener('sv:cart-updated', syncCart);
+    return () => window.removeEventListener('sv:cart-updated', syncCart);
   }, []);
 
-  // Filter produce
-  const filteredProduce = produceListings.filter((item) => {
-    const matchesSearch =
-      item.cropName?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.district?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.category?.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesCategory =
-      selectedCategory === 'ALL' || item.category?.toUpperCase() === selectedCategory;
-    return matchesSearch && matchesCategory;
-  });
+  const showToast = (msg, isErr = false) => {
+    if (isErr) {
+      setErrorBanner(msg);
+      setTimeout(() => setErrorBanner(null), 5000);
+    } else {
+      setNotification(msg);
+      setTimeout(() => setNotification(null), 4000);
+    }
+  };
 
   const handleAddToCart = (produce) => {
-    setCartItems((prev) => {
-      const exists = prev.find((item) => item.id === produce.id);
-      if (exists) {
-        return prev.map((item) =>
-          item.id === produce.id ? { ...item, orderQtyKg: item.orderQtyKg + 50 } : item
-        );
-      }
-      return [...prev, { ...produce, orderQtyKg: 100 }];
-    });
-    setNotification(`Added 100 kg of ${produce.cropName} to order cart!`);
-    setTimeout(() => setNotification(null), 3500);
+    const updated = addLotToBuyerCart(produce, Math.min(Number(produce.availableQtyKg ?? produce.totalQuantityKg ?? 100), 100));
+    setCartItems(updated);
+    showToast(`Added ${produce.cropName} to order cart!`);
+  };
+
+  const handleCheckoutSubmit = async () => {
+    if (cartItems.length === 0 || checkoutSubmitting) return;
+    try {
+      setCheckoutSubmitting(true);
+      const res = await buyerApi.checkoutOrder({
+        items: cartItems.map((it) => ({
+          listingId: it.id,
+          quantityKg: Number(it.orderQtyKg || 100),
+        })),
+        deliveryAddress: deliveryAddressInput.trim() || undefined,
+      });
+      saveBuyerCart([]);
+      setCartItems([]);
+      setDeliveryAddressInput('');
+      await loadDashboardData();
+      showToast(res?.message || 'Procurement order placed & escrow funded!');
+      setActiveTab('ORDERS');
+      navigate('/buyer/orders');
+    } catch (err) {
+      showToast(err.message || 'Checkout failed. Check stock availability.', true);
+    } finally {
+      setCheckoutSubmitting(false);
+    }
+  };
+
+  const handleConfirmDelivery = async (orderId) => {
+    try {
+      const res = await buyerApi.confirmDelivery(orderId);
+      await loadDashboardData();
+      showToast(res?.message || 'Delivery confirmed & escrow released to seller.');
+    } catch (err) {
+      showToast(err.message || 'Could not confirm delivery.', true);
+    }
+  };
+
+  const handleRaiseDisputeSubmit = async (e) => {
+    e.preventDefault();
+    if (!disputeModalOrder || disputeSubmitting) return;
+    try {
+      setDisputeSubmitting(true);
+      const res = await buyerApi.raiseDispute(disputeModalOrder.id, {
+        disputeReason: disputeForm.disputeReason,
+        disputeDescription: disputeForm.disputeDescription,
+        deliveredWeightKg: disputeForm.deliveredWeightKg ? Number(disputeForm.deliveredWeightKg) : undefined,
+        reportedGrade: disputeForm.reportedGrade || undefined,
+      });
+      setDisputeModalOrder(null);
+      setDisputeForm({
+        disputeReason: 'WEIGHT_SHORTAGE',
+        deliveredWeightKg: '',
+        reportedGrade: 'GRADE_B',
+        disputeDescription: '',
+      });
+      await loadDashboardData();
+      showToast(res?.message || 'Dispute raised and sent to Admin Escrow Resolution.');
+    } catch (err) {
+      showToast(err.message || 'Failed to submit dispute.', true);
+    } finally {
+      setDisputeSubmitting(false);
+    }
   };
 
   const cartTotalAmount = cartItems.reduce(
-    (sum, item) => sum + item.askingPricePerKg * item.orderQtyKg,
+    (sum, item) => sum + Number(item.askingPricePerKg || 0) * Number(item.orderQtyKg || 0),
     0
   );
+  const totalAvailableProduceKg = produceListings.reduce(
+    (sum, p) => sum + Number(p.availableQtyKg ?? p.totalQuantityKg ?? 0),
+    0
+  );
+  const activeOrdersCount = orders.filter((o) => !['SETTLED', 'CANCELLED'].includes(o.status)).length;
 
   return (
     <div className="buyer-dashboard-layout">
@@ -196,8 +191,20 @@ export default function BuyerDashboard() {
           <p className="buyer-sidebar-name">{user?.name || 'Verified Buyer'}</p>
           <div className="buyer-sidebar-role flex items-center gap-2 mt-2">
             <RoleBadge role="BUYER" />
-            <span className="text-[11px] font-semibold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full border border-emerald-300">
-              Direct Access
+            <span
+              className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${
+                user?.status === 'ACTIVE'
+                  ? 'text-emerald-800 bg-emerald-100 border-emerald-300'
+                  : user?.status === 'SUSPENDED'
+                  ? 'text-rose-800 bg-rose-100 border-rose-300'
+                  : 'text-amber-800 bg-amber-100 border-amber-300'
+              }`}
+            >
+              {user?.status === 'ACTIVE'
+                ? 'KYC Verified'
+                : user?.status === 'SUSPENDED'
+                ? 'Suspended'
+                : 'Pending KYC'}
             </span>
           </div>
         </div>
@@ -294,11 +301,16 @@ export default function BuyerDashboard() {
 
       {/* ── Main Content Area ────────────────────────────────────────── */}
       <main className="buyer-main-content">
-        {/* Floating Notification */}
+        {/* Floating Notifications */}
         {notification && (
           <div className="buyer-alert buyer-alert-success buyer-animate-in mb-4" style={{ position: 'sticky', top: 10, zIndex: 50, boxShadow: '0 4px 14px rgba(0,0,0,0.1)' }}>
             <CheckCircle size={18} className="buyer-alert-icon" />
             <span>{notification}</span>
+          </div>
+        )}
+        {errorBanner && (
+          <div className="buyer-alert buyer-alert-error buyer-animate-in mb-4" style={{ position: 'sticky', top: 10, zIndex: 50, boxShadow: '0 4px 14px rgba(0,0,0,0.1)' }}>
+            <span>{errorBanner}</span>
           </div>
         )}
 
@@ -473,8 +485,8 @@ export default function BuyerDashboard() {
                     <Package size={18} />
                   </div>
                 </div>
-                <p className="buyer-stat-card-value">1</p>
-                <p className="buyer-stat-card-change text-emerald-700 font-medium">In Transit via Two-Tier Logistics</p>
+                <p className="buyer-stat-card-value">{activeOrdersCount}</p>
+                <p className="buyer-stat-card-change text-emerald-700 font-medium">{orders.length} total buyer orders</p>
               </div>
 
               <div className="buyer-stat-card">
@@ -484,8 +496,8 @@ export default function BuyerDashboard() {
                     <TrendingUp size={18} />
                   </div>
                 </div>
-                <p className="buyer-stat-card-value">7,300 kg</p>
-                <p className="buyer-stat-card-change">Across 4 verified FPO lots</p>
+                <p className="buyer-stat-card-value">{totalAvailableProduceKg.toLocaleString('en-IN')} kg</p>
+                <p className="buyer-stat-card-change">Across {produceListings.length} live verified lots</p>
               </div>
 
               <div className="buyer-stat-card">
@@ -542,6 +554,11 @@ export default function BuyerDashboard() {
                   </button>
                 </div>
                 <div className="buyer-content-card-body">
+                  {produceListings.length === 0 ? (
+                    <div className="py-6 text-center text-xs text-slate-500">
+                      No active farmer produce lots in PostgreSQL yet.
+                    </div>
+                  ) : (
                   <div className="flex flex-col gap-3">
                     {produceListings.slice(0, 3).map((lot) => (
                       <div
@@ -560,8 +577,8 @@ export default function BuyerDashboard() {
                           </p>
                           <div className="mt-1 flex items-center gap-2">
                             <span className="text-sm font-black text-[#245C43]">₹{lot.askingPricePerKg}/kg</span>
-                            <span className="text-[11px] font-bold text-amber-700 bg-amber-50 px-1.5 py-0.2 rounded border border-amber-200">
-                              ~14% below APMC Mandi Rate
+                            <span className="text-[11px] font-bold text-slate-600">
+                              {(lot.availableQtyKg ?? lot.totalQuantityKg)?.toLocaleString('en-IN')} kg avail
                             </span>
                           </div>
                         </div>
@@ -584,6 +601,7 @@ export default function BuyerDashboard() {
                       </div>
                     ))}
                   </div>
+                  )}
                 </div>
               </div>
 
@@ -756,7 +774,7 @@ export default function BuyerDashboard() {
         )}
 
         {/* ══════════════════════════════════════════════════════════════
-            TAB 4: PROCUREMENT CART & CHECKOUT PREVIEW
+            TAB 4: PROCUREMENT CART & LIVE ESCROW CHECKOUT
             ══════════════════════════════════════════════════════════════ */}
         {activeTab === 'CART' && (
           <div className="buyer-animate-in">
@@ -768,7 +786,7 @@ export default function BuyerDashboard() {
                   Browse fresh farmer-aggregated lots from the marketplace and add them to your bulk order.
                 </p>
                 <button
-                  onClick={() => setActiveTab('MARKETPLACE')}
+                  onClick={() => { setActiveTab('MARKETPLACE'); navigate('/buyer/marketplace'); }}
                   className="buyer-btn buyer-btn-primary"
                 >
                   Browse Marketplace Lots
@@ -781,23 +799,40 @@ export default function BuyerDashboard() {
                     <h3 className="font-bold text-base text-slate-800 mb-3">Selected Farm Produce Batches</h3>
                     <div className="divide-y divide-slate-100">
                       {cartItems.map((item) => (
-                        <div key={item.id} className="py-3 flex items-center justify-between">
+                        <div key={item.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
                           <div>
                             <p className="font-bold text-slate-800">{item.cropName}</p>
                             <p className="text-xs text-slate-500">
-                              📍 {item.district} · Grade: {item.qualityGrade} · Lot ID: {item.id}
+                              📍 {item.district} · Grade: {item.qualityGrade} · Available: {item.availableQtyKg ?? item.totalQuantityKg} kg
                             </p>
                             <span className="text-xs font-semibold text-emerald-700">
                               ₹{item.askingPricePerKg} / kg
                             </span>
                           </div>
-                          <div className="flex items-center gap-4">
-                            <span className="text-xs font-bold text-slate-700">{item.orderQtyKg} kg</span>
+                          <div className="flex items-center gap-3">
+                            <input
+                              type="number"
+                              min={1}
+                              max={Number(item.availableQtyKg ?? item.totalQuantityKg ?? 10000)}
+                              value={item.orderQtyKg}
+                              onChange={(e) => {
+                                const val = Math.max(1, Number(e.target.value));
+                                const next = cartItems.map((c) => (c.id === item.id ? { ...c, orderQtyKg: val } : c));
+                                saveBuyerCart(next);
+                                setCartItems(next);
+                              }}
+                              className="w-20 px-2 py-1 text-xs font-bold border border-slate-300 rounded"
+                            />
+                            <span className="text-xs font-semibold text-slate-600">kg</span>
                             <span className="text-sm font-black text-slate-800">
-                              ₹{(item.askingPricePerKg * item.orderQtyKg).toLocaleString()}
+                              ₹{(Number(item.askingPricePerKg) * Number(item.orderQtyKg)).toLocaleString('en-IN')}
                             </span>
                             <button
-                              onClick={() => setCartItems((prev) => prev.filter((i) => i.id !== item.id))}
+                              onClick={() => {
+                                const next = cartItems.filter((i) => i.id !== item.id);
+                                saveBuyerCart(next);
+                                setCartItems(next);
+                              }}
                               className="text-xs text-red-600 hover:underline"
                             >
                               Remove
@@ -809,44 +844,48 @@ export default function BuyerDashboard() {
                   </div>
                 </div>
 
-                {/* Checkout Summary */}
-                <div className="p-5 bg-white rounded-xl border border-[#DDE5DC] h-fit">
-                  <h3 className="font-bold text-base text-slate-800 mb-3">Order Cost Ledger (Phase 1)</h3>
-                  <div className="space-y-2 text-xs border-b border-slate-200 pb-3 mb-3">
+                {/* Live Escrow Checkout Summary */}
+                <div className="p-5 bg-white rounded-xl border border-[#DDE5DC] h-fit space-y-3">
+                  <h3 className="font-bold text-base text-slate-800">Escrow Order Summary</h3>
+                  <div className="space-y-2 text-xs border-b border-slate-200 pb-3">
                     <div className="flex justify-between text-slate-600">
-                      <span>Produce Net Realization:</span>
-                      <span className="font-bold text-slate-800">₹{cartTotalAmount.toLocaleString()}</span>
+                      <span>Produce Subtotal (Held in Escrow):</span>
+                      <span className="font-bold text-slate-800">₹{cartTotalAmount.toLocaleString('en-IN')}</span>
                     </div>
                     <div className="flex justify-between text-slate-600">
-                      <span>FPO Handling & Pooling (3%):</span>
-                      <span>₹{(cartTotalAmount * 0.03).toFixed(0)}</span>
-                    </div>
-                    <div className="flex justify-between text-slate-600">
-                      <span>Shankar's CVRP Logistics Quote:</span>
-                      <span className="font-semibold text-emerald-700">₹650 (Optimized)</span>
-                    </div>
-                    <div className="flex justify-between text-slate-600">
-                      <span>Middleman Markup Avoided:</span>
-                      <span className="font-bold text-emerald-700">-₹{(cartTotalAmount * 0.14).toFixed(0)}</span>
+                      <span>Taxes (Raw Produce GST Exempt):</span>
+                      <span>₹0</span>
                     </div>
                   </div>
 
-                  <div className="flex justify-between text-sm font-black text-slate-900 mb-4">
-                    <span>Total Landed Cost:</span>
-                    <span>₹{(cartTotalAmount + cartTotalAmount * 0.03 + 650).toLocaleString()}</span>
+                  <div>
+                    <label className="text-xs font-semibold text-slate-700 block mb-1">
+                      Delivery Address (Optional override)
+                    </label>
+                    <input
+                      type="text"
+                      value={deliveryAddressInput}
+                      onChange={(e) => setDeliveryAddressInput(e.target.value)}
+                      placeholder="Defaults to saved primary address"
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg"
+                    />
+                  </div>
+
+                  <div className="flex justify-between text-sm font-black text-slate-900">
+                    <span>Escrow Deposit Total:</span>
+                    <span>₹{cartTotalAmount.toLocaleString('en-IN')}</span>
                   </div>
 
                   <button
-                    onClick={() => {
-                      setNotification('Order allocation proposal requested from farmers & FPO!');
-                      setCartItems([]);
-                    }}
+                    type="button"
+                    disabled={checkoutSubmitting}
+                    onClick={handleCheckoutSubmit}
                     className="w-full buyer-btn buyer-btn-primary"
                   >
-                    Submit Procurement Order
+                    {checkoutSubmitting ? 'Placing Order...' : 'Submit Procurement Order (Hold Escrow)'}
                   </button>
-                  <p className="text-[11px] text-slate-500 text-center mt-2">
-                    Atomic inventory reservation initiated upon farmer consent.
+                  <p className="text-[11px] text-slate-500 text-center">
+                    Reserves inventory in PostgreSQL and locks buyer funds in escrow until delivery is confirmed.
                   </p>
                 </div>
               </div>
@@ -855,7 +894,7 @@ export default function BuyerDashboard() {
         )}
 
         {/* ══════════════════════════════════════════════════════════════
-            TAB 5: ORDER LEDGER & SETTLEMENTS
+            TAB 5: LIVE ORDER LEDGER, ESCROW & DISPUTES
             ══════════════════════════════════════════════════════════════ */}
         {activeTab === 'ORDERS' && (
           <div className="buyer-animate-in">
@@ -864,7 +903,7 @@ export default function BuyerDashboard() {
                 <div>
                   <h3 className="text-base font-bold text-slate-800">Buyer Order History & Escrow Tracking</h3>
                   <p className="text-xs text-slate-500">
-                    Transparent anti-exploitation ledger with digital delivery verification
+                    Live PostgreSQL orders synced with Farmer inventory & Admin Payment/Escrow Resolution
                   </p>
                 </div>
                 <span className="text-xs font-semibold px-2.5 py-1 bg-emerald-100 text-emerald-800 rounded-full border border-emerald-300">
@@ -872,61 +911,167 @@ export default function BuyerDashboard() {
                 </span>
               </div>
 
+              {orders.length === 0 ? (
+                <div className="py-10 text-center space-y-3">
+                  <ClipboardList size={40} className="mx-auto text-slate-300" />
+                  <p className="text-sm font-bold text-slate-700">No orders placed yet</p>
+                  <p className="text-xs text-slate-500">Add a live produce lot to your cart and submit an order to test escrow protection.</p>
+                </div>
+              ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-[#F8F8F3] text-slate-600 font-bold border-y border-slate-200">
                     <tr>
                       <th className="py-2.5 px-3">Order Number</th>
                       <th className="py-2.5 px-3">Produce & Qty</th>
-                      <th className="py-2.5 px-3">FPO Hub Source</th>
-                      <th className="py-2.5 px-3">Landed Price</th>
-                      <th className="py-2.5 px-3">Status</th>
+                      <th className="py-2.5 px-3">Supplier</th>
+                      <th className="py-2.5 px-3">Escrow Amount</th>
+                      <th className="py-2.5 px-3">Order Status</th>
                       <th className="py-2.5 px-3">Escrow Status</th>
+                      <th className="py-2.5 px-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    <tr className="hover:bg-slate-50">
-                      <td className="py-3 px-3 font-mono font-bold text-slate-800">SV-2026-00101</td>
-                      <td className="py-3 px-3">
-                        <span className="font-semibold text-slate-800">Grade A Tomatoes</span>
-                        <p className="text-[11px] text-slate-500">1,500 kg @ ₹24/kg</p>
-                      </td>
-                      <td className="py-3 px-3">Pune Sahakari Krishi FPO (Manchar)</td>
-                      <td className="py-3 px-3 font-bold text-slate-800">₹36,650</td>
-                      <td className="py-3 px-3">
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800">
-                          IN_TRANSIT
-                        </span>
-                      </td>
-                      <td className="py-3 px-3">
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
-                          ESCROW_HELD
-                        </span>
-                      </td>
-                    </tr>
-                    <tr className="hover:bg-slate-50">
-                      <td className="py-3 px-3 font-mono font-bold text-slate-800">SV-2026-00084</td>
-                      <td className="py-3 px-3">
-                        <span className="font-semibold text-slate-800">Organic Sharbati Wheat</span>
-                        <p className="text-[11px] text-slate-500">2,000 kg @ ₹34/kg</p>
-                      </td>
-                      <td className="py-3 px-3">Narmada Valley Farmers Co.</td>
-                      <td className="py-3 px-3 font-bold text-slate-800">₹68,900</td>
-                      <td className="py-3 px-3">
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
-                          DELIVERY_VERIFIED
-                        </span>
-                      </td>
-                      <td className="py-3 px-3">
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
-                          PAYMENT_RELEASED
-                        </span>
-                      </td>
-                    </tr>
+                    {orders.map((ord) => {
+                      const esc = ord.escrowStatus || ord.payment?.status || 'ESCROW_HELD';
+                      const canAct = !['SETTLED', 'CANCELLED', 'DISPUTED'].includes(ord.status);
+                      return (
+                        <tr key={ord.id} className="hover:bg-slate-50">
+                          <td className="py-3 px-3 font-mono font-bold text-slate-800">
+                            <div>{ord.orderNumber}</div>
+                            {ord.disputeTicket && (
+                              <div className="text-[10px] text-rose-600 font-normal">{ord.disputeTicket.ticketNumber}</div>
+                            )}
+                          </td>
+                          <td className="py-3 px-3">
+                            <span className="font-semibold text-slate-800">{ord.cropName}</span>
+                            <p className="text-[11px] text-slate-500">{ord.totalQuantityKg?.toLocaleString('en-IN')} kg</p>
+                          </td>
+                          <td className="py-3 px-3 text-slate-700">{ord.supplierName}</td>
+                          <td className="py-3 px-3 font-bold text-slate-800">₹{Number(ord.agreedPriceTotal || 0).toLocaleString('en-IN')}</td>
+                          <td className="py-3 px-3">
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              ord.status === 'SETTLED' ? 'bg-emerald-100 text-emerald-800'
+                                : ord.status === 'DISPUTED' ? 'bg-rose-100 text-rose-800'
+                                : ord.status === 'CANCELLED' ? 'bg-purple-100 text-purple-800'
+                                : 'bg-blue-100 text-blue-800'
+                            }`}>
+                              {ord.status}
+                            </span>
+                          </td>
+                          <td className="py-3 px-3">
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              esc === 'RELEASED' ? 'bg-emerald-100 text-emerald-800'
+                                : esc === 'DISPUTED' ? 'bg-rose-100 text-rose-800'
+                                : esc === 'REFUNDED' ? 'bg-purple-100 text-purple-800'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}>
+                              {esc}
+                            </span>
+                            {ord.disputeTicket?.arbitrationVerdict && (
+                              <div className="text-[10px] text-slate-500 mt-0.5">
+                                {ord.disputeTicket.arbitrationVerdict.replace(/_/g, ' ')}
+                                {ord.disputeTicket.splitBuyerPercent ? ` (${ord.disputeTicket.splitBuyerPercent}% refund)` : ''}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3 px-3 text-right">
+                            {canAct ? (
+                              <div className="flex justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleConfirmDelivery(ord.id)}
+                                  className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold"
+                                >
+                                  Confirm Delivery
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setDisputeModalOrder(ord)}
+                                  className="px-2.5 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold"
+                                >
+                                  Raise Dispute
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-slate-400 italic">
+                                {ord.status === 'DISPUTED' ? 'Under Admin Review' : 'Completed'}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
+              )}
             </div>
+
+            {disputeModalOrder && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+                <form onSubmit={handleRaiseDisputeSubmit} className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+                  <div className="border-b border-slate-200 pb-3">
+                    <h3 className="text-base font-bold text-slate-900">Raise Quality / Weight Dispute</h3>
+                    <p className="text-xs text-slate-500">Order {disputeModalOrder.orderNumber} · {disputeModalOrder.cropName}</p>
+                  </div>
+                  <div className="space-y-3 text-xs">
+                    <div>
+                      <label className="font-semibold text-slate-700 block mb-1">Dispute Reason</label>
+                      <select
+                        value={disputeForm.disputeReason}
+                        onChange={(e) => setDisputeForm({ ...disputeForm, disputeReason: e.target.value })}
+                        className="w-full rounded-lg border border-slate-300 p-2 text-xs bg-white"
+                      >
+                        <option value="WEIGHT_SHORTAGE">Weight Shortage</option>
+                        <option value="QUALITY_MISMATCH">Quality Grade Mismatch</option>
+                        <option value="SPOILAGE_IN_TRANSIT">Spoilage in Transit</option>
+                        <option value="OTHER">Other Discrepancy</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="font-semibold text-slate-700 block mb-1">Actual Delivered Weight (kg, optional)</label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        value={disputeForm.deliveredWeightKg}
+                        onChange={(e) => setDisputeForm({ ...disputeForm, deliveredWeightKg: e.target.value })}
+                        placeholder={`Contracted: ${disputeModalOrder.totalQuantityKg} kg`}
+                        className="w-full rounded-lg border border-slate-300 p-2 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-semibold text-slate-700 block mb-1">Discrepancy Details *</label>
+                      <textarea
+                        required
+                        minLength={5}
+                        rows={3}
+                        value={disputeForm.disputeDescription}
+                        onChange={(e) => setDisputeForm({ ...disputeForm, disputeDescription: e.target.value })}
+                        placeholder="Describe weight shortage or produce quality issue..."
+                        className="w-full rounded-lg border border-slate-300 p-2 text-xs"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setDisputeModalOrder(null)}
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={disputeSubmitting}
+                      className="px-4 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold"
+                    >
+                      {disputeSubmitting ? 'Submitting...' : 'Submit Dispute to Admin'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
           </div>
         )}
 

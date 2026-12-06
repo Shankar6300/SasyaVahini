@@ -42,6 +42,15 @@
 7. [Complete Verification & Automated Test Results](#7-complete-verification--automated-test-results)
 8. [Comprehensive Files & Components Summary](#8-comprehensive-files--components-summary)
 9. [Viva / Presentation Speaking Script & Model Q&A](#9-viva--presentation-speaking-script--model-qa)
+10. [Admin & Governance Portal (Isolated Container) — Every Tab & Every Button in Simple Words](#10-admin--governance-portal-isolated-container--every-tab--every-button-in-simple-words)
+    - [10.1 How the Admin Portal Is Hidden & Isolated (`:8080` vs `:8081`)](#101-how-the-admin-portal-is-hidden--isolated-8080-vs-8081)
+    - [10.2 Admin Sign-In Page (`/admin/login`)](#102-admin-sign-in-page-adminlogin)
+    - [10.3 Shared Sidebar, Top Bar & Sign Out Controls (`AdminLayout`)](#103-shared-sidebar-top-bar--sign-out-controls-adminlayout)
+    - [10.4 Tab 1: System Security & Access Management (`/admin`)](#104-tab-1-system-security--access-management-admin)
+    - [10.5 Tab 2: Onboarding & KYC Verification (`/admin/users`)](#105-tab-2-onboarding--kyc-verification-adminusers)
+    - [10.6 Tab 3: Fleet & Driver Eligibility (`/admin/fleet`)](#106-tab-3-fleet--driver-eligibility-adminfleet)
+    - [10.7 Tab 4: Payment & Escrow Resolution (`/admin/disputes`)](#107-tab-4-payment--escrow-resolution-admindisputes)
+    - [10.8 Admin Portal API & Files Reference](#108-admin-portal-api--files-reference)
 
 ---
 
@@ -531,3 +540,211 @@ Time:        13.035 s
 
 ---
 *Maintained by Member 3 (Buyer & Marketplace Module) — SasyaVahini Team.*
+
+---
+
+## 10. Admin & Governance Portal (Isolated Container) — Every Tab & Every Button in Simple Words
+
+The Admin Portal is built so that **only authorized `ADMIN` accounts** can open it, and it focuses strictly on **4 core governance responsibilities**:
+1. **System Security & Access Management** (managing admin accounts, checking platform health, viewing financial override records)
+2. **Onboarding & KYC Verification** (approving or blocking Farmers, FPOs, Buyers, and Logistics operators)
+3. **Fleet & Driver Eligibility** (checking commercial vehicle permits and active driving licences)
+4. **Payment & Escrow Resolution** (holding buyer money in escrow until delivery and resolving quality or weight disputes)
+
+---
+
+### 10.1 How the Admin Portal Is Hidden & Isolated (`:8080` vs `:8081`)
+
+#### 💡 In Simple Words:
+> *"Regular users (Farmers, FPOs, Buyers, and Drivers) visit the main website on port `8080` and cannot see or open any Admin page. Only administrators open the separate Admin Portal on port `8081`."*
+
+| Docker Service / Port | What It Serves | Admin Access Rule |
+| :--- | :--- | :--- |
+| **`frontend` (`http://localhost:8080`)** | Public SasyaVahini app (`VITE_APP_MODE=public`) | Admin routes are excluded from the build, and Nginx returns **`404`** for `/admin*` and `/api/admin/*`. |
+| **`admin` (`http://localhost:8081`)** | Dedicated Admin Portal (`frontend/admin.html` + `AdminApp.jsx`) | Allows only `role === 'ADMIN'`, proxies only `/api/admin/`, `/api/auth/`, and `/api/health`, and returns **`404`** on other `/api/` paths. |
+| **Fresh Database Setup (`ensureAdmin.js`)** | Default `Admin` account bootstrap | Creates one active `Admin` account (`admin@demo.sasyavahini.in` by default) with clean empty data unless `SEED_DEMO_DATA=true`. |
+
+---
+
+### 10.2 Admin Sign-In Page (`/admin/login`)
+
+#### 💡 In Simple Words:
+> *"The locked front door for the Admin Portal. Only an account with the `ADMIN` role can enter."*
+
+* **Inputs:**
+  * **`Administrator Email`**: Type the admin email ID.
+  * **`Password`**: Type the admin password.
+* **Button:**
+  * **`Sign In to Admin Console`**: Checks email/password format and calls `/api/auth/login`. If a Farmer, FPO, Buyer, or Logistics user tries to log in here, it immediately logs them out and blocks entry with an access-denied message. Only an `ACTIVE` `ADMIN` is taken into `/admin`.
+
+---
+
+### 10.3 Shared Sidebar, Top Bar & Sign Out Controls (`AdminLayout`)
+
+#### 💡 In Simple Words:
+> *"The outer frame shown on every Admin screen: it lets you switch between the 4 Admin tabs, confirms PostgreSQL is connected, and lets you sign out."*
+
+* **Mobile Menu Toggle Button (☰ / `X` icon, shown on small screens):** Opens or closes the left sidebar menu.
+* **Sidebar Green Pill (`Platform Status: Operational`):** Live status badge for the administration portal.
+* **Left Sidebar — The 4 Main Module Tabs:**
+  1. **`System Security & Access`** (`/admin`) — *"Admin roles, platform health & overrides"*
+  2. **`Onboarding & KYC Verification`** (`/admin/users`) — *"Review Farmers, FPOs, Buyers & Logistics"*
+  3. **`Fleet & Driver Eligibility`** (`/admin/fleet`) — *"Commercial permits & active licences"*
+  4. **`Payment & Escrow Resolution`** (`/admin/disputes`) — *"Held funds & quality/weight disputes"*
+* **Top Context Header Bar (desktop):** Displays `Portal / <Current Page Name>`, a green **`PostgreSQL Connected`** indicator, the `ADMIN` badge + current admin's name (e.g., `Admin`), and a **`Sign Out`** button.
+* **Bottom Sidebar User Card:** Displays `Authenticated Role`, `ADMIN` badge, current admin name and email, and a **`Sign Out`** button that clears your session and returns to `/admin/login`.
+
+---
+
+### 10.4 Tab 1: System Security & Access Management (`/admin`)
+
+#### 💡 In Simple Words:
+> *"The control room for admins. Here you see if the database is healthy, add or disable other admin accounts, jump straight to pending queues, and review every financial override or security change."*
+
+#### Header Buttons:
+* **`Add Admin Role`**: Opens the **`Create New Administrator Role`** popup modal to add another admin account.
+  * *Popup Fields:* `Full Name *`, `Email Address *`, `Phone Number *`, `Designation` (default `Governance Officer`), `Initial Password *` (minimum 8 characters).
+  * *Popup Buttons:* **`X`** (top-right close), **`Cancel`**, and **`Create Admin Account`** (saves the new `ADMIN` user + `AdminProfile` and logs it to `AuditLog`).
+* **`Refresh`**: Reloads platform health, admin list, and audit records from the backend.
+
+#### 4 Top Overview Cards:
+* **`Platform Health`** *(info card)*: Shows whether PostgreSQL is `Operational` (`CONNECTED`) or needs attention (`Check DB`), database response latency in ms, and backend uptime in seconds.
+* **`Onboarding & KYC Queue`** *(clickable card)*: Shows pending KYC accounts vs total registered partners; clicking opens **`Onboarding & KYC Verification`** (`/admin/users`).
+* **`Fleet & Driver Eligibility`** *(clickable card)*: Shows combined pending vehicles + pending drivers count; clicking opens **`Fleet & Driver Eligibility`** (`/admin/fleet`).
+* **`Payment & Escrow Resolution`** *(clickable card)*: Shows count of open disputes and total money currently held in escrow; clicking opens **`Payment & Escrow Resolution`** (`/admin/disputes`).
+
+#### Administrator Accounts & Role Access Table:
+Shows every `ADMIN` account (`Administrator`, `Email & Phone`, `Department / Designation`, `Status` badge `ACTIVE` or `SUSPENDED`, and `Access Control`):
+* **`Current Session`** *(label on your own row)*: Replaces action buttons on your own logged-in row (and the backend also blocks self-suspension).
+* **`Revoke Access`** *(red button on other `ACTIVE` admin rows)*: Suspends that admin account so they cannot sign in, and records `USER_SUSPENDED` in `AuditLog`.
+* **`Restore Access`** *(green button on `SUSPENDED` admin rows)*: Re-activates that admin account, and records `USER_APPROVED` in `AuditLog`.
+
+#### Financial Overrides & Security Audit Record Table:
+Shows an audit trail of escrow settlements, manual overrides, KYC approvals, fleet checks, and admin role changes:
+* **Filter Tabs:**
+  * **`All Events`**: Shows all audit records.
+  * **`Financial Overrides & Escrow`**: Shows only payment releases, escrow overrides, and order/dispute events.
+  * **`Security & Roles`**: Shows registrations, approvals, suspensions, vehicle/driver checks, and admin changes.
+* **Search Box (`Search actor or entity ID...`)**: Filters log rows by admin name, email, or entity ID.
+* **`CSV` Button**: Downloads the displayed audit log rows as a `.csv` spreadsheet (`admin-financial-overrides-YYYY-MM-DD.csv`).
+* **`View` Button** *(on each log row)*: Opens the **`Override & Security Event Details`** popup displaying the full JSON event record, with **`X`** and **`Close`** buttons.
+
+---
+
+### 10.5 Tab 2: Onboarding & KYC Verification (`/admin/users`)
+
+#### 💡 In Simple Words:
+> *"The identity verification desk. Before Farmers, FPOs, Buyers, or Transport Operators trade on SasyaVahini, you check their real documents here and either approve them or suspend fake accounts."*
+
+#### Header Button:
+* **`Refresh Directory`**: Reloads all stakeholder users and counts from PostgreSQL (`ADMIN` accounts do not appear in this user table).
+
+#### 4 Clickable Summary Cards:
+* **`Total Entities`**: Total registered Farmers, FPOs, Buyers, and Logistics operators.
+* **`Onboarding Queue`** *(click to toggle filter)*: Filters to accounts that are pending or still have unverified KYC documents; click again to clear.
+* **`Verified & Active`** *(click to toggle filter)*: Filters to `ACTIVE` trade-authorized accounts; click again to clear.
+* **`Suspended Accounts`** *(click to toggle filter)*: Filters to `SUSPENDED` accounts blocked from operations; click again to clear.
+
+#### Role Tabs, Search & Status Filters:
+* **Role Filter Tabs:** **`All Roles`**, **`FARMER`**, **`FPO`**, **`BUYER`**, **`LOGISTICS`**.
+* **Search Box (`Search by name, email, phone, GSTIN...`)**: Type text and press Enter to search by name, email, or phone.
+* **Status Sub-Strip Buttons:** **`Any Status`**, **`Unverified / Onboarding Queue`**, **`PENDING VERIFICATION`**, **`ACTIVE`**, **`SUSPENDED`**.
+
+#### Per-Row Action Buttons (`DoCA Actions` Column):
+* **`Inspect`**: Opens the **`Statutory KYC & Identity Inspection`** popup showing base contact/account info plus role-specific proof:
+  * **Farmer:** Land size (acres), Aadhaar verification status, bank payout verification, location, crops grown.
+  * **FPO:** Society name, Registration No. / CIN, attached farmer member count, registration certificate KYC status, headquarters address.
+  * **Buyer:** Organization name, buyer category, GSTIN, delivery hub address.
+  * **Logistics:** Carrier company, partner sub-role, commercial transport licence, authorized service districts.
+* **`Approve`** *(shown when user is not `ACTIVE` or profile KYC is unverified)*: Opens the confirmation popup to approve the account.
+* **`Suspend`** *(shown when user is not `SUSPENDED`)*: Opens the confirmation popup to suspend the account (for Buyers, this blocks checkout).
+
+#### Popup Modal Buttons:
+* **Inside `Statutory KYC & Identity Inspection`:** **`✕`** (close), **`Close Inspection`**, **`Suspend Account`** (if not suspended), **`Approve KYC & Activate`** (if pending/unverified).
+* **Inside Confirmation Popup (`Approve User KYC & Grant Access` / `Suspend Platform Access`):** Optional **`Administrator Audit Remarks`** text box, **`Cancel`**, and **`Confirm Approval`** or **`Confirm Suspension`** (updates `User` + role profile verification flags atomically and logs to `AuditLog`).
+
+---
+
+### 10.6 Tab 3: Fleet & Driver Eligibility (`/admin/fleet`)
+
+#### 💡 In Simple Words:
+> *"The transport safety desk. Before a truck or driver is allowed to carry fresh produce, you verify that the vehicle has valid RTO permits/insurance/fitness papers and the driver holds an active commercial licence."*
+
+#### Header Button:
+* **`Refresh Queue`**: Reloads pending vehicles, pending drivers, and the full fleet roster.
+
+#### 4 Metric Cards:
+* **`Pending Vehicles`** *(clickable)*: Switches to the **`Commercial Vehicles Queue`** tab.
+* **`Pending Drivers`** *(clickable)*: Switches to the **`Driver & Carrier KYC`** tab.
+* **`Verified Fleet`**: Count of commercial vehicles approved for logistics dispatch.
+* **`Transport Enterprises`** *(clickable)*: Switches to the **`All Registered Operators`** tab.
+
+#### 3 Main Tabs & Search:
+* **Search Box (`Search reg #, model, carrier, DL...`)**: Instantly filters pending vehicles and pending drivers as you type.
+* **Tab 1 — `Commercial Vehicles Queue (N)`:** Lists trucks/tempos waiting for permit & certificate checks.
+  * **`Inspect`**: Opens the **`Commercial Vehicle Technical Inspection`** popup with vehicle specs (make/model, payload, fuel, refrigeration/cold-chain status, assigned driver) and uploaded certificates (showing **`View Certificate`** link when a file URL exists), plus **`✕`**, **`Close`**, and **`Approve Vehicle & Documents`**.
+  * **`Approve`**: Approves the vehicle immediately (marks `rcVerified`, `insuranceVerified`, `fitnessVerified`, `permitVerified`, `pucVerified`, and `taxVerified` as `true` and logs to `AuditLog`).
+  * **`Reject`**: Opens the **`Reject Compliance Request`** popup asking why the vehicle failed inspection.
+* **Tab 2 — `Driver & Carrier KYC (N)`:** Lists transport companies and drivers waiting for licence verification (`Driving Licence No.`, permitted vehicle classes, service districts, bank/IFSC details).
+  * **`Approve`**: Approves the driver licence & KYC (`driverVerified = true`, `licenseVerified = true`, sets linked `User` to `ACTIVE`, logs to `AuditLog`).
+  * **`Reject`**: Opens the **`Reject Compliance Request`** popup to record the rejection reason.
+* **Tab 3 — `All Registered Operators`:** Read-only directory showing every registered transport company, its verification badge, and cards for each attached vehicle.
+
+#### Rejection Popup (`Reject Compliance Request`):
+* **`Audit Rejection Remarks *`** text area *(required)*.
+* **`Cancel`** and **`Confirm Rejection`** *(disabled until remarks are entered; marks vehicle/driver `REJECTED`, suspends linked user when rejecting a driver, and writes an audit log)*.
+
+---
+
+### 10.7 Tab 4: Payment & Escrow Resolution (`/admin/disputes`)
+
+#### 💡 In Simple Words:
+> *"The payment vault and dispute court. Buyer payments stay locked in escrow until delivery is confirmed. If produce arrives spoiled or short in weight, you review the evidence and decide whether to pay the seller, refund the buyer, or split the amount fairly."*
+
+#### Header Button:
+* **`Refresh Ledger`**: Reloads escrow summary totals, held funds, disputes, and settled records.
+
+#### 4 KPI Cards:
+* **`Funds Held in Escrow`** *(clickable)*: Shows total `₹` currently locked in escrow; switches filter to **`Held Escrow Funds`**.
+* **`Open Quality/Weight Disputes`** *(clickable)*: Shows count of open disputes; switches filter to **`Open Disputes`**.
+* **`Released to Suppliers`** *(clickable)*: Shows total `₹` released (`RELEASED`); switches filter to **`Resolved Settlements`**.
+* **`Refunded to Buyers`**: Shows total `₹` refunded (`REFUNDED`).
+
+#### 4 Filter Tabs & Search:
+* **`Open Disputes (N)`**: Shows orders or tickets currently in `OPEN` / `DISPUTED` status.
+* **`Held Escrow Funds (N)`**: Shows orders whose payment is in `ESCROW_HELD` or `DISPUTED`.
+* **`Resolved Settlements`**: Shows completed releases, refunds, and split settlements.
+* **`All Escrow Records`**: Shows all escrow orders and dispute tickets together.
+* **Search Box (`Search order #, ticket #, buyer...`)**: Filters visible rows as you type.
+
+#### Per-Row Action Button:
+* **`Resolve Dispute`** *(red button on disputed items)* / **`Inspect Escrow`** *(on held or settled items)*: Opens the **`Escrow & Dispute Dossier`** popup showing:
+  * Escrow amount and status badge (`UNFUNDED`, `ESCROW_HELD`, `PICKUP_RELEASED`, `DISPUTED`, `RELEASED`, `REFUNDED`).
+  * **Buyer & Quality / Weight Claim** card (buyer name, dispute reason, contracted weight in kg, claim notes).
+  * **Supplier, Delivery & Escrow Ref** card (supplier, carrier/vehicle number, escrow reference, and Delivered Grade Assessment if recorded).
+  * **If Settled:** Shows read-only settled verdict, escrow state, and remarks.
+  * **If Disputed or Held in Escrow — Resolution & Financial Override Form:**
+    * **3 Verdict Option Cards (click one):**
+      1. **`Pro-Rata Split`**: Reveals a **`5%`–`95%` slider** (steps of `5%`) that calculates the exact **`Buyer Refund ₹`** and **`Seller Payout ₹`** split live.
+      2. **`Release 100% to Seller`**: Marks the order `SETTLED` and releases escrow to the seller.
+      3. **`Refund 100% to Buyer`**: Marks the order `CANCELLED` and refunds escrow to the buyer.
+    * **`Escrow Override (Optional)` Dropdown:** Choose `Auto-transition per verdict`, `Force RELEASED (Pay Seller)`, `Force REFUNDED (Pay Buyer)`, or `Keep ESCROW_HELD`.
+    * **`Financial Override / Dispute Remarks` Box:** Optional explanation stored in the dispute record, `OrderStatusEvent`, and `AuditLog`.
+    * **Form Buttons:** **`✕`** (top-right close), **`Cancel`**, and **`Execute Escrow Resolution`** (updates order, payment escrow state, dispute ticket, order status event, and writes a financial override record to `AuditLog`).
+
+---
+
+### 10.8 Admin Portal API & Files Reference
+
+| Component / File | Purpose |
+| :--- | :--- |
+| `backend/src/routes/admin.routes.js` | Registers only the 12 routes for the 4 Admin modules behind `authenticate` + `requireRole('ADMIN')`. |
+| `backend/src/controllers/admin.controller.js` | Implements PostgreSQL/Prisma logic for Security/Health/Roles, Onboarding/KYC, Fleet/Driver Eligibility, Escrow/Disputes, and `AuditLog` tracking. |
+| `frontend/src/AdminApp.jsx` & `frontend/admin.html` | Isolated Admin SPA entry and route tree (`/admin/login`, `/admin`, `/admin/users`, `/admin/fleet`, `/admin/disputes`). |
+| `frontend/src/pages/admin/AdminLayout.jsx` | 4-tab sidebar navigation, PostgreSQL connection indicator, and Sign Out frame. |
+| `frontend/src/pages/admin/AdminSecurityPage.jsx` | Tab 1 UI (Platform Health, Admin role creation/revoke/restore, Financial Overrides & Security log + CSV export). |
+| `frontend/src/pages/admin/AdminUsersPage.jsx` | Tab 2 UI (KYC directory, role/status filters, inspection & approve/suspend modals). |
+| `frontend/src/pages/admin/AdminFleetPage.jsx` | Tab 3 UI (Vehicles queue, Driver KYC, All Operators roster, document inspect & reject modals). |
+| `frontend/src/pages/admin/AdminDisputesPage.jsx` | Tab 4 UI (Escrow KPIs, filters, Pro-Rata Split slider, escrow override & dispute settlement form). |
+| `frontend/src/services/adminApi.js` | Frontend API client methods wired strictly to the 4 Admin modules. |
+| `admin/Dockerfile` & `admin/nginx.conf` | Dedicated Docker image and Nginx config serving the isolated Admin Portal on port `8081`. |

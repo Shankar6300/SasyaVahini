@@ -15,6 +15,8 @@ const {
   updateAddressSchema,
   updateSettingsSchema,
   changePasswordSchema,
+  checkoutOrderSchema,
+  raiseDisputeSchema,
 } = require('../schemas/buyer.schema');
 const controller = require('../controllers/buyer.controller');
 const marketplaceController = require('../controllers/marketplace.controller');
@@ -28,6 +30,12 @@ router.use(requireRole('BUYER'));
 // ── Profile ──────────────────────────────────────────────────────────────────
 router.get('/profile', controller.getProfile);
 router.patch('/profile', validate(updateBuyerProfileSchema), controller.updateProfile);
+
+// ── Orders, Escrow & Disputes ────────────────────────────────────────────────
+router.get('/orders', controller.getOrders);
+router.post('/orders', validate(checkoutOrderSchema), controller.checkoutOrder);
+router.post('/orders/:orderId/confirm-delivery', controller.confirmOrderDelivery);
+router.post('/orders/:orderId/dispute', validate(raiseDisputeSchema), controller.raiseOrderDispute);
 
 // ── Addresses ────────────────────────────────────────────────────────────────
 router.get('/addresses', controller.getAddresses);

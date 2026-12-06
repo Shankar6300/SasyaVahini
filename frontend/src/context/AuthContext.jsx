@@ -109,6 +109,50 @@ export function AuthProvider({ children }) {
     restoreSession();
   }, []);
 
+  // Re-verify live DB account status when switching back to tab or every 15s (catches admin suspensions immediately)
+  useEffect(() => {
+    const onInvalidated = (evt) => {
+      const msg = evt?.detail?.message || null;
+      dispatch({ type: AUTH_ACTIONS.LOGOUT });
+      if (msg) dispatch({ type: AUTH_ACTIONS.SET_ERROR, payload: msg });
+    };
+    window.addEventListener('sv:auth-invalidated', onInvalidated);
+
+    if (!state.isAuthenticated || isPreviewSession()) {
+      return () => window.removeEventListener('sv:auth-invalidated', onInvalidated);
+    }
+
+    const verifyLiveStatus = async () => {
+      if (!getAccessToken()) return;
+      try {
+        const { data } = await api.get('/auth/me', { timeout: 5000 });
+        const me = data.data;
+        const stored = getStoredUser();
+        if (stored && me && (stored.status !== me.status || stored.role !== me.role)) {
+          const updated = { ...stored, ...me };
+          setStoredUser(updated);
+          dispatch({ type: AUTH_ACTIONS.LOGIN_SUCCESS, payload: updated });
+        }
+      } catch {
+        // 401 suspension is handled cleanly by the api.js interceptor
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') verifyLiveStatus();
+    };
+    window.addEventListener('focus', verifyLiveStatus);
+    document.addEventListener('visibilitychange', onVisibility);
+    const interval = setInterval(verifyLiveStatus, 15000);
+
+    return () => {
+      window.removeEventListener('sv:auth-invalidated', onInvalidated);
+      window.removeEventListener('focus', verifyLiveStatus);
+      document.removeEventListener('visibilitychange', onVisibility);
+      clearInterval(interval);
+    };
+  }, [state.isAuthenticated]);
+
   const login = useCallback(async (email, password) => {
     dispatch({ type: AUTH_ACTIONS.CLEAR_ERROR });
     try {

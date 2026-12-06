@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { Eye, EyeOff, AlertCircle, Mail, Lock } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
+import { consumeAuthNotice } from '@/services/auth.storage';
 import AuthLayout from '@/components/buyer/AuthLayout';
 import '@/styles/buyer-auth.css';
 
@@ -15,12 +16,15 @@ export default function BuyerLoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [errors, setErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
+  const [notice, setNotice] = useState('');
 
   useEffect(() => {
     if (isAuthenticated) navigate(from, { replace: true });
   }, [isAuthenticated, navigate, from]);
 
   useEffect(() => {
+    const storedNotice = consumeAuthNotice();
+    if (storedNotice) setNotice(storedNotice);
     return () => { clearError(); }; // eslint-disable-line react-hooks/exhaustive-deps
   }, []);
 
@@ -59,10 +63,10 @@ export default function BuyerLoginPage() {
       subtitle="Sign in to continue to your marketplace."
     >
       <div className="buyer-form-card">
-        {error && (
+        {(error || notice) && (
           <div className="buyer-alert buyer-alert-error">
             <AlertCircle size={18} className="buyer-alert-icon" />
-            <span>{error}</span>
+            <span>{error || notice}</span>
           </div>
         )}
 

@@ -6,7 +6,9 @@ COPY frontend/package.json ./frontend/package.json
 RUN npm ci --workspace=frontend
 COPY frontend ./frontend
 ARG VITE_API_BASE_URL=/api
+ARG VITE_APP_MODE=public
 ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
+ENV VITE_APP_MODE=$VITE_APP_MODE
 RUN npm run build --workspace=frontend
 
 FROM nginx:1.27-alpine

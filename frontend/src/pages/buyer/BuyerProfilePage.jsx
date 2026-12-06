@@ -295,6 +295,31 @@ export default function BuyerProfilePage() {
                 )}
               </div>
             )}
+
+            {/* Account KYC Status for Individual Consumers */}
+            {!isBusiness && (
+              <div className="mt-4 pt-3 border-t border-[#EAECF0]">
+                <p className="text-xs font-semibold text-[#68736B] mb-2">Account KYC Status</p>
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border ${
+                    user.status === 'ACTIVE'
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : user.status === 'SUSPENDED'
+                      ? 'bg-rose-50 text-rose-800 border-rose-200'
+                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                  }`}
+                >
+                  <ShieldCheck size={14} />
+                  <span>
+                    {user.status === 'ACTIVE'
+                      ? 'Verified by Admin'
+                      : user.status === 'SUSPENDED'
+                      ? 'Suspended by Admin'
+                      : 'Pending KYC Verification'}
+                  </span>
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Profile Completion Widget */}

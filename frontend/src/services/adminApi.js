@@ -1,29 +1,53 @@
 /**
  * SasyaVahini — Admin & Governance API Client (100% Live PostgreSQL / Prisma)
  *
- * Strictly delegates all reads & mutations to the authenticated Express backend.
- * Zero mock arrays or synthetic fallback records.
- *
- * Owner: Member 2 / Member 4 (Admin Portal & Governance)
+ * Scoped strictly to the 4 Admin Portal features:
+ *   1. System Security, Platform Health, Admin Roles & Financial Override Audit Logs
+ *   2. Onboarding & KYC Verification (Farmers, FPOs, Buyers, Logistics)
+ *   3. Basic Fleet & Driver Eligibility
+ *   4. Payment & Escrow Resolution
  */
 
 import api from './api';
 
 const adminApi = {
-  // ── 1. Platform Executive Overview & KPIs ───────────────────────────
+  // ── 1. System Security, Health, Admin Roles & Financial Overrides ───
   getOverview: async () => {
     const res = await api.get('/admin/overview');
     return res.data?.data;
   },
 
-  // ── 2. User & Onboarding Queue Governance ───────────────────────────
+  getAdmins: async () => {
+    const res = await api.get('/admin/admins');
+    return res.data?.data || [];
+  },
+
+  createAdmin: async (payload) => {
+    const res = await api.post('/admin/admins', payload);
+    return res.data?.data;
+  },
+
+  updateAdminStatus: async (adminId, payload) => {
+    const res = await api.patch(`/admin/admins/${adminId}/status`, payload);
+    return res.data?.data;
+  },
+
+  getAuditLogs: async (params = {}) => {
+    const res = await api.get('/admin/audit-logs', { params });
+    return {
+      logs: res.data?.data || [],
+      meta: res.data?.meta || {},
+      total: res.data?.meta?.total ?? (res.data?.data || []).length,
+    };
+  },
+
+  // ── 2. Onboarding & KYC Verification ────────────────────────────────
   getUsers: async (params = {}) => {
     const res = await api.get('/admin/users', { params });
     return {
       users: res.data?.data || [],
       meta: res.data?.meta || {},
       summary: res.data?.meta?.summary || {},
-      total: res.data?.meta?.total ?? (res.data?.data || []).length,
     };
   },
 
@@ -32,7 +56,7 @@ const adminApi = {
     return res.data?.data;
   },
 
-  // ── 3. Commercial Fleet & Driver Verification ───────────────────────
+  // ── 3. Basic Fleet & Driver Eligibility ─────────────────────────────
   getFleetQueue: async () => {
     const res = await api.get('/admin/fleet');
     return res.data?.data;
@@ -48,94 +72,22 @@ const adminApi = {
     return res.data?.data;
   },
 
-  verifyDocument: async (docId, payload) => {
-    const res = await api.patch(`/logistics/admin/documents/${docId}/verify`, payload);
-    return res.data?.data;
-  },
-
-  // ── 4. Authorized Field Quality Inspectors Console ──────────────────
-  getInspectors: async (params = {}) => {
-    const res = await api.get('/admin/inspectors', { params });
-    return res.data?.data;
-  },
-
-  createInspector: async (payload) => {
-    const res = await api.post('/admin/inspectors', payload);
-    return res.data?.data;
-  },
-
-  updateInspectorStatus: async (inspectorId, payload) => {
-    const res = await api.patch(`/admin/inspectors/${inspectorId}/status`, payload);
-    return res.data?.data;
-  },
-
-  // ── 5. Quality Assay Audit & Anomaly Monitor ────────────────────────
-  getQualityAssays: async (params = {}) => {
-    const res = await api.get('/admin/quality-assays', { params });
-    return res.data?.data;
-  },
-
-  auditQualityAssay: async (assayId, payload) => {
-    const res = await api.patch(`/admin/quality-assays/${assayId}/audit`, payload);
-    return res.data?.data;
-  },
-
-  // ── 6. Disputes Arbitration & Escrow Intervention ───────────────────
+  // ── 4. Payment & Escrow Resolution ──────────────────────────────────
   getDisputes: async (params = {}) => {
     const res = await api.get('/admin/disputes', { params });
-    return res.data?.data || [];
+    const data = res.data?.data;
+    if (Array.isArray(data)) {
+      return { items: data, summary: {} };
+    }
+    return {
+      items: data?.items || [],
+      summary: data?.summary || {},
+    };
   },
 
   resolveDispute: async (disputeId, payload) => {
     const res = await api.post(`/admin/disputes/${disputeId}/resolve`, payload);
     return res.data?.data;
-  },
-
-  // ── 7. PlatformConfig Rate Card & Guardrails CRUD ───────────────────
-  getPlatformConfig: async () => {
-    const res = await api.get('/admin/config');
-    return res.data?.data;
-  },
-
-  updatePlatformConfig: async (payload) => {
-    const res = await api.put('/admin/config', payload);
-    return res.data?.data;
-  },
-
-  deletePlatformConfig: async () => {
-    const res = await api.delete('/admin/config');
-    return res.data?.data;
-  },
-
-  // ── 8. VehicleSpec Rate Card CRUD ───────────────────────────────────
-  getVehicleSpecs: async () => {
-    const res = await api.get('/admin/vehicle-specs');
-    return res.data?.data || [];
-  },
-
-  createVehicleSpec: async (payload) => {
-    const res = await api.post('/admin/vehicle-specs', payload);
-    return res.data?.data;
-  },
-
-  updateVehicleSpec: async (specId, payload) => {
-    const res = await api.patch(`/admin/vehicle-specs/${specId}`, payload);
-    return res.data?.data;
-  },
-
-  deleteVehicleSpec: async (specId) => {
-    const res = await api.delete(`/admin/vehicle-specs/${specId}`);
-    return res.data?.data;
-  },
-
-  // ── 9. Audit Logs ───────────────────────────────────────────────────
-  getAuditLogs: async (params = {}) => {
-    const res = await api.get('/admin/audit-logs', { params });
-    return {
-      logs: res.data?.data || [],
-      meta: res.data?.meta || {},
-      total: res.data?.meta?.total ?? (res.data?.data || []).length,
-    };
   },
 };
 

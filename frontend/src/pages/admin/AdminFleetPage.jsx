@@ -154,6 +154,18 @@ export default function AdminFleetPage() {
     );
   });
 
+  const filteredAllPartners = allPartners.filter((p) => {
+    const q = searchTerm.toLowerCase();
+    if (!q) return true;
+    return (
+      (p.user?.name || '').toLowerCase().includes(q) ||
+      (p.companyName || '').toLowerCase().includes(q) ||
+      (p.drivingLicenceNo || '').toLowerCase().includes(q) ||
+      (p.partnerType || '').toLowerCase().includes(q) ||
+      (p.vehicles || []).some((v) => (v.vehicleNumber || '').toLowerCase().includes(q))
+    );
+  });
+
   return (
     <div className="space-y-6">
       {/* ─── Top Header ────────────────────────────────────────────────────── */}
@@ -164,9 +176,9 @@ export default function AdminFleetPage() {
               <Truck size={24} />
             </span>
             <div>
-              <h1 className="text-xl font-bold text-slate-900">Commercial Fleet & Driver Compliance Verification</h1>
+              <h1 className="text-xl font-bold text-slate-900">Fleet &amp; Driver Eligibility</h1>
               <p className="text-xs text-slate-500">
-                Department of Consumer Affairs (DoCA) • Motor Vehicles Act statutory verification, RC, fitness certificates, reefer inspection & driver licenses
+                Ensure transporters hold valid commercial permits, fitness/insurance certificates, and active driver&apos;s licences before hauling perishable goods.
               </p>
             </div>
           </div>
@@ -567,12 +579,14 @@ export default function AdminFleetPage() {
           </div>
 
           <div className="space-y-4">
-            {allPartners.length === 0 ? (
+            {filteredAllPartners.length === 0 ? (
               <div className="p-8 text-center text-slate-500 text-xs">
-                No transport operators registered in PostgreSQL yet.
+                {searchTerm.trim()
+                  ? 'No transport operators match your search filter.'
+                  : 'No transport operators registered in PostgreSQL yet.'}
               </div>
             ) : (
-              allPartners.map((partner) => (
+              filteredAllPartners.map((partner) => (
                 <div key={partner.id} className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-3">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between">
                     <div>

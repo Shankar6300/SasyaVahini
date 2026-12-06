@@ -2,11 +2,12 @@ import React, { useState, useEffect } from 'react';
 import { useParams, useLocation, Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import marketplaceApi from '@/services/marketplaceApi';
+import { addLotToBuyerCart } from '@/services/buyerApi';
 import ProductCard from '@/components/buyer/marketplace/ProductCard';
 import ProductCompareButton from '@/components/buyer/comparison/ProductCompareButton';
 import {
   ChevronLeft, MapPin, Sparkles, Building2, User, CheckCircle,
-  Clock, ShieldCheck, Leaf, ArrowRight, Package, Info, AlertTriangle, ExternalLink
+  Clock, ShieldCheck, Leaf, ArrowRight, Package, AlertTriangle, ExternalLink, ShoppingCart
 } from 'lucide-react';
 import '@/styles/marketplace.css';
 
@@ -27,6 +28,8 @@ export default function ProductDetailPage({ productId: propProductId }) {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
   const [imageError, setImageError] = useState(false);
+  const [orderQty, setOrderQty] = useState(100);
+  const [addedToCart, setAddedToCart] = useState(false);
 
   useEffect(() => {
     let isMounted = true;
@@ -269,17 +272,44 @@ export default function ProductDetailPage({ productId: propProductId }) {
             </Link>
           </div>
 
-          {/* Phase 4: Compare Action */}
-          <div className="mb-4">
+          {/* Phase 4 & 5: Order Cart & Compare Actions */}
+          <div className="mb-4 flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-1.5 bg-white border border-[#DDE5DC] rounded-xl px-3 py-1.5">
+              <label htmlFor="detail-order-qty" className="text-xs font-semibold text-[#68736B]">
+                Qty (kg):
+              </label>
+              <input
+                id="detail-order-qty"
+                type="number"
+                min={1}
+                max={Math.max(1, availableQtyKg)}
+                value={orderQty}
+                onChange={(e) => setOrderQty(Math.max(1, Number(e.target.value)))}
+                className="w-20 text-xs font-bold text-[#202820] border border-slate-200 rounded px-2 py-1"
+              />
+            </div>
+            <button
+              type="button"
+              disabled={availableQtyKg <= 0}
+              onClick={() => {
+                addLotToBuyerCart(product, Math.min(availableQtyKg, orderQty));
+                setAddedToCart(true);
+              }}
+              className="buyer-btn buyer-btn-primary flex items-center gap-1.5"
+              style={{ padding: '8px 16px', fontSize: 13 }}
+            >
+              <ShoppingCart size={15} />
+              <span>{availableQtyKg > 0 ? 'Add to Order Cart' : 'Out of Stock'}</span>
+            </button>
+            {addedToCart && (
+              <Link
+                to="/buyer/cart"
+                className="px-3 py-2 rounded-xl bg-emerald-100 text-emerald-800 text-xs font-bold hover:bg-emerald-200"
+              >
+                Go to Checkout →
+              </Link>
+            )}
             <ProductCompareButton product={product} />
-          </div>
-
-          {/* Phase 3 Scope Notice */}
-          <div className="mt-auto p-3 bg-emerald-50/60 border border-emerald-200 rounded-xl text-xs text-emerald-900 flex items-center gap-2">
-            <Info size={16} className="text-emerald-700 flex-shrink-0" />
-            <span>
-              <strong>Phase 3 Live Discovery:</strong> Direct farm lot verified. Full order contracting and escrow payment workflow will be unlocked in Phase 4 & 5.
-            </span>
           </div>
         </div>
       </div>

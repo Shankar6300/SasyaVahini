@@ -60,6 +60,57 @@ export const buyerApi = {
     const res = await api.post('/buyer/change-password', passwordData);
     return res.data.data;
   },
+
+  // ── Orders, Escrow & Disputes ──────────────────────────────────────────────
+  async getOrders() {
+    const res = await api.get('/buyer/orders');
+    return res.data.data || [];
+  },
+
+  async checkoutOrder(payload) {
+    const res = await api.post('/buyer/orders', payload);
+    return res.data.data;
+  },
+
+  async confirmDelivery(orderId) {
+    const res = await api.post(`/buyer/orders/${orderId}/confirm-delivery`);
+    return res.data.data;
+  },
+
+  async raiseDispute(orderId, payload) {
+    const res = await api.post(`/buyer/orders/${orderId}/dispute`, payload);
+    return res.data.data;
+  },
 };
+
+const CART_KEY = 'sv_buyer_cart_v1';
+
+export function getBuyerCart() {
+  try {
+    const raw = sessionStorage.getItem(CART_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveBuyerCart(items) {
+  sessionStorage.setItem(CART_KEY, JSON.stringify(items));
+  window.dispatchEvent(new CustomEvent('sv:cart-updated'));
+}
+
+export function addLotToBuyerCart(product, quantityKg) {
+  const current = getBuyerCart();
+  const qty = Math.max(1, Number(quantityKg || product.minOrderQtyKg || 100));
+  const maxAvail = Number(product.availableQtyKg ?? product.totalQuantityKg ?? qty);
+  const existing = current.find((i) => i.id === product.id);
+  const updated = existing
+    ? current.map((i) =>
+        i.id === product.id ? { ...i, orderQtyKg: Math.min(maxAvail, Number(i.orderQtyKg || 0) + qty) } : i,
+      )
+    : [...current, { ...product, orderQtyKg: Math.min(maxAvail, qty) }];
+  saveBuyerCart(updated);
+  return updated;
+}
 
 export default buyerApi;

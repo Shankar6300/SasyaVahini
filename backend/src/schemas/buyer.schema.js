@@ -99,10 +99,34 @@ const changePasswordSchema = z.object({
     .regex(/[^A-Za-z0-9]/, 'Must contain at least one special character'),
 });
 
+const checkoutOrderSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        listingId: z.string().min(1, 'Listing ID is required'),
+        quantityKg: z.number().positive('Quantity must be greater than 0'),
+      }),
+    )
+    .min(1, 'At least one produce lot is required'),
+  deliveryAddress: z.string().trim().min(5).max(300).optional(),
+  deliveryDistrict: z.string().trim().max(100).optional(),
+  deliveryState: z.string().trim().max(100).optional(),
+  notes: z.string().trim().max(400).optional(),
+});
+
+const raiseDisputeSchema = z.object({
+  disputeReason: z.enum(['QUALITY_MISMATCH', 'WEIGHT_SHORTAGE', 'SPOILAGE_IN_TRANSIT', 'OTHER']),
+  disputeDescription: z.string().trim().min(5, 'Please describe the quality or weight discrepancy').max(1000),
+  deliveredWeightKg: z.number().nonnegative().optional(),
+  reportedGrade: z.string().trim().max(40).optional(),
+});
+
 module.exports = {
   updateBuyerProfileSchema,
   addressSchema,
   updateAddressSchema,
   updateSettingsSchema,
   changePasswordSchema,
+  checkoutOrderSchema,
+  raiseDisputeSchema,
 };

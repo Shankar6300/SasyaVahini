@@ -14,6 +14,7 @@ const { sendSuccess, sendError } = require('../utils/apiResponse');
 const {
   AuthenticationError,
   AuthorizationError,
+  ConflictError,
   NotFoundError,
   ValidationError,
 } = require('../utils/errors');
@@ -658,6 +659,482 @@ const changePassword = async (req, res, next) => {
   }
 };
 
+/**
+ * GET /api/buyer/orders
+ * Returns real PostgreSQL orders, escrow payment records & linked DisputeTickets for the logged-in buyer.
+ */
+const getOrders = async (req, res, next) => {
+  try {
+    const buyerProfile = await getOrCreateBuyerProfile(req.user.id, req.user.name || 'Buyer');
+
+    const orders = await prisma.order.findMany({
+      where: { buyerId: buyerProfile.id },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        payment: true,
+        requirement: true,
+        delivery: {
+          include: {
+            vehicle: { select: { vehicleNumber: true, vehicleType: true, capacityKg: true, driverName: true } },
+            logistics: { select: { companyName: true } },
+          },
+        },
+        reservation: {
+          include: {
+            proposal: {
+              include: {
+                items: {
+                  include: {
+                    listing: { select: { id: true, cropName: true, qualityGrade: true, district: true } },
+                    farmer: { include: { user: { select: { id: true, name: true } } } },
+                    fpo: { include: { user: { select: { id: true, name: true } } } },
+                  },
+                },
+              },
+            },
+          },
+        },
+        statusHistory: { orderBy: { createdAt: 'desc' }, take: 5 },
+      },
+    });
+
+    const orderIds = orders.map((o) => o.id);
+    const orderNums = orders.map((o) => o.orderNumber).filter(Boolean);
+    const tickets =
+      orderIds.length || orderNums.length
+        ? await prisma.disputeTicket.findMany({
+            where: {
+              OR: [
+                ...(orderIds.length ? [{ orderId: { in: orderIds } }] : []),
+                ...(orderNums.length ? [{ orderNumber: { in: orderNums } }] : []),
+              ],
+            },
+            orderBy: { updatedAt: 'desc' },
+          })
+        : [];
+
+    const ticketByOrder = new Map();
+    tickets.forEach((t) => {
+      if (t.orderId && !ticketByOrder.has(t.orderId)) ticketByOrder.set(t.orderId, t);
+      if (t.orderNumber && !ticketByOrder.has(t.orderNumber)) ticketByOrder.set(t.orderNumber, t);
+    });
+
+    const formatted = orders.map((ord) => {
+      const items = ord.reservation?.proposal?.items || [];
+      const supplierNames = [
+        ...new Set(items.map((it) => it.fpo?.fpoName || it.farmer?.user?.name || it.fpo?.user?.name).filter(Boolean)),
+      ];
+      const ticket = ticketByOrder.get(ord.id) || ticketByOrder.get(ord.orderNumber) || null;
+      return {
+        ...ord,
+        cropName: ord.requirement?.cropName || items[0]?.listing?.cropName || 'Agricultural Produce',
+        supplierName: supplierNames.join(', ') || 'Direct Farm Supplier',
+        escrowStatus: ticket?.escrowStatus || ord.payment?.status || 'ESCROW_HELD',
+        disputeTicket: ticket,
+      };
+    });
+
+    return sendSuccess(res, formatted);
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * POST /api/buyer/orders
+ * Live Buyer Checkout: atomically reserves ProduceListing stock, creates Order + Payment(ESCROW_HELD).
+ */
+const checkoutOrder = async (req, res, next) => {
+  try {
+    const { items, deliveryAddress, deliveryDistrict, deliveryState, notes } = req.body;
+    const user = await prisma.user.findUnique({
+      where: { id: req.user.id },
+      select: { id: true, name: true, status: true },
+    });
+    if (!user || user.status === 'SUSPENDED') {
+      throw new AuthenticationError('Your account has been suspended by an administrator.');
+    }
+
+    const buyerProfile = await getOrCreateBuyerProfile(req.user.id, user.name);
+    const defaultAddr = buyerProfile.addresses?.find((a) => a.isDefault) || buyerProfile.addresses?.[0] || null;
+    const resolvedAddress =
+      deliveryAddress ||
+      (defaultAddr ? `${defaultAddr.addressLine1}, ${defaultAddr.city}, ${defaultAddr.state} ${defaultAddr.postalCode}` : null) ||
+      buyerProfile.deliveryAddress ||
+      `${buyerProfile.deliveryDistrict || 'Pune'}, ${buyerProfile.deliveryState || 'Maharashtra'}`;
+    const resolvedDistrict = deliveryDistrict || defaultAddr?.city || buyerProfile.deliveryDistrict || 'Pune';
+    const resolvedState = deliveryState || defaultAddr?.state || buyerProfile.deliveryState || 'Maharashtra';
+
+    const result = await prisma.$transaction(async (tx) => {
+      const validatedLines = [];
+      let totalQuantityKg = 0;
+      let productSubtotal = 0;
+
+      for (const reqItem of items) {
+        const listing = await tx.produceListing.findUnique({
+          where: { id: reqItem.listingId },
+          include: {
+            farmer: { select: { id: true, userId: true } },
+            fpo: { select: { id: true, userId: true } },
+          },
+        });
+        if (!listing) {
+          throw new NotFoundError(`Produce listing ${reqItem.listingId}`);
+        }
+        const qty = Number(reqItem.quantityKg);
+        const freeQty = Math.max(0, Number(listing.totalQuantityKg) - Number(listing.reservedQty || 0) - Number(listing.soldQty || 0));
+        if (qty > freeQty) {
+          throw new ConflictError(`Insufficient stock for ${listing.cropName}: only ${freeQty} kg available.`);
+        }
+
+        const nextReserved = Number(listing.reservedQty || 0) + qty;
+        const nextStatus = nextReserved >= Number(listing.totalQuantityKg) - Number(listing.soldQty || 0) ? 'RESERVED' : 'PARTIALLY_RESERVED';
+        await tx.produceListing.update({
+          where: { id: listing.id },
+          data: { reservedQty: nextReserved, status: nextStatus },
+        });
+
+        totalQuantityKg += qty;
+        productSubtotal += qty * Number(listing.askingPricePerKg);
+        validatedLines.push({ listing, qty });
+      }
+
+      const cropSummary = [...new Set(validatedLines.map((l) => l.listing.cropName))].join(', ');
+      const maxPrice = Math.max(...validatedLines.map((l) => Number(l.listing.askingPricePerKg)));
+
+      const requirement = await tx.buyerRequirement.create({
+        data: {
+          buyerId: buyerProfile.id,
+          cropName: cropSummary,
+          quantityKg: totalQuantityKg,
+          maxPricePerKg: maxPrice,
+          requiredByDate: new Date(Date.now() + 3 * 86400000),
+          qualityGrade: validatedLines[0].listing.qualityGrade,
+          deliveryState: resolvedState,
+          deliveryDistrict: resolvedDistrict,
+          deliveryAddress: resolvedAddress,
+          notes: notes || null,
+          status: 'FULLY_MATCHED',
+        },
+      });
+
+      const proposal = await tx.allocationProposal.create({
+        data: {
+          requirementId: requirement.id,
+          totalAllocatedKg: totalQuantityKg,
+          matchScore: 98,
+          status: 'ACCEPTED',
+          consentDeadline: new Date(Date.now() + 48 * 3600000),
+          items: {
+            create: validatedLines.map(({ listing, qty }) => ({
+              listingId: listing.id,
+              farmerId: listing.farmerId,
+              fpoId: listing.fpoId || null,
+              allocatedQtyKg: qty,
+              proposedPricePerKg: listing.askingPricePerKg,
+              status: 'ACCEPTED',
+              consentAt: new Date(),
+            })),
+          },
+        },
+      });
+
+      const orderNumber = `SV-${new Date().getFullYear()}-${Date.now().toString().slice(-6)}`;
+      const agreedPriceTotal = Math.round(productSubtotal * 100) / 100;
+      const platformFee = Math.round(agreedPriceTotal * 0.02 * 100) / 100;
+
+      const order = await tx.order.create({
+        data: {
+          buyerId: buyerProfile.id,
+          requirementId: requirement.id,
+          orderNumber,
+          totalQuantityKg,
+          agreedPriceTotal,
+          status: 'CONFIRMED',
+          deliveryAddress: resolvedAddress,
+          notes: notes || null,
+        },
+      });
+
+      await tx.reservation.create({
+        data: {
+          proposalId: proposal.id,
+          orderId: order.id,
+          totalReservedKg: totalQuantityKg,
+        },
+      });
+
+      const escrowRef = `ESC-${Date.now().toString().slice(-8)}`;
+      const payment = await tx.payment.create({
+        data: {
+          orderId: order.id,
+          buyerId: buyerProfile.id,
+          totalAmount: agreedPriceTotal,
+          platformFee,
+          taxAmount: 0,
+          netFarmerPayout: agreedPriceTotal,
+          status: 'ESCROW_HELD',
+          providerName: 'MOCK_ESCROW',
+          providerRef: escrowRef,
+          paidAt: new Date(),
+        },
+      });
+
+      await tx.orderStatusEvent.create({
+        data: {
+          orderId: order.id,
+          fromStatus: null,
+          toStatus: 'CONFIRMED',
+          changedBy: req.user.id,
+          reason: `Buyer checkout submitted — ₹${agreedPriceTotal} held in escrow (${escrowRef})`,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          action: 'RESERVATION_CREATED',
+          entityType: 'Order',
+          entityId: order.id,
+          userId: req.user.id,
+          metadata: {
+            action: 'BUYER_CHECKOUT_ESCROW_HELD',
+            orderNumber,
+            totalQuantityKg,
+            totalAmount: agreedPriceTotal,
+            escrowRef,
+          },
+        },
+      });
+
+      const supplierUserIds = [
+        ...new Set(validatedLines.flatMap((l) => [l.listing.farmer?.userId, l.listing.fpo?.userId]).filter(Boolean)),
+      ];
+      for (const sUid of supplierUserIds) {
+        await tx.notification.create({
+          data: {
+            userId: sUid,
+            orderId: order.id,
+            type: 'ORDER_UPDATE',
+            title: `New Buyer Order ${orderNumber}`,
+            body: `${totalQuantityKg} kg of ${cropSummary} reserved (₹${agreedPriceTotal} held in escrow).`,
+          },
+        });
+      }
+
+      return { order, payment };
+    });
+
+    return sendSuccess(
+      res,
+      {
+        order: result.order,
+        payment: result.payment,
+        message: `Order ${result.order.orderNumber} placed. Funds (₹${result.order.agreedPriceTotal}) are securely held in escrow.`,
+      },
+      201,
+    );
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * POST /api/buyer/orders/:orderId/confirm-delivery
+ * Buyer confirms delivery satisfaction -> releases escrow to seller & marks ProduceListing SOLD.
+ */
+const confirmOrderDelivery = async (req, res, next) => {
+  try {
+    const buyerProfile = await getOrCreateBuyerProfile(req.user.id, req.user.name || 'Buyer');
+    const { orderId } = req.params;
+
+    const order = await prisma.order.findUnique({
+      where: { id: orderId },
+      include: {
+        payment: true,
+        reservation: { include: { proposal: { include: { items: true } } } },
+      },
+    });
+    if (!order || order.buyerId !== buyerProfile.id) {
+      throw new NotFoundError('Order');
+    }
+    if (['SETTLED', 'CANCELLED', 'DISPUTED'].includes(order.status)) {
+      throw new ConflictError(`Cannot confirm delivery while order is ${order.status}.`);
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const o = await tx.order.update({ where: { id: orderId }, data: { status: 'SETTLED' } });
+      if (order.payment) {
+        await tx.payment.update({
+          where: { orderId },
+          data: { status: 'RELEASED', releasedAt: new Date() },
+        });
+      }
+      for (const item of order.reservation?.proposal?.items || []) {
+        const listing = await tx.produceListing.findUnique({ where: { id: item.listingId } });
+        if (!listing) continue;
+        const qty = Number(item.allocatedQtyKg || 0);
+        const nextReserved = Math.max(0, Number(listing.reservedQty || 0) - qty);
+        const nextSold = Number(listing.soldQty || 0) + qty;
+        await tx.produceListing.update({
+          where: { id: listing.id },
+          data: {
+            reservedQty: nextReserved,
+            soldQty: nextSold,
+            status: nextSold >= Number(listing.totalQuantityKg) ? 'SOLD' : listing.status,
+          },
+        });
+      }
+      await tx.orderStatusEvent.create({
+        data: {
+          orderId,
+          fromStatus: order.status,
+          toStatus: 'SETTLED',
+          changedBy: req.user.id,
+          reason: 'Buyer confirmed delivery — escrow released to supplier',
+        },
+      });
+      await tx.auditLog.create({
+        data: {
+          action: 'PAYMENT_RELEASED',
+          entityType: 'Order',
+          entityId: orderId,
+          userId: req.user.id,
+          metadata: { action: 'BUYER_CONFIRMED_DELIVERY', orderNumber: order.orderNumber, totalAmount: order.agreedPriceTotal },
+        },
+      });
+      return o;
+    });
+
+    return sendSuccess(res, { order: updated, message: `Delivery confirmed and escrow released for ${order.orderNumber}.` });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * POST /api/buyer/orders/:orderId/dispute
+ * Buyer raises a quality/weight dispute -> holds/freezes escrow & routes to Admin Tab 4.
+ */
+const raiseOrderDispute = async (req, res, next) => {
+  try {
+    const buyerProfile = await getOrCreateBuyerProfile(req.user.id, req.user.name || 'Buyer');
+    const { orderId } = req.params;
+    const { disputeReason, disputeDescription, deliveredWeightKg, reportedGrade } = req.body;
+
+    const order = await prisma.order.findUnique({
+      where: { id: orderId },
+      include: {
+        payment: true,
+        requirement: true,
+        reservation: {
+          include: {
+            proposal: {
+              include: {
+                items: {
+                  include: {
+                    farmer: { select: { userId: true } },
+                    fpo: { select: { userId: true } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+    if (!order || order.buyerId !== buyerProfile.id) {
+      throw new NotFoundError('Order');
+    }
+    if (['SETTLED', 'CANCELLED'].includes(order.status)) {
+      throw new ConflictError(`Cannot raise dispute on an already ${order.status} order.`);
+    }
+    if (order.status === 'DISPUTED') {
+      throw new ConflictError('A dispute is already open for this order and under Admin review.');
+    }
+
+    const againstUserId =
+      order.reservation?.proposal?.items?.[0]?.farmer?.userId ||
+      order.reservation?.proposal?.items?.[0]?.fpo?.userId ||
+      null;
+
+    const ticket = await prisma.$transaction(async (tx) => {
+      await tx.order.update({ where: { id: orderId }, data: { status: 'DISPUTED' } });
+      if (order.payment) {
+        await tx.payment.update({ where: { orderId }, data: { status: 'DISPUTED' } });
+      }
+      const createdTicket = await tx.disputeTicket.create({
+        data: {
+          ticketNumber: `TKT-${new Date().getFullYear()}-${Date.now().toString().slice(-6)}`,
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+          ticketOrigin: 'BUYER_DELIVERY_CLAIM',
+          raisedByUserId: req.user.id,
+          raisedByRole: 'BUYER',
+          againstUserId,
+          disputeReason,
+          disputeDescription,
+          qualityAssaySummary: {
+            cropName: order.requirement?.cropName || null,
+            assumedGrade: order.requirement?.qualityGrade || 'GRADE_A',
+            assignedGrade: reportedGrade || 'QUALITY_DISPUTED',
+            contractedWeightKg: order.totalQuantityKg,
+            deliveredWeightKg: deliveredWeightKg != null ? Number(deliveredWeightKg) : null,
+          },
+          escrowStatus: 'DISPUTED',
+          escrowDepositRef: order.payment?.providerRef || null,
+          status: 'OPEN',
+        },
+      });
+      await tx.orderStatusEvent.create({
+        data: {
+          orderId,
+          fromStatus: order.status,
+          toStatus: 'DISPUTED',
+          changedBy: req.user.id,
+          reason: `Buyer raised dispute (${disputeReason}): ${disputeDescription}`,
+        },
+      });
+      await tx.auditLog.create({
+        data: {
+          action: 'ADMIN_ACTION',
+          entityType: 'DisputeTicket',
+          entityId: createdTicket.id,
+          userId: req.user.id,
+          metadata: {
+            action: 'BUYER_DISPUTE_RAISED',
+            ticketNumber: createdTicket.ticketNumber,
+            orderNumber: order.orderNumber,
+            disputeReason,
+          },
+        },
+      });
+      if (againstUserId) {
+        await tx.notification.create({
+          data: {
+            userId: againstUserId,
+            orderId: order.id,
+            type: 'ALERT',
+            title: `Dispute Opened on ${order.orderNumber}`,
+            body: `Buyer flagged ${disputeReason.replace(/_/g, ' ')}. Escrow frozen for Admin review.`,
+          },
+        });
+      }
+      return createdTicket;
+    });
+
+    return sendSuccess(
+      res,
+      {
+        ticket,
+        message: `Dispute ${ticket.ticketNumber} submitted. Escrow funds for ${order.orderNumber} are frozen for Admin review.`,
+      },
+      201,
+    );
+  } catch (err) {
+    next(err);
+  }
+};
+
 module.exports = {
   getProfile,
   updateProfile,
@@ -669,4 +1146,8 @@ module.exports = {
   getSettings,
   updateSettings,
   changePassword,
+  getOrders,
+  checkoutOrder,
+  confirmOrderDelivery,
+  raiseOrderDispute,
 };
