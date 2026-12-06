@@ -1,5 +1,4 @@
 import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
 import {
   Users,
   Search,
@@ -13,8 +12,6 @@ import {
   Mail,
   MapPin,
   AlertTriangle,
-  Microscope,
-  ArrowRight,
   BadgeCheck,
 } from 'lucide-react';
 import adminApi from '../../services/adminApi';
@@ -32,6 +29,7 @@ export default function AdminUsersPage() {
   const [roleFilter, setRoleFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL'); // 'ALL' | 'UNVERIFIED' | 'PENDING_VERIFICATION' | 'ACTIVE' | 'SUSPENDED'
   const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [summary, setSummary] = useState({
     unverifiedQueueCount: 0,
     pendingVerificationCount: 0,
@@ -44,13 +42,13 @@ export default function AdminUsersPage() {
   const [adminRemarks, setAdminRemarks] = useState('');
   const [confirmModal, setConfirmModal] = useState({ isOpen: false, user: null, targetStatus: null });
 
-  const fetchUsers = async () => {
+  const fetchUsers = async (overrideSearch = debouncedSearch) => {
     try {
       setLoading(true);
       const res = await adminApi.getUsers({
         role: roleFilter,
         status: statusFilter,
-        search: searchTerm,
+        search: overrideSearch,
       });
       setUsers(res.users || []);
       if (res.summary) setSummary(res.summary);
@@ -63,12 +61,17 @@ export default function AdminUsersPage() {
   };
 
   useEffect(() => {
-    fetchUsers();
-  }, [roleFilter, statusFilter]);
+    const t = setTimeout(() => setDebouncedSearch(searchTerm.trim()), 250);
+    return () => clearTimeout(t);
+  }, [searchTerm]);
+
+  useEffect(() => {
+    fetchUsers(debouncedSearch);
+  }, [roleFilter, statusFilter, debouncedSearch]);
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
-    fetchUsers();
+    fetchUsers(searchTerm.trim());
   };
 
   const handleUpdateStatus = async (user, newStatus, remarks = '') => {
@@ -130,7 +133,7 @@ export default function AdminUsersPage() {
   };
 
   // Metrics counts from DB summary + current list
-  const totalCount = users.length;
+  const totalCount = summary.totalStakeholders ?? users.length;
   const pendingCount = summary.unverifiedQueueCount ?? users.filter((u) => u.status === 'PENDING_VERIFICATION').length;
   const activeCount = summary.activeCount ?? users.filter((u) => u.status === 'ACTIVE').length;
   const suspendedCount = summary.suspendedCount ?? users.filter((u) => u.status === 'SUSPENDED').length;
@@ -152,23 +155,15 @@ export default function AdminUsersPage() {
               <Users size={24} />
             </span>
             <div>
-              <h1 className="text-xl font-bold text-slate-900">User Governance & KYC Verification Center</h1>
+              <h1 className="text-xl font-bold text-slate-900">Onboarding &amp; KYC Verification</h1>
               <p className="text-xs text-slate-500">
-                Department of Consumer Affairs (DoCA) • Farmer land verification, FPO society credentials, Corporate Buyer GSTINs & Transporter compliance
+                Review and approve genuine Farmers, FPOs, Buyers, and Logistics operators to prevent fraud and fake listings.
               </p>
             </div>
           </div>
         </div>
 
         <div className="flex items-center gap-2">
-          <Link
-            to="/admin/quality-assays"
-            className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 text-xs font-semibold flex items-center gap-1.5 shadow-sm"
-          >
-            <Microscope size={14} />
-            Field Inspectors KYC
-            <ArrowRight size={12} />
-          </Link>
           <button
             type="button"
             onClick={fetchUsers}
@@ -625,7 +620,9 @@ export default function AdminUsersPage() {
                     </div>
                     <div>
                       <span className="text-slate-500 block">Commercial Transport License</span>
-                      <span className="font-bold font-mono text-slate-900">{selectedUser.logisticsProfile.licenseNo || 'Not Submitted'}</span>
+                      <span className="font-bold font-mono text-slate-900">
+                        {selectedUser.logisticsProfile.drivingLicenceNo || selectedUser.logisticsProfile.licenseNo || 'Not Submitted'}
+                      </span>
                     </div>
                     <div className="col-span-3">
                       <span className="text-slate-500 block">Authorized Operating Districts</span>

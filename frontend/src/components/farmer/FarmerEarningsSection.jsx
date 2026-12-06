@@ -184,10 +184,23 @@ const FarmerEarningsSection = () => {
                         <span className="bg-blue-100 text-blue-800 px-2.5 py-1 rounded-full text-[10px] font-extrabold border border-blue-300">
                           {t('status.PARTIALLY_SETTLED', 'PARTIALLY PAID')}
                         </span>
+                      ) : item.status === 'DISPUTED' ? (
+                        <span className="bg-rose-100 text-rose-800 px-2.5 py-1 rounded-full text-[10px] font-extrabold border border-rose-300">
+                          {t('status.DISPUTED', 'DISPUTED')}
+                        </span>
+                      ) : item.status === 'REFUNDED' ? (
+                        <span className="bg-purple-100 text-purple-800 px-2.5 py-1 rounded-full text-[10px] font-extrabold border border-purple-300">
+                          {t('status.REFUNDED', 'REFUNDED')}
+                        </span>
                       ) : (
                         <span className="bg-amber-100 text-amber-800 px-2.5 py-1 rounded-full text-[10px] font-extrabold border border-amber-300">
                           {t('status.ESCROW_HELD', 'ESCROW HELD')}
                         </span>
+                      )}
+                      {item.arbitrationVerdict && (
+                        <div className="text-[10px] text-slate-500 mt-0.5">
+                          {item.arbitrationVerdict.replace(/_/g, ' ')}
+                        </div>
                       )}
                     </td>
                     <td className="py-3.5 px-4 text-slate-500">{item.settledDate}</td>

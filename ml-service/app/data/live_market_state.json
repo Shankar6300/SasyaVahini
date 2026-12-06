@@ -1,11 +1,11 @@
 {
   "metadata": {
-    "last_synced_at": "2026-12-06T04:30:09.762083",
+    "last_synced_at": "2026-12-06T14:17:57.525825",
     "data_source": "Agmarknet Live APMC Wholesale Bulletin (Ministry of Agriculture / DoCA)",
     "sync_status": "SUCCESS_UPDATED",
     "total_commodities": 24,
     "total_districts": 36,
-    "records_fetched_this_sync": 213,
+    "records_fetched_this_sync": 114,
     "last_updated_crops": [
       "Tomato",
       "Onion",
@@ -33,11 +33,6 @@
       "Turmeric"
     ],
     "bias_calibrated_crops": [
-      "Tomato",
-      "Onion",
-      "Potato",
-      "Brinjal",
-      "Cauliflower",
       "Cabbage",
       "Capsicum",
       "Cucumber",
@@ -48,10 +43,6 @@
       "Sugarcane",
       "Banana",
       "Grapes",
-      "Pomegranate",
-      "Mango",
-      "Papaya",
-      "Lemon",
       "Chilli",
       "Garlic",
       "Ginger",
@@ -64,7 +55,7 @@
       "category": "Vegetable",
       "perishability_tier": "HIGH",
       "msp_floor": 0.0,
-      "national_modal_price": 27.5,
+      "national_modal_price": 10.5,
       "national_min_price": 10.0,
       "national_max_price": 41.0,
       "daily_arrivals_tonnes": 3500.0,
@@ -81,16 +72,22 @@
             {
               "date": "04 Dec",
               "price_per_kg": 9.25,
-              "arrivals_tonnes": 21.3
+              "arrivals_tonnes": 7.8
             },
             {
               "date": "05 Dec",
+              "price_per_kg": 12.0,
+              "arrivals_tonnes": 21.3
+            },
+            {
+              "date": "06 Dec",
               "price_per_kg": 10.5,
               "arrivals_tonnes": 0.5
             }
           ],
           "recent_prices": [
             9.25,
+            12.0,
             10.5
           ]
         },
@@ -357,7 +354,7 @@
       "category": "Vegetable",
       "perishability_tier": "MEDIUM",
       "msp_floor": 0.0,
-      "national_modal_price": 36.0,
+      "national_modal_price": 28.0,
       "national_min_price": 12.0,
       "national_max_price": 52.0,
       "daily_arrivals_tonnes": 3500.0,
@@ -365,24 +362,24 @@
       "last_updated": "2026-12-06",
       "districts": {
         "Pune": {
-          "modal_price": 28.25,
-          "min_price": 24.86,
-          "max_price": 31.64,
+          "modal_price": 28.0,
+          "min_price": 24.64,
+          "max_price": 31.36,
           "arrivals_tonnes": 95.2,
           "last_updated": "2026-12-06",
           "recent_history": [
             {
-              "date": "04 Dec",
-              "price_per_kg": 30.0
+              "date": "05 Dec",
+              "price_per_kg": 29.33
             },
             {
-              "date": "05 Dec",
-              "price_per_kg": 28.25
+              "date": "06 Dec",
+              "price_per_kg": 28.0
             }
           ],
           "recent_prices": [
-            30.0,
-            28.25
+            29.33,
+            28.0
           ]
         },
         "Nashik": {
@@ -652,7 +649,7 @@
       "category": "Tuber",
       "perishability_tier": "LOW",
       "msp_floor": 0.0,
-      "national_modal_price": 22.0,
+      "national_modal_price": 11.0,
       "national_min_price": 8.0,
       "national_max_price": 55.0,
       "daily_arrivals_tonnes": 3500.0,
@@ -660,9 +657,9 @@
       "last_updated": "2026-12-06",
       "districts": {
         "Pune": {
-          "modal_price": 13.33,
-          "min_price": 11.73,
-          "max_price": 14.93,
+          "modal_price": 11.0,
+          "min_price": 9.68,
+          "max_price": 12.32,
           "arrivals_tonnes": 95.2,
           "last_updated": "2026-12-06",
           "recent_history": [
@@ -672,12 +669,17 @@
             },
             {
               "date": "05 Dec",
-              "price_per_kg": 13.33
+              "price_per_kg": 14.0
+            },
+            {
+              "date": "06 Dec",
+              "price_per_kg": 11.0
             }
           ],
           "recent_prices": [
             10.75,
-            13.33
+            14.0,
+            11.0
           ]
         },
         "Nashik": {
@@ -958,7 +960,7 @@
       "category": "Vegetable",
       "perishability_tier": "HIGH",
       "msp_floor": 0.0,
-      "national_modal_price": 40.0,
+      "national_modal_price": 35.0,
       "national_min_price": 10.0,
       "national_max_price": 54.0,
       "daily_arrivals_tonnes": 3500.0,
@@ -966,19 +968,24 @@
       "last_updated": "2026-12-06",
       "districts": {
         "Pune": {
-          "modal_price": 32.58,
-          "min_price": 28.67,
-          "max_price": 36.49,
+          "modal_price": 35.0,
+          "min_price": 30.8,
+          "max_price": 39.2,
           "arrivals_tonnes": 95.2,
           "last_updated": "2026-12-06",
           "recent_history": [
             {
               "date": "05 Dec",
-              "price_per_kg": 33.1
+              "price_per_kg": 31.0
+            },
+            {
+              "date": "06 Dec",
+              "price_per_kg": 35.0
             }
           ],
           "recent_prices": [
-            33.1
+            31.0,
+            35.0
           ]
         },
         "Nashik": {
@@ -1254,7 +1261,7 @@
       "category": "Vegetable",
       "perishability_tier": "HIGH",
       "msp_floor": 0.0,
-      "national_modal_price": 28.0,
+      "national_modal_price": 9.5,
       "national_min_price": 5.0,
       "national_max_price": 45.0,
       "daily_arrivals_tonnes": 3500.0,
@@ -1262,23 +1269,23 @@
       "last_updated": "2026-12-06",
       "districts": {
         "Pune": {
-          "modal_price": 6.75,
-          "min_price": 5.94,
-          "max_price": 7.56,
+          "modal_price": 9.5,
+          "min_price": 8.36,
+          "max_price": 10.64,
           "arrivals_tonnes": 95.2,
           "last_updated": "2026-12-06",
           "recent_prices": [
-            12.0,
-            6.75
+            7.0,
+            9.5
           ],
           "recent_history": [
             {
-              "date": "04 Dec",
-              "price_per_kg": 12.0
+              "date": "05 Dec",
+              "price_per_kg": 7.0
             },
             {
-              "date": "05 Dec",
-              "price_per_kg": 6.75
+              "date": "06 Dec",
+              "price_per_kg": 9.5
             }
           ]
         },
@@ -1548,26 +1555,31 @@
       "category": "Vegetable",
       "perishability_tier": "MEDIUM",
       "msp_floor": 0.0,
-      "national_modal_price": 22.0,
-      "national_min_price": 3.3,
-      "national_max_price": 40.0,
+      "national_modal_price": 24.0,
+      "national_min_price": 12.5,
+      "national_max_price": 32.5,
       "daily_arrivals_tonnes": 3500.0,
       "daily_volatility_pct": 0.08,
       "last_updated": "2026-12-06",
       "districts": {
         "Pune": {
-          "modal_price": 5.22,
-          "min_price": 4.59,
-          "max_price": 5.85,
+          "modal_price": 7.75,
+          "min_price": 6.82,
+          "max_price": 8.68,
           "arrivals_tonnes": 95.2,
           "last_updated": "2026-12-06",
           "recent_prices": [
-            4.86
+            3.77,
+            7.75
           ],
           "recent_history": [
             {
               "date": "05 Dec",
-              "price_per_kg": 4.86
+              "price_per_kg": 3.77
+            },
+            {
+              "date": "06 Dec",
+              "price_per_kg": 7.75
             }
           ]
         },
@@ -1838,7 +1850,8 @@
         22.0,
         22.0,
         25.0,
-        22.0
+        22.0,
+        24.0
       ]
     },
     "Capsicum": {
@@ -1846,17 +1859,17 @@
       "category": "Vegetable",
       "perishability_tier": "HIGH",
       "msp_floor": 0.0,
-      "national_modal_price": 50.0,
-      "national_min_price": 10.0,
+      "national_modal_price": 57.0,
+      "national_min_price": 27.5,
       "national_max_price": 85.0,
       "daily_arrivals_tonnes": 3500.0,
       "daily_volatility_pct": 0.08,
       "last_updated": "2026-12-06",
       "districts": {
         "Pune": {
-          "modal_price": 60.0,
-          "min_price": 52.8,
-          "max_price": 67.2,
+          "modal_price": 36.0,
+          "min_price": 31.68,
+          "max_price": 40.32,
           "arrivals_tonnes": 95.2,
           "last_updated": "2026-12-06"
         },
@@ -2114,7 +2127,8 @@
         50.0,
         50.0,
         50.0,
-        50.0
+        50.0,
+        57.0
       ]
     },
     "Cucumber": {
@@ -2124,15 +2138,15 @@
       "msp_floor": 0.0,
       "national_modal_price": 18.0,
       "national_min_price": 18.0,
-      "national_max_price": 23.0,
+      "national_max_price": 18.0,
       "daily_arrivals_tonnes": 3500.0,
       "daily_volatility_pct": 0.08,
       "last_updated": "2026-12-06",
       "districts": {
         "Pune": {
-          "modal_price": 60.0,
-          "min_price": 52.8,
-          "max_price": 67.2,
+          "modal_price": 36.0,
+          "min_price": 31.68,
+          "max_price": 40.32,
           "arrivals_tonnes": 95.2,
           "last_updated": "2026-12-06"
         },
@@ -2235,9 +2249,9 @@
           "last_updated": "2026-11-11"
         },
         "Hyderabad": {
-          "modal_price": 23.0,
-          "min_price": 23.0,
-          "max_price": 23.0,
+          "modal_price": 18.0,
+          "min_price": 18.0,
+          "max_price": 18.0,
           "arrivals_tonnes": 86.8,
           "last_updated": "2026-12-06",
           "recent_prices": [
@@ -2248,7 +2262,8 @@
             23.0,
             23.0,
             23.0,
-            23.0
+            23.0,
+            18.0
           ]
         },
         "Warangal": {
@@ -2400,6 +2415,7 @@
         18.0,
         18.0,
         18.0,
+        18.0,
         18.0
       ]
     },
@@ -2408,9 +2424,9 @@
       "category": "Grain",
       "perishability_tier": "DRY_GRAIN",
       "msp_floor": 22.75,
-      "national_modal_price": 27.5,
-      "national_min_price": 20.0,
-      "national_max_price": 30.0,
+      "national_modal_price": 26.0,
+      "national_min_price": 24.5,
+      "national_max_price": 26.25,
       "daily_arrivals_tonnes": 3500.0,
       "daily_volatility_pct": 0.03,
       "last_updated": "2026-12-06",
@@ -2718,7 +2734,8 @@
         27.5,
         27.5,
         27.5,
-        27.5
+        27.5,
+        26.0
       ]
     },
     "Rice": {
@@ -2726,17 +2743,17 @@
       "category": "Grain",
       "perishability_tier": "DRY_GRAIN",
       "msp_floor": 23.0,
-      "national_modal_price": 33.0,
-      "national_min_price": 21.5,
-      "national_max_price": 98.0,
+      "national_modal_price": 35.5,
+      "national_min_price": 22.0,
+      "national_max_price": 54.0,
       "daily_arrivals_tonnes": 3500.0,
       "daily_volatility_pct": 0.03,
       "last_updated": "2026-12-06",
       "districts": {
         "Pune": {
-          "modal_price": 60.0,
-          "min_price": 52.8,
-          "max_price": 67.2,
+          "modal_price": 36.0,
+          "min_price": 31.68,
+          "max_price": 40.32,
           "arrivals_tonnes": 95.2,
           "last_updated": "2026-12-06"
         },
@@ -3009,7 +3026,8 @@
         35.0,
         35.0,
         35.0,
-        33.0
+        33.0,
+        35.5
       ]
     },
     "Maize": {
@@ -3017,9 +3035,9 @@
       "category": "Grain",
       "perishability_tier": "DRY_GRAIN",
       "msp_floor": 22.25,
-      "national_modal_price": 29.07,
-      "national_min_price": 22.0,
-      "national_max_price": 32.5,
+      "national_modal_price": 26.5,
+      "national_min_price": 19.0,
+      "national_max_price": 31.13,
       "daily_arrivals_tonnes": 3500.0,
       "daily_volatility_pct": 0.04,
       "last_updated": "2026-12-06",
@@ -3324,7 +3342,8 @@
         29.07,
         29.07,
         29.07,
-        29.07
+        29.07,
+        26.5
       ]
     },
     "Soybean": {
@@ -3612,9 +3631,9 @@
       "category": "Commercial",
       "perishability_tier": "NON_PERISHABLE",
       "msp_floor": 75.21,
-      "national_modal_price": 90.25,
-      "national_min_price": 82.5,
-      "national_max_price": 92.8,
+      "national_modal_price": 90.0,
+      "national_min_price": 87.5,
+      "national_max_price": 103.0,
       "daily_arrivals_tonnes": 3500.0,
       "daily_volatility_pct": 0.03,
       "last_updated": "2026-12-06",
@@ -3897,7 +3916,8 @@
         90.25,
         90.25,
         90.25,
-        90.25
+        90.25,
+        90.0
       ]
     },
     "Sugarcane": {
@@ -3905,17 +3925,17 @@
       "category": "Commercial",
       "perishability_tier": "CRITICAL",
       "msp_floor": 3.4,
-      "national_modal_price": 3.2,
-      "national_min_price": 3.2,
-      "national_max_price": 3.2,
+      "national_modal_price": 4.3,
+      "national_min_price": 4.3,
+      "national_max_price": 4.3,
       "daily_arrivals_tonnes": 3500.0,
       "daily_volatility_pct": 0.02,
       "last_updated": "2026-12-06",
       "districts": {
         "Pune": {
-          "modal_price": 60.0,
-          "min_price": 52.8,
-          "max_price": 67.2,
+          "modal_price": 36.0,
+          "min_price": 31.68,
+          "max_price": 40.32,
           "arrivals_tonnes": 95.2,
           "last_updated": "2026-12-06"
         },
@@ -4183,7 +4203,8 @@
         3.2,
         3.2,
         3.2,
-        3.2
+        3.2,
+        4.3
       ]
     },
     "Banana": {
@@ -4191,22 +4212,22 @@
       "category": "Fruit",
       "perishability_tier": "HIGH",
       "msp_floor": 0.0,
-      "national_modal_price": 51.0,
+      "national_modal_price": 57.5,
       "national_min_price": 20.0,
-      "national_max_price": 67.0,
+      "national_max_price": 95.0,
       "daily_arrivals_tonnes": 3500.0,
       "daily_volatility_pct": 0.05,
       "last_updated": "2026-12-06",
       "districts": {
         "Pune": {
-          "modal_price": 50.0,
-          "min_price": 44.0,
-          "max_price": 56.0,
+          "modal_price": 35.0,
+          "min_price": 30.8,
+          "max_price": 39.2,
           "arrivals_tonnes": 95.2,
           "last_updated": "2026-12-06",
           "recent_prices": [
             15.0,
-            50.0
+            35.0
           ],
           "recent_history": [
             {
@@ -4214,8 +4235,8 @@
               "price_per_kg": 15.0
             },
             {
-              "date": "05 Dec",
-              "price_per_kg": 50.0
+              "date": "06 Dec",
+              "price_per_kg": 35.0
             }
           ]
         },
@@ -4473,7 +4494,8 @@
         51.0,
         36.0,
         36.0,
-        51.0
+        51.0,
+        57.5
       ]
     },
     "Grapes": {
@@ -4481,32 +4503,32 @@
       "category": "Fruit",
       "perishability_tier": "HIGH",
       "msp_floor": 0.0,
-      "national_modal_price": 110.0,
-      "national_min_price": 50.0,
-      "national_max_price": 175.0,
+      "national_modal_price": 115.0,
+      "national_min_price": 80.0,
+      "national_max_price": 180.0,
       "daily_arrivals_tonnes": 3500.0,
       "daily_volatility_pct": 0.09,
       "last_updated": "2026-12-06",
       "districts": {
         "Pune": {
-          "modal_price": 110.0,
-          "min_price": 96.8,
-          "max_price": 123.2,
+          "modal_price": 80.0,
+          "min_price": 70.4,
+          "max_price": 89.6,
           "arrivals_tonnes": 95.2,
           "last_updated": "2026-12-06",
           "recent_history": [
             {
-              "date": "03 Dec",
-              "price_per_kg": 100.0
-            },
-            {
               "date": "04 Dec",
               "price_per_kg": 110.0
+            },
+            {
+              "date": "06 Dec",
+              "price_per_kg": 80.0
             }
           ],
           "recent_prices": [
-            100.0,
-            110.0
+            110.0,
+            80.0
           ]
         },
         "Nashik": {
@@ -4786,7 +4808,8 @@
         110.0,
         110.0,
         110.0,
-        110.0
+        110.0,
+        115.0
       ]
     },
     "Pomegranate": {
@@ -4794,7 +4817,7 @@
       "category": "Fruit",
       "perishability_tier": "MEDIUM",
       "msp_floor": 0.0,
-      "national_modal_price": 150.0,
+      "national_modal_price": 85.0,
       "national_min_price": 30.0,
       "national_max_price": 220.0,
       "daily_arrivals_tonnes": 3500.0,
@@ -4802,9 +4825,9 @@
       "last_updated": "2026-12-06",
       "districts": {
         "Pune": {
-          "modal_price": 97.5,
-          "min_price": 85.8,
-          "max_price": 109.2,
+          "modal_price": 85.0,
+          "min_price": 74.8,
+          "max_price": 95.2,
           "arrivals_tonnes": 120.0,
           "last_updated": "2026-12-06",
           "recent_history": [
@@ -4814,12 +4837,17 @@
             },
             {
               "date": "05 Dec",
-              "price_per_kg": 97.5
+              "price_per_kg": 70.0
+            },
+            {
+              "date": "06 Dec",
+              "price_per_kg": 85.0
             }
           ],
           "recent_prices": [
             56.5,
-            97.5
+            70.0,
+            85.0
           ]
         },
         "Nashik": {
@@ -5097,7 +5125,7 @@
       "category": "Fruit",
       "perishability_tier": "HIGH",
       "msp_floor": 0.0,
-      "national_modal_price": 97.5,
+      "national_modal_price": 40.0,
       "national_min_price": 11.0,
       "national_max_price": 300.0,
       "daily_arrivals_tonnes": 3500.0,
@@ -5406,7 +5434,7 @@
       "category": "Fruit",
       "perishability_tier": "HIGH",
       "msp_floor": 0.0,
-      "national_modal_price": 35.0,
+      "national_modal_price": 20.0,
       "national_min_price": 27.5,
       "national_max_price": 42.5,
       "daily_arrivals_tonnes": 3500.0,
@@ -5414,14 +5442,15 @@
       "last_updated": "2026-12-06",
       "districts": {
         "Pune": {
-          "modal_price": 22.75,
-          "min_price": 20.02,
-          "max_price": 25.48,
+          "modal_price": 20.0,
+          "min_price": 17.6,
+          "max_price": 22.4,
           "arrivals_tonnes": 120.0,
           "last_updated": "2026-12-06",
           "recent_prices": [
             19.0,
-            22.75
+            13.0,
+            20.0
           ],
           "recent_history": [
             {
@@ -5430,7 +5459,11 @@
             },
             {
               "date": "05 Dec",
-              "price_per_kg": 22.75
+              "price_per_kg": 13.0
+            },
+            {
+              "date": "06 Dec",
+              "price_per_kg": 20.0
             }
           ]
         },
@@ -5696,7 +5729,7 @@
       "category": "Fruit",
       "perishability_tier": "MEDIUM",
       "msp_floor": 0.0,
-      "national_modal_price": 90.0,
+      "national_modal_price": 36.0,
       "national_min_price": 50.0,
       "national_max_price": 200.0,
       "daily_arrivals_tonnes": 3500.0,
@@ -5704,9 +5737,9 @@
       "last_updated": "2026-12-06",
       "districts": {
         "Pune": {
-          "modal_price": 60.0,
-          "min_price": 52.8,
-          "max_price": 67.2,
+          "modal_price": 36.0,
+          "min_price": 31.68,
+          "max_price": 40.32,
           "arrivals_tonnes": 95.2,
           "last_updated": "2026-12-06"
         },
@@ -5971,17 +6004,17 @@
       "category": "Spice",
       "perishability_tier": "MEDIUM",
       "msp_floor": 0.0,
-      "national_modal_price": 52.0,
-      "national_min_price": 16.0,
-      "national_max_price": 62.0,
+      "national_modal_price": 56.0,
+      "national_min_price": 28.0,
+      "national_max_price": 85.0,
       "daily_arrivals_tonnes": 3500.0,
       "daily_volatility_pct": 0.07,
       "last_updated": "2026-12-06",
       "districts": {
         "Pune": {
-          "modal_price": 60.0,
-          "min_price": 52.8,
-          "max_price": 67.2,
+          "modal_price": 36.0,
+          "min_price": 31.68,
+          "max_price": 40.32,
           "arrivals_tonnes": 95.2,
           "last_updated": "2026-12-06"
         },
@@ -6084,11 +6117,14 @@
           "last_updated": "2026-11-11"
         },
         "Hyderabad": {
-          "modal_price": 50.57,
-          "min_price": 43.49,
-          "max_price": 57.65,
+          "modal_price": 35.0,
+          "min_price": 35.0,
+          "max_price": 35.0,
           "arrivals_tonnes": 86.8,
-          "last_updated": "2026-11-11"
+          "last_updated": "2026-12-06",
+          "recent_prices": [
+            35.0
+          ]
         },
         "Warangal": {
           "modal_price": 41.15,
@@ -6249,7 +6285,8 @@
         52.0,
         55.0,
         52.0,
-        52.0
+        52.0,
+        56.0
       ]
     },
     "Garlic": {
@@ -6257,22 +6294,23 @@
       "category": "Spice",
       "perishability_tier": "LOW",
       "msp_floor": 0.0,
-      "national_modal_price": 220.0,
-      "national_min_price": 72.0,
-      "national_max_price": 280.0,
+      "national_modal_price": 200.0,
+      "national_min_price": 40.0,
+      "national_max_price": 265.0,
       "daily_arrivals_tonnes": 3500.0,
       "daily_volatility_pct": 0.06,
       "last_updated": "2026-12-06",
       "districts": {
         "Pune": {
-          "modal_price": 132.5,
-          "min_price": 116.6,
-          "max_price": 148.4,
+          "modal_price": 150.0,
+          "min_price": 132.0,
+          "max_price": 168.0,
           "arrivals_tonnes": 95.2,
           "last_updated": "2026-12-06",
           "recent_prices": [
             123.33,
-            132.5
+            140.0,
+            150.0
           ],
           "recent_history": [
             {
@@ -6281,7 +6319,11 @@
             },
             {
               "date": "05 Dec",
-              "price_per_kg": 132.5
+              "price_per_kg": 140.0
+            },
+            {
+              "date": "06 Dec",
+              "price_per_kg": 150.0
             }
           ]
         },
@@ -6540,7 +6582,8 @@
         220.0,
         220.0,
         220.0,
-        220.0
+        220.0,
+        200.0
       ]
     },
     "Ginger": {
@@ -6549,8 +6592,8 @@
       "perishability_tier": "MEDIUM",
       "msp_floor": 0.0,
       "national_modal_price": 85.0,
-      "national_min_price": 60.0,
-      "national_max_price": 133.5,
+      "national_min_price": 67.5,
+      "national_max_price": 155.0,
       "daily_arrivals_tonnes": 3500.0,
       "daily_volatility_pct": 0.06,
       "last_updated": "2026-12-06",
@@ -6568,11 +6611,16 @@
             },
             {
               "date": "05 Dec",
+              "price_per_kg": 50.0
+            },
+            {
+              "date": "06 Dec",
               "price_per_kg": 45.0
             }
           ],
           "recent_prices": [
             35.75,
+            50.0,
             45.0
           ]
         },
@@ -6828,6 +6876,7 @@
         85.0,
         85.0,
         85.0,
+        85.0,
         85.0
       ]
     },
@@ -6836,17 +6885,17 @@
       "category": "Spice",
       "perishability_tier": "NON_PERISHABLE",
       "msp_floor": 0.0,
-      "national_modal_price": 195.0,
-      "national_min_price": 10.0,
-      "national_max_price": 300.0,
+      "national_modal_price": 40.0,
+      "national_min_price": 40.0,
+      "national_max_price": 40.0,
       "daily_arrivals_tonnes": 3500.0,
       "daily_volatility_pct": 0.04,
       "last_updated": "2026-12-06",
       "districts": {
         "Pune": {
-          "modal_price": 60.0,
-          "min_price": 52.8,
-          "max_price": 67.2,
+          "modal_price": 36.0,
+          "min_price": 31.68,
+          "max_price": 40.32,
           "arrivals_tonnes": 95.2,
           "last_updated": "2026-12-06"
         },
@@ -7110,7 +7159,8 @@
         195.0,
         195.0,
         195.0,
-        195.0
+        195.0,
+        40.0
       ]
     }
   }

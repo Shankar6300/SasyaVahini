@@ -3,6 +3,7 @@ import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { Leaf, KeyRound } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../context/AuthContext';
+import { consumeAuthNotice } from '../services/auth.storage';
 import FormField from '../components/FormField';
 import Button from '../components/Button';
 import Alert from '../components/Alert';
@@ -37,6 +38,11 @@ export default function LoginPage() {
       setActiveRole(paramRole);
     }
   }, [location.search]);
+
+  useEffect(() => {
+    const notice = consumeAuthNotice();
+    if (notice) setApiError(notice);
+  }, []);
 
   const ROLE_REDIRECTS = {
     FARMER:    '/farmer',

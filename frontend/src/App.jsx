@@ -18,14 +18,11 @@ import BuyerDashboard     from './pages/buyer/BuyerDashboard';
 import LogisticsDashboard from './pages/logistics/LogisticsDashboard';
 import AdminDashboard     from './pages/admin/AdminDashboard';
 import AdminLayout        from './pages/admin/AdminLayout';
-import AdminOverviewPage  from './pages/admin/AdminOverviewPage';
+import AdminSecurityPage  from './pages/admin/AdminSecurityPage';
 import AdminFleetPage     from './pages/admin/AdminFleetPage';
 import AdminUsersPage     from './pages/admin/AdminUsersPage';
-import AdminDisputesPage      from './pages/admin/AdminDisputesPage';
-import AdminAuditLogsPage     from './pages/admin/AdminAuditLogsPage';
-import AdminQualityAssaysPage from './pages/admin/AdminQualityAssaysPage';
-import AdminConfigPage        from './pages/admin/AdminConfigPage';
-import AdminLoginPage         from './pages/admin/AdminLoginPage';
+import AdminDisputesPage  from './pages/admin/AdminDisputesPage';
+import AdminLoginPage     from './pages/admin/AdminLoginPage';
 import MarketIntelligencePage from './pages/MarketIntelligencePage';
 
 // Buyer auth pages (Phase 1)
@@ -42,7 +39,13 @@ function HomeRedirect() {
   const { isAuthenticated, isLoading, user } = useAuth();
   if (isLoading) return <PageSpinner />;
   if (!isAuthenticated) return <LandingPage />;
-  const map = { FARMER: '/farmer', FPO: '/fpo', BUYER: '/buyer', LOGISTICS: '/logistics', ADMIN: '/admin' };
+  const map = {
+    FARMER: '/farmer',
+    FPO: '/fpo',
+    BUYER: '/buyer',
+    LOGISTICS: '/logistics',
+    ADMIN: import.meta.env.VITE_APP_MODE === 'public' ? '/unauthorized' : '/admin',
+  };
   return <Navigate to={map[user?.role] ?? '/'} replace />;
 }
 
@@ -91,8 +94,10 @@ export default function App() {
         <Route path="/logistics/login"      element={<LogisticsLoginPage />} />
         <Route path="/logistics/register"   element={<RegisterPage />} />
 
-        {/* ── Isolated Admin Auth route (no public website navigation) ─ */}
-        <Route path="/admin/login"          element={<AdminLoginPage />} />
+        {/* ── Isolated Admin Auth route (disabled in public container) ─ */}
+        {import.meta.env.VITE_APP_MODE !== 'public' && (
+          <Route path="/admin/login"        element={<AdminLoginPage />} />
+        )}
 
         {/* Farmer — Member 2 will add child routes */}
         <Route
@@ -137,26 +142,23 @@ export default function App() {
           }
         />
 
-        {/* Admin — Members 1 (API) & 2 (UI) */}
-        <Route
-          path="/admin"
-          element={
-            <ProtectedRoute roles={['ADMIN']}>
-              <AdminLayout />
-            </ProtectedRoute>
-          }
-        >
-          <Route index element={<AdminOverviewPage />} />
-          <Route path="overview" element={<AdminOverviewPage />} />
-          <Route path="users" element={<AdminUsersPage />} />
-          <Route path="quality-assays" element={<AdminQualityAssaysPage />} />
-          <Route path="fleet" element={<AdminFleetPage />} />
-          <Route path="disputes" element={<AdminDisputesPage />} />
-          <Route path="governance-config" element={<AdminConfigPage />} />
-          <Route path="config" element={<Navigate to="/admin/governance-config" replace />} />
-          <Route path="audit-logs" element={<AdminAuditLogsPage />} />
-          <Route path="*" element={<Navigate to="/admin" replace />} />
-        </Route>
+        {/* Admin — Members 1 (API) & 2 (UI) (excluded from public-only container build) */}
+        {import.meta.env.VITE_APP_MODE !== 'public' && (
+          <Route
+            path="/admin"
+            element={
+              <ProtectedRoute roles={['ADMIN']}>
+                <AdminLayout />
+              </ProtectedRoute>
+            }
+          >
+            <Route index element={<AdminSecurityPage />} />
+            <Route path="users" element={<AdminUsersPage />} />
+            <Route path="fleet" element={<AdminFleetPage />} />
+            <Route path="disputes" element={<AdminDisputesPage />} />
+            <Route path="*" element={<Navigate to="/admin" replace />} />
+          </Route>
+        )}
 
         {/* 404 */}
         <Route path="*" element={

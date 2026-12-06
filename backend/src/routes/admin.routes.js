@@ -1,8 +1,10 @@
 /**
  * SasyaVahini — Admin & Governance Routes
- * Role-protected administrative interface endpoints backed by PostgreSQL / Prisma.
- *
- * Owner: Member 2 / Member 4 (Admin Portal & Governance)
+ * Role-protected administrative interface strictly covering the 4 core features:
+ *   1. System Security & Access Management (Health, Admin Roles, Financial Override Logs)
+ *   2. Onboarding & KYC Verification (Farmers, FPOs, Buyers, Logistics)
+ *   3. Basic Fleet & Driver Eligibility (Commercial Permits & Active Driver Licences)
+ *   4. Payment & Escrow Resolution (Held Escrow & Quality/Weight Dispute Arbitration)
  */
 
 const { Router } = require('express');
@@ -14,43 +16,24 @@ const router = Router();
 // All admin routes strictly require valid JWT and role === 'ADMIN'
 router.use(authenticate, requireRole('ADMIN'));
 
-// Executive Platform Overview & KPIs
+// 1. System Security, Platform Health, Admin Roles & Financial Override Audit Record
 router.get('/overview', adminController.getOverview);
+router.get('/admins', adminController.getAdmins);
+router.post('/admins', adminController.createAdmin);
+router.patch('/admins/:id/status', adminController.updateAdminStatus);
+router.get('/audit-logs', adminController.getAuditLogs);
 
-// User & Onboarding Queue Governance
+// 2. Onboarding & KYC Verification
 router.get('/users', adminController.getUsers);
 router.patch('/users/:id/status', adminController.updateUserStatus);
 
-// Fleet & Driver Verification Queue (updates LogisticsProfile + parent User atomically)
+// 3. Basic Fleet & Driver Eligibility
 router.get('/fleet', adminController.getFleetQueue);
 router.patch('/fleet/vehicles/:id/verify', adminController.verifyFleetVehicle);
 router.patch('/fleet/drivers/:id/verify', adminController.verifyFleetDriver);
 
-// Authorized Field Quality Inspectors Console
-router.get('/inspectors', adminController.getInspectors);
-router.post('/inspectors', adminController.createInspector);
-router.patch('/inspectors/:id/status', adminController.updateInspectorStatus);
-
-// Farm-Gate Quality Assay Audit & Anomaly Monitor
-router.get('/quality-assays', adminController.getQualityAssays);
-router.patch('/quality-assays/:id/audit', adminController.auditQualityAssay);
-
-// Dispute Arbitration & Escrow Resolution
+// 4. Payment & Escrow Resolution
 router.get('/disputes', adminController.getDisputes);
 router.post('/disputes/:id/resolve', adminController.resolveDispute);
-
-// PlatformConfig Rate Card & Guardrails
-router.get('/config', adminController.getPlatformConfig);
-router.put('/config', adminController.updatePlatformConfig);
-router.delete('/config', adminController.deletePlatformConfig);
-
-// VehicleSpec Rate Card CRUD
-router.get('/vehicle-specs', adminController.getVehicleSpecs);
-router.post('/vehicle-specs', adminController.createVehicleSpec);
-router.patch('/vehicle-specs/:id', adminController.updateVehicleSpec);
-router.delete('/vehicle-specs/:id', adminController.deleteVehicleSpec);
-
-// System Audit Logs
-router.get('/audit-logs', adminController.getAuditLogs);
 
 module.exports = router;

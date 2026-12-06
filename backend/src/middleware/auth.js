@@ -20,14 +20,15 @@
  */
 
 const jwt = require('jsonwebtoken');
+const prisma = require('../lib/prisma');
 const { AuthenticationError, AuthorizationError } = require('../utils/errors');
 const logger = require('../utils/logger');
 
 /**
- * Verify access token and attach decoded user payload to req.user.
- * Throws AuthenticationError if token is missing, malformed, or expired.
+ * Verify access token, confirm account is not suspended in PostgreSQL,
+ * and attach live user payload to req.user.
  */
-const authenticate = (req, _res, next) => {
+const authenticate = async (req, _res, next) => {
   try {
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -37,12 +38,32 @@ const authenticate = (req, _res, next) => {
     const token = authHeader.slice(7);
     const payload = jwt.verify(token, process.env.JWT_ACCESS_SECRET);
 
-    // Attach minimal user info to request
+    let liveStatus = payload.status;
+    let liveRole = payload.role;
+
+    if (prisma?.user && typeof prisma.user.findUnique === 'function') {
+      try {
+        const dbUser = await prisma.user.findUnique({
+          where: { id: payload.sub },
+          select: { status: true, role: true },
+        });
+        if (dbUser) {
+          if (dbUser.status === 'SUSPENDED') {
+            throw new AuthenticationError('Your account has been suspended by an administrator.');
+          }
+          liveStatus = dbUser.status;
+          liveRole = dbUser.role;
+        }
+      } catch (dbErr) {
+        if (dbErr instanceof AuthenticationError) throw dbErr;
+      }
+    }
+
     req.user = {
       id: payload.sub,
       email: payload.email,
-      role: payload.role,
-      status: payload.status,
+      role: liveRole,
+      status: liveStatus,
     };
 
     next();

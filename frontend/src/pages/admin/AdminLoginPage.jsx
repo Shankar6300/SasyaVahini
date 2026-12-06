@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { ShieldCheck, Lock } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { consumeAuthNotice } from '../../services/auth.storage';
 import FormField from '../../components/FormField';
 import Button from '../../components/Button';
 import Alert from '../../components/Alert';
@@ -18,6 +19,11 @@ export default function AdminLoginPage() {
   const [errors, setErrors] = useState({});
   const [apiError, setApiError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    const notice = consumeAuthNotice();
+    if (notice) setApiError(notice);
+  }, []);
 
   if (isLoading) {
     return <PageSpinner message="Checking administrator session..." />;
@@ -97,7 +103,7 @@ export default function AdminLoginPage() {
             value={form.email}
             onChange={handleChange}
             error={errors.email}
-            placeholder="admin@demo.sasyavahini.in"
+            placeholder="admin@sasyavahini.in"
           />
 
           <FormField

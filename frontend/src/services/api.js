@@ -12,7 +12,7 @@
  */
 
 import axios from 'axios';
-import { getAccessToken, getRefreshToken, setTokens, clearSession, isPreviewSession } from './auth.storage';
+import { getAccessToken, getRefreshToken, setTokens, clearSession, isPreviewSession, setAuthNotice } from './auth.storage';
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
 
@@ -47,10 +47,19 @@ api.interceptors.response.use(
       return Promise.reject(normalizeError(error));
     }
 
-    // Do not attempt token refresh for authentication requests
+    // Do not attempt token refresh for authentication requests or explicit suspension rejections
     const isAuthEndpoint = originalRequest?.url?.includes('/auth/login') ||
                            originalRequest?.url?.includes('/auth/register') ||
                            originalRequest?.url?.includes('/auth/refresh');
+    const serverMsg = error.response?.data?.error?.message || '';
+    const isSuspendedError = serverMsg.toLowerCase().includes('suspended');
+
+    if (error.response?.status === 401 && isSuspendedError && !isAuthEndpoint) {
+      clearSession();
+      setAuthNotice(serverMsg);
+      window.dispatchEvent(new CustomEvent('sv:auth-invalidated', { detail: { message: serverMsg } }));
+      return Promise.reject(normalizeError(error));
+    }
 
     const errCode = error.response?.data?.error?.code;
     const errMsg = String(error.response?.data?.error?.message || '');
@@ -106,6 +115,7 @@ api.interceptors.response.use(
         pendingRequests.forEach(({ reject }) => reject(new Error('Session expired. Please log in again.')));
         pendingRequests = [];
         clearSession();
+        window.dispatchEvent(new CustomEvent('sv:auth-invalidated', { detail: { message: '' } }));
 
         const isAuthMe = originalRequest?.url?.includes('/auth/me');
         const pathname = window.location.pathname;

@@ -1,67 +1,46 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
-  LayoutDashboard,
   Users,
   Truck,
   Scale,
-  FileText,
   ShieldCheck,
   Menu,
   X,
   Shield,
   Activity,
   Lock,
-  Microscope,
-  Sliders,
   LogOut,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import api from '../../services/api';
 import RoleBadge from '../../components/RoleBadge';
 
 const ADMIN_NAVIGATION = [
   {
-    name: 'Overview Dashboard',
+    name: 'System Security & Access',
     path: '/admin',
     end: true,
-    icon: LayoutDashboard,
-    description: 'GMV, Price Realization & Spoilage Saved',
+    icon: ShieldCheck,
+    description: 'Admin roles, platform health & overrides',
   },
   {
-    name: 'User & KYC Governance',
+    name: 'Onboarding & KYC Verification',
     path: '/admin/users',
     icon: Users,
-    description: 'Farmer, FPO, Buyer & Transporter KYC',
+    description: 'Review Farmers, FPOs, Buyers & Logistics',
   },
   {
-    name: 'Quality Assay & Inspectors',
-    path: '/admin/quality-assays',
-    icon: Microscope,
-    description: 'Field graders, moisture audit & anomalies',
-  },
-  {
-    name: 'Commercial Fleet & Drivers',
+    name: 'Fleet & Driver Eligibility',
     path: '/admin/fleet',
     icon: Truck,
-    description: 'DoCA RTO, insurance & permit queue',
+    description: 'Commercial permits & active licences',
   },
   {
-    name: 'Dispute & Escrow Center',
+    name: 'Payment & Escrow Resolution',
     path: '/admin/disputes',
     icon: Scale,
-    description: '360° logs, assay proof & escrow override',
-  },
-  {
-    name: 'Rate Card & Guardrails',
-    path: '/admin/governance-config',
-    icon: Sliders,
-    description: 'Commission caps, freight & MSP floors',
-  },
-  {
-    name: 'Audit Trail & Compliance',
-    path: '/admin/audit-logs',
-    icon: FileText,
-    description: 'Security, financial & config audit logs',
+    description: 'Held funds & quality/weight disputes',
   },
 ];
 
@@ -70,6 +49,25 @@ export default function AdminLayout() {
   const location = useLocation();
   const navigate = useNavigate();
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [dbConnected, setDbConnected] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    const checkHealth = async () => {
+      try {
+        const res = await api.get('/health');
+        if (active) setDbConnected(res.data?.data?.database === 'connected' || res.data?.success === true);
+      } catch {
+        if (active) setDbConnected(false);
+      }
+    };
+    checkHealth();
+    const timer = setInterval(checkHealth, 30000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, []);
 
   const handleLogout = async () => {
     await logout();
@@ -124,9 +122,29 @@ export default function AdminLayout() {
                 <p className="text-[11px] text-slate-500 font-medium">Department of Consumer Affairs</p>
               </div>
             </div>
-            <div className="mt-3 flex items-center gap-2 bg-emerald-50 text-emerald-800 px-2.5 py-1 rounded-md text-[11px] font-semibold">
-              <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse"></span>
-              Platform Status: Operational
+            <div
+              className={`mt-3 flex items-center gap-2 px-2.5 py-1 rounded-md text-[11px] font-semibold ${
+                dbConnected === false
+                  ? 'bg-rose-50 text-rose-800'
+                  : dbConnected === true
+                  ? 'bg-emerald-50 text-emerald-800'
+                  : 'bg-slate-100 text-slate-600'
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  dbConnected === false
+                    ? 'bg-rose-600'
+                    : dbConnected === true
+                    ? 'bg-emerald-600 animate-pulse'
+                    : 'bg-slate-400'
+                }`}
+              ></span>
+              {dbConnected === false
+                ? 'Platform Status: Degraded'
+                : dbConnected === true
+                ? 'Platform Status: Operational'
+                : 'Checking Status...'}
             </div>
           </div>
 
@@ -212,9 +230,21 @@ export default function AdminLayout() {
             <span className="text-xs font-bold text-slate-800">{getPageTitle()}</span>
           </div>
           <div className="flex items-center gap-3">
-            <div className="flex items-center gap-1.5 text-xs text-slate-600 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
-              <Activity size={13} className="text-emerald-600" />
-              <span>PostgreSQL Connected</span>
+            <div
+              className={`flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full border ${
+                dbConnected === false
+                  ? 'text-rose-700 bg-rose-50 border-rose-200'
+                  : 'text-slate-600 bg-emerald-50 border-emerald-200'
+              }`}
+            >
+              <Activity size={13} className={dbConnected === false ? 'text-rose-600' : 'text-emerald-600'} />
+              <span>
+                {dbConnected === false
+                  ? 'PostgreSQL Offline'
+                  : dbConnected === true
+                  ? 'PostgreSQL Connected'
+                  : 'Checking DB...'}
+              </span>
             </div>
             <div className="flex items-center gap-2 pl-2 border-l border-slate-200">
               <RoleBadge role={user?.role || 'ADMIN'} />
