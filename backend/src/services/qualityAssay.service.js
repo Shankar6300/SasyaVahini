@@ -591,6 +591,20 @@ async function recordDirectOrderQualityAssay({ orderId, assayedByUserId, userRol
   const sizeUniformityScoreInt = parseInt(assayData.sizeUniformityScore, 10);
   const colorMaturityScoreInt = parseInt(assayData.colorMaturityScore, 10);
   const photoUrlsList = Array.isArray(assayData.photoUrls) ? assayData.photoUrls.filter(Boolean) : [];
+  let resolvedInspectorId = null;
+  if (assayData.inspectorId) {
+    const fiById = await prisma.fieldInspector.findUnique({
+      where: { id: assayData.inspectorId },
+      select: { id: true }
+    });
+    resolvedInspectorId = fiById?.id || null;
+  } else if (assayerUser?.email) {
+    const fiByEmail = await prisma.fieldInspector.findFirst({
+      where: { email: assayerUser.email },
+      select: { id: true }
+    });
+    resolvedInspectorId = fiByEmail?.id || null;
+  }
   const now = new Date();
 
   const [createdAssay, updatedOrder] = await prisma.$transaction(async (tx) => {
@@ -620,7 +634,7 @@ async function recordDirectOrderQualityAssay({ orderId, assayedByUserId, userRol
         photoUrls: photoUrlsList,
         evidenceAttachments: photoUrlsList.map((url, idx) => ({ url, label: `Farm-Gate Photo ${idx + 1}` })),
         inspectorNotes: assayData.inspectorNotes || null,
-        inspectorId: assayedByUserId,
+        inspectorId: resolvedInspectorId,
         inspectorName,
         inspectorRole: effectiveAssayerRole,
         isInspectorVerified,
