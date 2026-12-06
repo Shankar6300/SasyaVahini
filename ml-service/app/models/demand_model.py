@@ -28,6 +28,9 @@ from app.config import (
     MODEL_METADATA_PATH,
     MODEL_VERSION,
     PRICE_MODEL_PATH,
+    PRICE_P10_MODEL_PATH,
+    PRICE_P50_MODEL_PATH,
+    PRICE_P90_MODEL_PATH,
 )
 from app.training.features import (
     COMMODITY_PROFILES,
@@ -50,6 +53,9 @@ _model_p10 = None
 _model_p50 = None
 _model_p90 = None
 _price_model = None
+_price_p10 = None
+_price_p50 = None
+_price_p90 = None
 _feature_columns: List[str] = []
 _cqr_offsets: Dict[Any, Any] = {}
 _metadata: dict = {}
@@ -60,7 +66,7 @@ _models_loaded = False
 
 def load_models() -> bool:
     """Load all quantile, price, feature schema, and CQR calibration artifacts."""
-    global _model_p10, _model_p50, _model_p90, _price_model, _feature_columns
+    global _model_p10, _model_p50, _model_p90, _price_model, _price_p10, _price_p50, _price_p90, _feature_columns
     global _cqr_offsets, _metadata, _demand_transform, _price_transform, _models_loaded
 
     try:
@@ -73,6 +79,9 @@ def load_models() -> bool:
         _model_p50 = joblib.load(DEMAND_P50_MODEL_PATH)
         _model_p90 = joblib.load(DEMAND_P90_MODEL_PATH)
         _price_model = joblib.load(PRICE_MODEL_PATH)
+        _price_p10 = joblib.load(PRICE_P10_MODEL_PATH) if PRICE_P10_MODEL_PATH.exists() else _price_model
+        _price_p50 = joblib.load(PRICE_P50_MODEL_PATH) if PRICE_P50_MODEL_PATH.exists() else _price_model
+        _price_p90 = joblib.load(PRICE_P90_MODEL_PATH) if PRICE_P90_MODEL_PATH.exists() else _price_model
         _feature_columns = joblib.load(FEATURE_COLUMNS_PATH)
 
         if CQR_OFFSETS_PATH.exists():
@@ -603,6 +612,22 @@ def predict_demand(
     else:
         explanations.append("Steady mandi arrivals are keeping local supply comfortable")
 
+    raw_hist = list(spot_info.get("recent_history", []))[-6:]
+    arr_buf = [round(float(x) / 1000.0, 1) for x in spot_info.get("recent_arrivals_kg", [])[-6:] if float(x) > 0]
+    default_arr_t = round(float(spot_info.get("arrivals_tonnes") or (supply / 1000.0)), 1)
+    if len(raw_hist) < 6:
+        existing_dates = {h.get("date") for h in raw_hist}
+        anchor_p = float(raw_hist[0]["price_per_kg"]) if raw_hist else float(spot_price)
+        padded = []
+        for d_off in range(6, 0, -1):
+            lbl = (base_dt - timedelta(days=d_off)).strftime("%d %b")
+            if lbl not in existing_dates:
+                padded.append({"date": lbl, "price_per_kg": round(anchor_p, 2)})
+        raw_hist = (padded + raw_hist)[-6:]
+    for i, h in enumerate(raw_hist):
+        if "arrivals_tonnes" not in h:
+            h["arrivals_tonnes"] = arr_buf[i] if i < len(arr_buf) else default_arr_t
+
     return {
         "crop": crop,
         "district": norm_district,
@@ -616,6 +641,9 @@ def predict_demand(
         "recommended_price_per_kg": recommended_price,
         "spot_price_used": spot_price,
         "spot_price_source": spot_source,
+        "recent_prices": [h["price_per_kg"] for h in raw_hist],
+        "recent_history": raw_hist,
+        "arrivals_tonnes": spot_info.get("arrivals_tonnes"),
         "msp_floor": msp_floor if msp_floor > 0 else None,
         "guardrails_applied": guardrails_applied,
         "price_elasticity": elasticity,
@@ -746,15 +774,29 @@ def predict_price(
     if msp_floor > 0:
         explanations.append(f"Minimum Support Price floor protected at Rs. {msp_floor:.2f}/kg")
 
+    p10_price = round(float(_decode_price_predictions(np.asarray([float(_price_p10.predict(df_input.to_numpy(dtype=np.float32))[0])]), spot_price=spot_price)[0]), 2) if (_models_loaded and _price_p10 is not None) else price_min
+    p50_price = rec_price
+    p90_price = round(float(_decode_price_predictions(np.asarray([float(_price_p90.predict(df_input.to_numpy(dtype=np.float32))[0])]), spot_price=spot_price)[0]), 2) if (_models_loaded and _price_p90 is not None) else price_max
+    if p10_price > p50_price:
+        p10_price = round(min(p10_price, p50_price * 0.96), 2)
+    if p90_price < p50_price:
+        p90_price = round(max(p90_price, p50_price * 1.04), 2)
+
     return {
         "crop": crop,
         "district": norm_district,
         "recommended_price_per_kg": rec_price,
+        "price_p10_per_kg": p10_price,
+        "price_p50_per_kg": p50_price,
+        "price_p90_per_kg": p90_price,
         "price_range_min": price_min,
         "price_range_max": price_max,
         "currency": "INR",
         "spot_price_used": spot_price,
         "spot_price_source": spot_source,
+        "recent_prices": [round(float(x), 2) for x in spot_info.get("recent_prices", [])[-7:]],
+        "recent_history": spot_info.get("recent_history", [])[-6:],
+        "arrivals_tonnes": spot_info.get("arrivals_tonnes"),
         "msp_floor": msp_floor if msp_floor > 0 else None,
         "guardrails_applied": guardrails_applied,
         "elasticity_coefficient": elasticity,

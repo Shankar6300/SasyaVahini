@@ -1,7 +1,7 @@
 {
   "version": "0.7.0-multi-principle-cqr",
   "status": "CHAMPION",
-  "promoted_at": "2026-12-02T15:37:12.532456",
+  "promoted_at": "2026-12-06T03:49:18.419542",
   "trained_records": 2181850,
   "feature_count": 144,
   "macro_features_enabled": true,
@@ -65,7 +65,7 @@
   ],
   "model_version": "0.7.0-multi-principle-cqr",
   "algorithm": "HistGradientBoosting Multi-Principle Quantile (log-rel Demand + log-ret Price) + Per-Horizon CQR",
-  "trained_at": "2026-12-02T15:37:12.532500",
+  "trained_at": "2026-12-06T03:49:18.419615",
   "training_paradigm": "chronological walk-forward CV + target-date embargo Train/Cal/Test",
   "target_transform": "log_relative_arrival",
   "price_target_transform": "log_return_spot",

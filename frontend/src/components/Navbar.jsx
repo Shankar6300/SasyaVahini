@@ -30,7 +30,7 @@ export default function Navbar({
     ],
     BUYER: [
       { label: t('nav.dashboard', 'Dashboard'), to: '/buyer' },
-      { label: t('nav.priceDiscovery', 'AI Price Intelligence'), to: '/market-intelligence' },
+      { label: t('nav.marketIntelligence', 'Market Intelligence'), to: '/market-intelligence' },
       { label: t('buyer.browse', 'Marketplace'), to: '/buyer/marketplace' },
     ],
     LOGISTICS: [],
