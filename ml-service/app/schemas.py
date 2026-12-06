@@ -100,6 +100,18 @@ class DemandForecastResponse(BaseModel):
         None,
         description="Econometrically cleared listing price per kg",
     )
+    price_p10_per_kg: Optional[float] = Field(
+        None,
+        description="Worst-case (10th percentile) expected price per kg",
+    )
+    price_p50_per_kg: Optional[float] = Field(
+        None,
+        description="Average-case (50th percentile) expected price per kg",
+    )
+    price_p90_per_kg: Optional[float] = Field(
+        None,
+        description="Best-case (90th percentile) expected price per kg",
+    )
     spot_price_used: Optional[float] = Field(
         None,
         description="Spot price anchor used for the forecast baseline (₹/kg)",
@@ -107,6 +119,18 @@ class DemandForecastResponse(BaseModel):
     spot_price_source: Optional[str] = Field(
         None,
         description="Source of the spot price: 'user_specified', 'live_agmarknet_apmc', or 'profile_baseline'",
+    )
+    recent_prices: List[float] = Field(
+        default_factory=list,
+        description="Recent past daily mandi prices (₹/kg) leading up to today",
+    )
+    recent_history: List[dict] = Field(
+        default_factory=list,
+        description="Dated past mandi price records [{date, price_per_kg, arrivals_tonnes}]",
+    )
+    arrivals_tonnes: Optional[float] = Field(
+        None,
+        description="Recent daily mandi arrivals in tonnes",
     )
     msp_floor: Optional[float] = Field(
         None,
@@ -165,6 +189,9 @@ class PriceRecommendResponse(BaseModel):
     crop: str
     district: str
     recommended_price_per_kg: float
+    price_p10_per_kg: Optional[float] = None
+    price_p50_per_kg: Optional[float] = None
+    price_p90_per_kg: Optional[float] = None
     price_range_min: float
     price_range_max: float
     currency: str = "INR"

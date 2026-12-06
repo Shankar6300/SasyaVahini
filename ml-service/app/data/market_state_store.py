@@ -148,6 +148,7 @@ def get_live_spot_data(crop: str, district: str) -> Dict[str, Any]:
                 "arrivals_tonnes": round(arr_tonnes, 2),
                 "baseline_arrival_kg": round(float(sum(a_hist) / len(a_hist)), 1),
                 "recent_prices": p_hist,
+                "recent_history": dist_entry.get("recent_history", []),
                 "recent_arrivals_kg": a_hist,
                 "state_modal_price": round(nat_modal, 2),
                 "daily_volatility_pct": volatility,

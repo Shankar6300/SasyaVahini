@@ -43,6 +43,9 @@ from app.config import (
     MODEL_METADATA_PATH,
     MODEL_VERSION,
     PRICE_MODEL_PATH,
+    PRICE_P10_MODEL_PATH,
+    PRICE_P50_MODEL_PATH,
+    PRICE_P90_MODEL_PATH,
 )
 from app.training.features import (
     COMMODITY_PROFILES,
@@ -533,6 +536,32 @@ def train():
     price_model.fit(X_p_tr, y_p_tr, sample_weight=w_p_tr)
     pred_p_te = _decode_price_log_ret(price_model.predict(X_p_te), spot_p_te)
 
+    price_p10 = HistGradientBoostingRegressor(
+        loss="quantile",
+        quantile=0.10,
+        max_iter=200,
+        max_leaf_nodes=63,
+        learning_rate=0.05,
+        min_samples_leaf=70,
+        max_bins=255,
+        early_stopping=False,
+        random_state=42,
+    )
+    price_p10.fit(X_p_tr, y_p_tr, sample_weight=w_p_tr)
+
+    price_p90 = HistGradientBoostingRegressor(
+        loss="quantile",
+        quantile=0.90,
+        max_iter=200,
+        max_leaf_nodes=63,
+        learning_rate=0.05,
+        min_samples_leaf=70,
+        max_bins=255,
+        early_stopping=False,
+        random_state=42,
+    )
+    price_p90.fit(X_p_tr, y_p_tr, sample_weight=w_p_tr)
+
     test_r2 = float(r2_score(y_p_te_raw, pred_p_te))
     test_mae = float(mean_absolute_error(y_p_te_raw, pred_p_te))
     price_mape = safe_mape(y_p_te_raw, pred_p_te)
@@ -603,6 +632,9 @@ def train():
     joblib.dump(model_p90, DEMAND_P90_MODEL_PATH)
     joblib.dump(model_p50, DEMAND_MODEL_PATH)
     joblib.dump(price_model, PRICE_MODEL_PATH)
+    joblib.dump(price_p10, PRICE_P10_MODEL_PATH)
+    joblib.dump(price_model, PRICE_P50_MODEL_PATH)
+    joblib.dump(price_p90, PRICE_P90_MODEL_PATH)
     joblib.dump(feature_cols, FEATURE_COLUMNS_PATH)
     joblib.dump(cqr_offsets, CQR_OFFSETS_PATH)
 

@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime
+import html
 import json
 import logging
 import os
+import re
 import time
 from typing import Any, Dict, List, Optional
 import urllib.parse
@@ -67,6 +69,96 @@ def _fetch_agmarknet_batch(commodity: str, offset: int = 0, limit: int = 20, ret
     return None
 
 
+_COMMODITYONLINE_SLUGS: Dict[str, str] = {
+    "Tomato": "tomato",
+    "Onion": "onion",
+    "Potato": "potato",
+    "Rice": "paddy-dhan-common",
+    "Wheat": "wheat",
+    "Maize": "maize",
+    "Chilli": "chilli-red",
+    "Garlic": "garlic",
+    "Ginger": "ginger-green",
+    "Turmeric": "turmeric",
+    "Soybean": "soyabean",
+    "Cotton": "cotton",
+    "Sugarcane": "sugarcane",
+    "Banana": "banana",
+    "Grapes": "grapes",
+    "Pomegranate": "pomegranate",
+    "Mango": "mango",
+    "Papaya": "papaya",
+    "Lemon": "lemon",
+    "Capsicum": "capsicum",
+    "Brinjal": "brinjal",
+    "Cauliflower": "cauliflower",
+    "Cabbage": "cabbage",
+    "Cucumber": "cucumber-kheera",
+}
+
+
+def _fetch_commodityonline_pune_history(crop: str) -> Optional[Dict[str, Any]]:
+    """Fetch live Pune (or Maharashtra fallback) modal/average price and dated past prices from CommodityOnline."""
+    slug = _COMMODITYONLINE_SLUGS.get(crop)
+    if not slug:
+        return None
+    for url in (
+        f"https://www.commodityonline.com/mandiprices/district/maharashtra/pune/{slug}",
+        f"https://www.commodityonline.com/mandiprices/district/maharashtra/pune/{slug}",
+        f"https://www.commodityonline.com/mandiprices/state/maharashtra/{slug}",
+    ):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                txt = resp.read().decode("utf-8", "ignore")
+
+            m = re.search(r"Average[^0-9]*([\d,]+(?:\.\d+)?)\s*/?\s*Quintal", txt, re.I)
+            if not m:
+                m = re.search(r"([\d,]+(?:\.\d+)?)\s*/\s*Quintal", txt, re.I)
+            avg_kg = None
+            if m:
+                val = float(m.group(1).replace(",", ""))
+                if val > 0:
+                    avg_kg = round(val / 100.0, 2)
+
+            # Parse dated mandi table rows: e.g. ₹11.5/Kg ... 05 Dec 2026
+            by_date: Dict[str, List[float]] = {}
+            for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", txt, re.S | re.I):
+                clean = html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", tr))).strip()
+                dm = re.search(r"(\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{4})", clean, re.I)
+                pm = re.search(r"₹\s*([\d,]+(?:\.\d+)?)\s*/\s*Kg", clean, re.I)
+                if dm and pm:
+                    dt_str = dm.group(1)
+                    try:
+                        p_val = float(pm.group(1).replace(",", ""))
+                        if p_val > 0:
+                            by_date.setdefault(dt_str, []).append(p_val)
+                    except ValueError:
+                        pass
+
+            dated_history = []
+            for dt_str, vals in by_date.items():
+                try:
+                    dt_obj = datetime.strptime(dt_str, "%d %b %Y")
+                    dated_history.append((dt_obj, dt_str[:6], round(sum(vals) / len(vals), 2)))
+                except ValueError:
+                    pass
+            dated_history.sort(key=lambda x: x[0])
+            recent_history = [{"date": label, "price_per_kg": p} for _, label, p in dated_history[-6:]]
+
+            if avg_kg and avg_kg > 0:
+                return {"modal_price": avg_kg, "recent_history": recent_history}
+        except Exception:
+            pass
+    return None
+
+
+def _fetch_commodityonline_pune_price(crop: str) -> Optional[float]:
+    """Fetch live Pune (or Maharashtra fallback) modal/average price per kg from CommodityOnline."""
+    info = _fetch_commodityonline_pune_history(crop)
+    return info["modal_price"] if info else None
+
+
 def sync_live_agmarknet_data(target_crops: Optional[List[str]] = None, max_records_per_crop: int = 50) -> Dict[str, Any]:
     """
     Synchronize daily APMC prices & arrivals into rolling 28-day market history buffers
@@ -90,9 +182,6 @@ def sync_live_agmarknet_data(target_crops: Optional[List[str]] = None, max_recor
         try:
             batch = _fetch_agmarknet_batch(commodity=crop, offset=0, limit=min(50, max_records_per_crop))
             records = batch.get("records", []) if batch else []
-            if not records:
-                skipped_crops.append(crop)
-                continue
 
             records_fetched += len(records)
             prices_kg: List[float] = []
@@ -156,6 +245,24 @@ def sync_live_agmarknet_data(target_crops: Optional[List[str]] = None, max_recor
                     bias_updates.append(crop)
             else:
                 skipped_crops.append(crop)
+
+            co_info = _fetch_commodityonline_pune_history(crop)
+            if co_info and co_info.get("modal_price", 0) > 0:
+                co_pune = co_info["modal_price"]
+                crop_entry.setdefault("districts", {})
+                pune_entry = crop_entry["districts"].setdefault("Pune", {})
+                pune_entry["modal_price"] = co_pune
+                pune_entry["min_price"] = round(co_pune * 0.88, 2)
+                pune_entry["max_price"] = round(co_pune * 1.12, 2)
+                pune_entry["last_updated"] = today_iso
+                if co_info.get("recent_history"):
+                    pune_entry["recent_history"] = co_info["recent_history"]
+                    pune_entry["recent_prices"] = [h["price_per_kg"] for h in co_info["recent_history"]]
+                if crop not in updated_crops:
+                    crop_entry["national_modal_price"] = co_pune
+                    crop_entry["last_updated"] = today_iso
+                    updated_crops.append(crop)
+                commodities_map[crop] = crop_entry
 
             time.sleep(0.25)
         except Exception as e:
