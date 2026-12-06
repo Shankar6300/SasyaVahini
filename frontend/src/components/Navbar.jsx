@@ -1,17 +1,25 @@
-import React from 'react';
-import { Link, NavLink } from 'react-router-dom';
-import { Leaf, LogOut, Menu, X } from 'lucide-react';
+import React, { useState } from 'react';
+import { Link, NavLink, useLocation } from 'react-router-dom';
+import { Leaf, LogOut, Menu, X, UserCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../context/AuthContext';
 import RoleBadge from './RoleBadge';
 import LanguageSelector from './LanguageSelector';
-import { useState } from 'react';
+import NotificationBell from './NotificationBell';
 
-export default function Navbar() {
+export default function Navbar({
+  logisticsNavOpen = false,
+  onToggleLogisticsNav,
+  onCloseLogisticsNav,
+}) {
   const { user, isAuthenticated, logout } = useAuth();
   const { t } = useTranslation();
+  const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
-
+  // Admin Portal runs completely standalone; never render public navbar on /admin or for Admin users
+  if (location.pathname.startsWith('/admin') || user?.role === 'ADMIN') {
+    return null;
+  }
   const ROLE_NAV = {
     FARMER: [
       { label: t('nav.dashboard', 'Dashboard'), to: '/farmer' },
@@ -25,23 +33,15 @@ export default function Navbar() {
     ],
     BUYER: [
       { label: t('nav.dashboard', 'Dashboard'), to: '/buyer' },
-      { label: t('nav.priceDiscovery', 'AI Price Intelligence'), to: '/market-intelligence' },
-      { label: t('buyer.browse', 'Marketplace'), to: '/buyer' },
-    ],
-    LOGISTICS: [
-      { label: t('nav.dashboard', 'Operations Center'), to: '/logistics' },
-      { label: 'Shipments Dispatch', to: '/logistics/shipments' },
-      { label: 'Live Fleet Map', to: '/logistics/map' },
-      { label: 'Milestone Control', to: '/logistics/milestones' },
-    ],
-    ADMIN: [
-      { label: t('nav.dashboard', 'Admin Center'), to: '/admin' },
       { label: t('nav.marketIntelligence', 'Market Intelligence'), to: '/market-intelligence' },
-      { label: t('nav.logistics', 'Fleet Operations'), to: '/logistics' },
+      { label: t('buyer.browse', 'Marketplace'), to: '/buyer/marketplace' },
     ],
+    LOGISTICS: [],
   };
 
   const navItems = isAuthenticated && user?.role ? ROLE_NAV[user.role] ?? [] : [];
+  const isLogisticsPortal = isAuthenticated && location.pathname.startsWith('/logistics');
+  const showPrimaryNav = !isAuthenticated || (!isLogisticsPortal && navItems.length > 0);
 
   return (
     <nav className="nav shadow-sm" role="navigation" aria-label="Main navigation">
@@ -53,59 +53,90 @@ export default function Navbar() {
         </Link>
 
         {/* Desktop nav links */}
-        <ul className="nav-links" aria-label="Navigation links">
-          {!isAuthenticated ? (
-            <>
-              <li>
-                <NavLink to="/" className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`} end>
-                  {t('nav.home', 'Home')}
-                </NavLink>
-              </li>
-              <li>
-                <NavLink to="/login" className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}>
-                  🌾 {t('nav.farmerPortal', 'Farmer Portal')}
-                </NavLink>
-              </li>
-              <li>
-                <NavLink to="/buyer/login" className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}>
-                  🛒 {t('nav.buyerPortal', 'Buyer Portal')}
-                </NavLink>
-              </li>
-              <li>
-                <NavLink to="/logistics/login" className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}>
-                  🚚 {t('nav.logisticsPortal', 'Logistics Portal')}
-                </NavLink>
-              </li>
-            </>
-          ) : (
-            navItems.map((item) => (
-              <li key={item.to + item.label}>
-                <NavLink to={item.to} className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`} end>
-                  {item.label}
-                </NavLink>
-              </li>
-            ))
-          )}
-        </ul>
+        {showPrimaryNav && (
+          <ul
+            className={`nav-links${mobileOpen ? ' mobile-open' : ''}`}
+            aria-label="Navigation links"
+            onClick={() => setMobileOpen(false)}
+          >
+            {!isAuthenticated ? (
+              <>
+                <li>
+                  <NavLink to="/" className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`} end>
+                    {t('nav.home', 'Home')}
+                  </NavLink>
+                </li>
+                <li>
+                  <NavLink to="/login" className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}>
+                    🌾 {t('nav.farmerPortal', 'Farmer Portal')}
+                  </NavLink>
+                </li>
+                <li>
+                  <NavLink to="/buyer/login" className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}>
+                    🛒 {t('nav.buyerPortal', 'Buyer Portal')}
+                  </NavLink>
+                </li>
+                <li>
+                  <NavLink to="/logistics/login" className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}>
+                    🚚 {t('nav.logisticsPortal', 'Logistics Portal')}
+                  </NavLink>
+                </li>
+              </>
+            ) : (
+              navItems.map((item) => (
+                <li key={item.to + item.label}>
+                  <NavLink to={item.to} className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`} end>
+                    {item.label}
+                  </NavLink>
+                </li>
+              ))
+            )}
+          </ul>
+        )}
 
         {/* Actions */}
         <div className="nav-actions">
+          {/* Notification Bell (for non-logistics portals, logistics has it in its operations bar) */}
+          {isAuthenticated && user?.role !== 'LOGISTICS' && <NotificationBell />}
+
+          {isAuthenticated && user?.role === 'LOGISTICS' && (
+            <>
+              <NotificationBell />
+              <Link
+                to="/logistics?tab=profile"
+                className="nav-logistics-profile"
+                aria-label="Open logistics profile"
+                onClick={onCloseLogisticsNav}
+              >
+                <UserCircle size={30} />
+                <span className="nav-logistics-identity">
+                  <strong>{user?.name || 'Logistics Partner'}</strong>
+                  <small>{user?.email || ''}</small>
+                </span>
+              </Link>
+            </>
+          )}
+
           {/* Multilingual Selector */}
-          <LanguageSelector />
+          <LanguageSelector className="nav-language-selector" />
 
           {isAuthenticated ? (
             <>
-              <RoleBadge role={user?.role} />
-              <span className="text-sm font-medium text-slate-700 hidden sm:inline">
-                {user?.name || user?.email}
-              </span>
-              <button className="btn btn-ghost btn-sm" onClick={logout} aria-label="Log out">
+              {user?.role !== 'LOGISTICS' && (
+                <>
+                  <RoleBadge role={user?.role} />
+                  <span className="text-sm font-medium text-slate-700 hidden sm:inline">
+                    {user?.name || user?.email}
+                  </span>
+                </>
+              )}
+              <button className="btn btn-ghost btn-sm nav-logout" onClick={logout} aria-label="Log out">
                 <LogOut size={16} />
                 <span className="hidden sm:inline">{t('nav.logout', 'Logout')}</span>
               </button>
             </>
           ) : (
-            <div className="flex items-center gap-1.5 flex-wrap">
+            <div className="nav-auth-links flex items-center gap-1.5 flex-wrap">
               <NavLink to="/login" className="btn btn-ghost btn-sm" style={{ fontWeight: 600 }}>
                 🌾 {t('nav.farmerLogin', 'Farmer')}
               </NavLink>
@@ -120,14 +151,24 @@ export default function Navbar() {
           )}
 
           {/* Mobile hamburger */}
-          <button
-            className="btn btn-ghost btn-sm btn-icon md:hidden"
-            id="mobile-menu-btn"
-            aria-label="Toggle mobile menu"
-            onClick={() => setMobileOpen((o) => !o)}
-          >
-            {mobileOpen ? <X size={20} /> : <Menu size={20} />}
-          </button>
+          {(showPrimaryNav || isLogisticsPortal) && (
+            <button
+              className="btn btn-ghost btn-sm btn-icon md:hidden"
+              id="mobile-menu-btn"
+              aria-label={
+                isLogisticsPortal
+                  ? logisticsNavOpen ? 'Close logistics navigation' : 'Open logistics navigation'
+                  : 'Toggle mobile menu'
+              }
+              aria-expanded={isLogisticsPortal ? logisticsNavOpen : mobileOpen}
+              onClick={() => {
+                if (isLogisticsPortal) onToggleLogisticsNav?.();
+                else setMobileOpen((open) => !open);
+              }}
+            >
+              {(isLogisticsPortal ? logisticsNavOpen : mobileOpen) ? <X size={20} /> : <Menu size={20} />}
+            </button>
+          )}
         </div>
       </div>
     </nav>

@@ -20,14 +20,15 @@
  */
 
 const jwt = require('jsonwebtoken');
+const prisma = require('../lib/prisma');
 const { AuthenticationError, AuthorizationError } = require('../utils/errors');
 const logger = require('../utils/logger');
 
 /**
- * Verify access token and attach decoded user payload to req.user.
- * Throws AuthenticationError if token is missing, malformed, or expired.
+ * Verify access token, confirm account is not suspended in PostgreSQL,
+ * and attach live user payload to req.user.
  */
-const authenticate = (req, _res, next) => {
+const authenticate = async (req, _res, next) => {
   try {
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -37,19 +38,39 @@ const authenticate = (req, _res, next) => {
     const token = authHeader.slice(7);
     const payload = jwt.verify(token, process.env.JWT_ACCESS_SECRET);
 
-    // Attach minimal user info to request
+    let liveStatus = payload.status;
+    let liveRole = payload.role;
+
+    if (prisma?.user && typeof prisma.user.findUnique === 'function') {
+      try {
+        const dbUser = await prisma.user.findUnique({
+          where: { id: payload.sub },
+          select: { status: true, role: true },
+        });
+        if (dbUser) {
+          if (dbUser.status === 'SUSPENDED') {
+            throw new AuthenticationError('Your account has been suspended by an administrator.');
+          }
+          liveStatus = dbUser.status;
+          liveRole = dbUser.role;
+        }
+      } catch (dbErr) {
+        if (dbErr instanceof AuthenticationError) throw dbErr;
+      }
+    }
+
     req.user = {
       id: payload.sub,
       email: payload.email,
-      role: payload.role,
-      status: payload.status,
+      role: liveRole,
+      status: liveStatus,
     };
 
     next();
   } catch (err) {
     if (err instanceof AuthenticationError) return next(err);
     if (err.name === 'TokenExpiredError') {
-      return next(new AuthenticationError('Access token expired'));
+      return next(new AuthenticationError('Access token expired', 'TOKEN_EXPIRED'));
     }
     if (err.name === 'JsonWebTokenError') {
       return next(new AuthenticationError('Invalid access token'));
@@ -96,4 +117,26 @@ const requireOwnerOrAdmin = (getOwnerId) => (req, _res, next) => {
   next();
 };
 
-module.exports = { authenticate, requireRole, requireOwnerOrAdmin };
+/**
+ * Optional authentication: attaches user if valid token present, but does NOT throw if absent.
+ */
+const optionalAuthenticate = (req, _res, next) => {
+  try {
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const token = authHeader.slice(7);
+      const payload = jwt.verify(token, process.env.JWT_ACCESS_SECRET);
+      req.user = {
+        id: payload.sub,
+        email: payload.email,
+        role: payload.role,
+        status: payload.status,
+      };
+    }
+  } catch (_err) {
+    // Silent ignore: request proceeds as unauthenticated
+  }
+  next();
+};
+
+module.exports = { authenticate, optionalAuthenticate, requireRole, requireOwnerOrAdmin };

@@ -38,7 +38,24 @@ INDIAN_FESTIVALS = [
     {"name": "Navratri / Dussehra", "date": "2026-10-11", "duration_days": 10, "surge_crops": ["Potato", "Tomato", "Banana", "Fruit"], "default_surge": 1.35},
     {"name": "Diwali / Dhanteras", "date": "2026-11-08", "duration_days": 5, "surge_crops": ["Onion", "Potato", "Tomato", "Banana", "Wheat"], "default_surge": 1.45},
     {"name": "Winter Wedding Season", "date": "2026-11-20", "duration_days": 25, "surge_crops": ["Tomato", "Onion", "Potato", "Cauliflower", "Chilli"], "default_surge": 1.30},
+
+    # 2027 (for live inference forward continuity)
+    {"name": "Makar Sankranti / Pongal", "date": "2027-01-14", "duration_days": 3, "surge_crops": ["Sugarcane", "Rice", "Banana", "Vegetables"], "default_surge": 1.25},
+    {"name": "Maha Shivratri", "date": "2027-03-06", "duration_days": 2, "surge_crops": ["Banana", "Potato", "Fruit"], "default_surge": 1.20},
+    {"name": "Eid-ul-Fitr", "date": "2027-03-10", "duration_days": 3, "surge_crops": ["Onion", "Tomato", "Chilli", "Rice"], "default_surge": 1.30},
+    {"name": "Holi", "date": "2027-03-22", "duration_days": 2, "surge_crops": ["Wheat", "Vegetables", "Tomato", "Onion"], "default_surge": 1.20},
+    {"name": "Ugadi / Gudi Padwa", "date": "2027-04-07", "duration_days": 2, "surge_crops": ["Banana", "Grapes", "Vegetables", "Mango"], "default_surge": 1.30},
+    {"name": "Summer Wedding Season", "date": "2027-05-01", "duration_days": 30, "surge_crops": ["Tomato", "Onion", "Potato", "Cauliflower", "Rice"], "default_surge": 1.25},
+    {"name": "Bakrid / Eid-ul-Adha", "date": "2027-05-17", "duration_days": 3, "surge_crops": ["Onion", "Tomato", "Chilli", "Rice"], "default_surge": 1.35},
+    {"name": "Ganesh Chaturthi", "date": "2027-09-04", "duration_days": 10, "surge_crops": ["Banana", "Grapes", "Pomegranate", "Vegetables"], "default_surge": 1.40},
+    {"name": "Navratri / Dussehra", "date": "2027-10-01", "duration_days": 10, "surge_crops": ["Potato", "Tomato", "Banana", "Fruit"], "default_surge": 1.35},
+    {"name": "Diwali / Dhanteras", "date": "2027-10-29", "duration_days": 5, "surge_crops": ["Onion", "Potato", "Tomato", "Banana", "Wheat"], "default_surge": 1.45},
+    {"name": "Winter Wedding Season", "date": "2027-11-20", "duration_days": 25, "surge_crops": ["Tomato", "Onion", "Potato", "Cauliflower", "Chilli"], "default_surge": 1.30},
 ]
+
+# Pre-parse festival datetime objects once for high-throughput vectorized/loop evaluation
+for _f in INDIAN_FESTIVALS:
+    _f["_dt"] = datetime.strptime(_f["date"], "%Y-%m-%d")
 
 
 def calculate_fourier_harmonics(dt: datetime) -> dict:
@@ -62,35 +79,54 @@ def calculate_fourier_harmonics(dt: datetime) -> dict:
     }
 
 
+def calculate_festival_proximity(dt: datetime, crop: str) -> Tuple[float, Optional[str], float, float]:
+    """
+    Computes Gaussian proximity festival demand surge multiplier M_fest(t) along
+    with deterministic signed lead/lag ramp distances (days_until_festival,
+    days_since_festival) capped at 45 days.
+    """
+    best_multiplier = 1.0
+    active_festival = None
+    min_days_until = 45.0
+    min_days_since = 45.0
+
+    for fest in INDIAN_FESTIVALS:
+        fest_dt = fest.get("_dt") or datetime.strptime(fest["date"], "%Y-%m-%d")
+        delta_days = (dt - fest_dt).days
+        duration = fest["duration_days"]
+
+        # Track days_until (0 during festival, positive before) and days_since (0 during, positive after)
+        if delta_days < 0:
+            min_days_until = min(min_days_until, float(-delta_days))
+        elif 0 <= delta_days <= duration:
+            min_days_until = 0.0
+            min_days_since = 0.0
+        else:
+            min_days_since = min(min_days_since, float(delta_days - duration))
+
+        # Festival surge active window: 5 days pre-festival through duration
+        if -5 <= delta_days <= duration:
+            sigma = max(2.5, duration / 2.0)
+            center = -1.0
+            gaussian_weight = math.exp(-((delta_days - center) ** 2) / (2.0 * (sigma ** 2)))
+
+            surge_potential = fest["default_surge"] if (crop in fest["surge_crops"] or "Vegetables" in fest["surge_crops"]) else 1.10
+            multiplier = 1.0 + (surge_potential - 1.0) * gaussian_weight
+
+            if multiplier > best_multiplier:
+                best_multiplier = multiplier
+                active_festival = fest["name"]
+
+    return round(best_multiplier, 3), active_festival, min_days_until, min_days_since
+
+
 def calculate_festival_multiplier(dt: datetime, crop: str) -> Tuple[float, Optional[str]]:
     """
     Computes Gaussian proximity festival demand surge multiplier M_fest(t).
     Procurement ramps up 5 days prior to festival and peaks during the event.
     """
-    date_str = dt.strftime("%Y-%m-%d")
-    best_multiplier = 1.0
-    active_festival = None
-
-    for fest in INDIAN_FESTIVALS:
-        fest_dt = datetime.strptime(fest["date"], "%Y-%m-%d")
-        delta_days = (dt - fest_dt).days
-
-        # Festival surge active window: 5 days pre-festival through duration
-        duration = fest["duration_days"]
-        if -5 <= delta_days <= duration:
-            # Gaussian peak centered 1 day before start
-            sigma = max(2.5, duration / 2.0)
-            center = -1.0
-            gaussian_weight = math.exp(-((delta_days - center) ** 2) / (2.0 * (sigma ** 2)))
-            
-            surge_potential = fest["default_surge"] if (crop in fest["surge_crops"] or "Vegetables" in fest["surge_crops"]) else 1.10
-            multiplier = 1.0 + (surge_potential - 1.0) * gaussian_weight
-            
-            if multiplier > best_multiplier:
-                best_multiplier = multiplier
-                active_festival = fest["name"]
-
-    return round(best_multiplier, 3), active_festival
+    best_multiplier, active_festival, _, _ = calculate_festival_proximity(dt, crop)
+    return best_multiplier, active_festival
 
 
 # ─── 2. Agronomic Perishability Matrix (NHB / ICAR Standards) ────────────────
@@ -168,6 +204,150 @@ AGRONOMIC_PERISHABILITY_MATRIX: Dict[str, dict] = {
         "respiration_rate_mg_co2": 0.5,
         "optimal_storage_temp_c": 20.0,
         "category": "Dry Staple Cereal",
+    },
+    "Soybean": {
+        "shelf_life_ambient_days": 180.0,
+        "shelf_life_cold_days": 365.0,
+        "decay_velocity_lambda": 0.003,
+        "c_perish": 0.08,
+        "respiration_rate_mg_co2": 1.2,
+        "optimal_storage_temp_c": 18.0,
+        "category": "Oilseed",
+    },
+    "Maize": {
+        "shelf_life_ambient_days": 150.0,
+        "shelf_life_cold_days": 365.0,
+        "decay_velocity_lambda": 0.004,
+        "c_perish": 0.09,
+        "respiration_rate_mg_co2": 1.5,
+        "optimal_storage_temp_c": 16.0,
+        "category": "Dry Feed Cereal",
+    },
+    "Sugarcane": {
+        "shelf_life_ambient_days": 3.0,
+        "shelf_life_cold_days": 6.0,
+        "decay_velocity_lambda": 0.35,
+        "c_perish": 0.95,
+        "respiration_rate_mg_co2": 40.0,
+        "optimal_storage_temp_c": 15.0,
+        "category": "Critical Perishable Commercial",
+    },
+    "Cotton": {
+        "shelf_life_ambient_days": 365.0,
+        "shelf_life_cold_days": 730.0,
+        "decay_velocity_lambda": 0.0005,
+        "c_perish": 0.01,
+        "respiration_rate_mg_co2": 0.2,
+        "optimal_storage_temp_c": 22.0,
+        "category": "Non-Perishable Fiber",
+    },
+    "Brinjal": {
+        "shelf_life_ambient_days": 6.0,
+        "shelf_life_cold_days": 14.0,
+        "decay_velocity_lambda": 0.18,
+        "c_perish": 0.75,
+        "respiration_rate_mg_co2": 25.0,
+        "optimal_storage_temp_c": 10.0,
+        "category": "High Perishable Vegetable",
+    },
+    "Cauliflower": {
+        "shelf_life_ambient_days": 5.0,
+        "shelf_life_cold_days": 18.0,
+        "decay_velocity_lambda": 0.20,
+        "c_perish": 0.80,
+        "respiration_rate_mg_co2": 30.0,
+        "optimal_storage_temp_c": 0.0,
+        "category": "High Perishable Vegetable",
+    },
+    "Cabbage": {
+        "shelf_life_ambient_days": 10.0,
+        "shelf_life_cold_days": 30.0,
+        "decay_velocity_lambda": 0.10,
+        "c_perish": 0.55,
+        "respiration_rate_mg_co2": 18.0,
+        "optimal_storage_temp_c": 0.0,
+        "category": "Medium Perishable Vegetable",
+    },
+    "Pomegranate": {
+        "shelf_life_ambient_days": 20.0,
+        "shelf_life_cold_days": 60.0,
+        "decay_velocity_lambda": 0.045,
+        "c_perish": 0.40,
+        "respiration_rate_mg_co2": 8.0,
+        "optimal_storage_temp_c": 5.0,
+        "category": "Medium Perishable Fruit",
+    },
+    "Garlic": {
+        "shelf_life_ambient_days": 120.0,
+        "shelf_life_cold_days": 240.0,
+        "decay_velocity_lambda": 0.008,
+        "c_perish": 0.12,
+        "respiration_rate_mg_co2": 3.0,
+        "optimal_storage_temp_c": 0.0,
+        "category": "Storage Spice Bulb",
+    },
+    "Ginger": {
+        "shelf_life_ambient_days": 35.0,
+        "shelf_life_cold_days": 90.0,
+        "decay_velocity_lambda": 0.025,
+        "c_perish": 0.30,
+        "respiration_rate_mg_co2": 6.5,
+        "optimal_storage_temp_c": 12.0,
+        "category": "Semi-Perishable Rhizome",
+    },
+    "Turmeric": {
+        "shelf_life_ambient_days": 300.0,
+        "shelf_life_cold_days": 600.0,
+        "decay_velocity_lambda": 0.001,
+        "c_perish": 0.03,
+        "respiration_rate_mg_co2": 1.0,
+        "optimal_storage_temp_c": 15.0,
+        "category": "Non-Perishable Commercial Spice",
+    },
+    "Capsicum": {
+        "shelf_life_ambient_days": 7.0,
+        "shelf_life_cold_days": 21.0,
+        "decay_velocity_lambda": 0.16,
+        "c_perish": 0.72,
+        "respiration_rate_mg_co2": 22.0,
+        "optimal_storage_temp_c": 8.0,
+        "category": "High Perishable Vegetable",
+    },
+    "Mango": {
+        "shelf_life_ambient_days": 7.0,
+        "shelf_life_cold_days": 20.0,
+        "decay_velocity_lambda": 0.19,
+        "c_perish": 0.78,
+        "respiration_rate_mg_co2": 28.0,
+        "optimal_storage_temp_c": 13.0,
+        "category": "Climacteric Perishable Fruit",
+    },
+    "Papaya": {
+        "shelf_life_ambient_days": 6.0,
+        "shelf_life_cold_days": 16.0,
+        "decay_velocity_lambda": 0.22,
+        "c_perish": 0.82,
+        "respiration_rate_mg_co2": 32.0,
+        "optimal_storage_temp_c": 12.0,
+        "category": "Climacteric Perishable Fruit",
+    },
+    "Cucumber": {
+        "shelf_life_ambient_days": 5.0,
+        "shelf_life_cold_days": 12.0,
+        "decay_velocity_lambda": 0.22,
+        "c_perish": 0.80,
+        "respiration_rate_mg_co2": 20.0,
+        "optimal_storage_temp_c": 11.0,
+        "category": "High Perishable Vegetable",
+    },
+    "Lemon": {
+        "shelf_life_ambient_days": 18.0,
+        "shelf_life_cold_days": 45.0,
+        "decay_velocity_lambda": 0.05,
+        "c_perish": 0.38,
+        "respiration_rate_mg_co2": 8.0,
+        "optimal_storage_temp_c": 10.0,
+        "category": "Citrus Perishable Fruit",
     },
 }
 

@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { Eye, EyeOff, AlertCircle, CheckCircle } from 'lucide-react';
+import { Eye, EyeOff, AlertCircle, CheckCircle, MailCheck } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
+import api from '@/services/api';
 import AuthLayout from '@/components/buyer/AuthLayout';
 import BuyerTypeSelector from '@/components/buyer/BuyerTypeSelector';
 import PasswordRequirements from '@/components/buyer/PasswordRequirements';
+import OtpVerificationModal from '@/components/OtpVerificationModal';
 import '@/styles/buyer-auth.css';
 
 export default function BuyerRegisterPage() {
@@ -16,6 +18,15 @@ export default function BuyerRegisterPage() {
   const [submitting, setSubmitting] = useState(false);
   const [success, setSuccess] = useState(false);
   const [errors, setErrors] = useState({});
+  const [otpError, setOtpError] = useState('');
+
+  // Email OTP verification gate (mirrors RegisterPage.jsx)
+  const [emailOtpModalOpen, setEmailOtpModalOpen] = useState(false);
+  const [emailOtpVerified, setEmailOtpVerified] = useState(false);
+  const [verifiedEmailCode, setVerifiedEmailCode] = useState('');
+  const [verifiedEmailAddr, setVerifiedEmailAddr] = useState('');
+  const [sendingEmailOtp, setSendingEmailOtp] = useState(false);
+  const [pendingSubmitAfterOtp, setPendingSubmitAfterOtp] = useState(false);
 
   const [form, setForm] = useState({
     name: '',
@@ -37,7 +48,13 @@ export default function BuyerRegisterPage() {
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
     setForm((prev) => ({ ...prev, [name]: type === 'checkbox' ? checked : value }));
+    if (name === 'email') {
+      setEmailOtpVerified(false);
+      setVerifiedEmailCode('');
+      setVerifiedEmailAddr('');
+    }
     if (errors[name]) setErrors((prev) => ({ ...prev, [name]: '' }));
+    if (otpError) setOtpError('');
     if (error) clearError();
   };
 
@@ -73,21 +90,27 @@ export default function BuyerRegisterPage() {
     return Object.keys(errs).length === 0;
   };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (!validate() || submitting) return;
+  const submitRegistration = async (emailCodeOverride = null) => {
     setSubmitting(true);
+    setOtpError('');
 
     try {
+      const activeEmailOtp = emailCodeOverride || verifiedEmailCode || undefined;
       await register({
         name: form.name.trim(),
         email: form.email.trim().toLowerCase(),
         phone: form.phone.replace(/[\s\-+]/g, ''),
         password: form.password,
+        emailOtpCode: activeEmailOtp,
+        requireEmailVerification: true,
         role: 'BUYER',
-        organizationName: form.organizationName.trim() || `${form.name.trim()} Enterprise`,
-        buyerType: form.businessCategory || (buyerType === 'business' ? 'Wholesaler' : 'Consumer'),
-        gstNumber: form.gstin.trim() || null,
+        organizationName: buyerType === 'business'
+          ? (form.organizationName.trim() || `${form.name.trim()} Enterprise`)
+          : `${form.name.trim()} (Individual)`,
+        buyerType: buyerType === 'business'
+          ? (form.businessCategory || 'Wholesaler')
+          : 'Consumer',
+        gstNumber: form.gstin.trim() || undefined,
         deliveryAddress: form.businessAddress.trim() || '',
         deliveryDistrict: 'Pune',
         deliveryState: 'Maharashtra',
@@ -99,6 +122,60 @@ export default function BuyerRegisterPage() {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleSendEmailOtp = async ({ submitAfterVerify = false } = {}) => {
+    const cleanEmail = form.email.trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setErrors((prev) => ({ ...prev, email: 'Enter a valid email address' }));
+      return;
+    }
+    setSendingEmailOtp(true);
+    setOtpError('');
+    if (error) clearError();
+    try {
+      await api.post('/auth/otp/request', {
+        identifier: cleanEmail,
+        purpose: 'EMAIL_VERIFY',
+      });
+      setPendingSubmitAfterOtp(submitAfterVerify);
+      setEmailOtpModalOpen(true);
+    } catch (err) {
+      setPendingSubmitAfterOtp(false);
+      setOtpError(
+        err?.response?.data?.error?.message ||
+          err?.response?.data?.message ||
+          err?.message ||
+          'Failed to send email verification OTP.'
+      );
+    } finally {
+      setSendingEmailOtp(false);
+    }
+  };
+
+  const handleEmailOtpVerified = async (_data, verifiedCode) => {
+    const cleanEmail = form.email.trim().toLowerCase();
+    setEmailOtpVerified(true);
+    setVerifiedEmailCode(verifiedCode || '');
+    setVerifiedEmailAddr(cleanEmail);
+    setEmailOtpModalOpen(false);
+    if (pendingSubmitAfterOtp) {
+      setPendingSubmitAfterOtp(false);
+      await submitRegistration(verifiedCode);
+    }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!validate() || submitting || sendingEmailOtp) return;
+
+    const cleanEmail = form.email.trim().toLowerCase();
+    if (!emailOtpVerified || !verifiedEmailCode || verifiedEmailAddr !== cleanEmail) {
+      await handleSendEmailOtp({ submitAfterVerify: true });
+      return;
+    }
+
+    await submitRegistration(verifiedEmailCode);
   };
 
   if (success) {
@@ -132,10 +209,10 @@ export default function BuyerRegisterPage() {
       subtitle="Join the agricultural marketplace to discover produce from farmers and FPOs."
     >
       <div className="buyer-form-card">
-        {error && (
+        {(error || otpError) && (
           <div className="buyer-alert buyer-alert-error">
             <AlertCircle size={18} className="buyer-alert-icon" />
-            <span>{error}</span>
+            <span>{otpError || error}</span>
           </div>
         )}
 
@@ -178,6 +255,11 @@ export default function BuyerRegisterPage() {
                   onChange={handleChange}
                   autoComplete="email"
                 />
+                {emailOtpVerified && verifiedEmailAddr === form.email.trim().toLowerCase() && (
+                  <p className="text-xs text-emerald-700 font-semibold mt-1 flex items-center gap-1">
+                    <MailCheck size={13} /> Email verified via OTP
+                  </p>
+                )}
                 {errors.email && <p className="buyer-form-error-text"><AlertCircle size={13} /> {errors.email}</p>}
               </div>
 
@@ -363,18 +445,36 @@ export default function BuyerRegisterPage() {
           <button
             type="submit"
             className="buyer-btn buyer-btn-primary buyer-btn-full"
-            disabled={submitting}
+            disabled={submitting || sendingEmailOtp}
           >
-            {submitting ? (
+            {sendingEmailOtp ? (
+              <>
+                <span className="buyer-btn-spinner" />
+                Sending Email OTP…
+              </>
+            ) : submitting ? (
               <>
                 <span className="buyer-btn-spinner" />
                 Creating account…
               </>
+            ) : !emailOtpVerified || verifiedEmailAddr !== form.email.trim().toLowerCase() ? (
+              `Verify Email & Create ${buyerType === 'business' ? 'business' : 'consumer'} account`
             ) : (
               `Create ${buyerType === 'business' ? 'business' : 'consumer'} account`
             )}
           </button>
         </form>
+
+        <OtpVerificationModal
+          isOpen={emailOtpModalOpen}
+          onClose={() => {
+            setEmailOtpModalOpen(false);
+            setPendingSubmitAfterOtp(false);
+          }}
+          identifier={form.email.trim().toLowerCase()}
+          purpose="EMAIL_VERIFY"
+          onVerified={handleEmailOtpVerified}
+        />
 
         <div className="buyer-auth-links">
           <p>

@@ -10,8 +10,14 @@ const { sendSuccess } = require('../utils/apiResponse');
 
 const register = async (req, res, next) => {
   try {
-    const user = await authService.register(req.body);
-    return sendSuccess(res, { user }, 201);
+    const result = await authService.register(req.body, {
+      userAgent: req.headers['user-agent'],
+      ipAddress: req.ip,
+    });
+    if (result && result.accessToken && result.user) {
+      return sendSuccess(res, result, 201);
+    }
+    return sendSuccess(res, { user: result }, 201);
   } catch (err) {
     next(err);
   }
@@ -52,8 +58,9 @@ const logout = async (req, res, next) => {
 
 const requestOtp = async (req, res, next) => {
   try {
-    const { phone, purpose } = req.body;
-    const result = await authService.requestOtp(phone, purpose);
+    const { phone, email, identifier, purpose } = req.body;
+    const target = identifier || phone || email;
+    const result = await authService.requestOtp(target, purpose);
     return sendSuccess(res, result);
   } catch (err) {
     next(err);
@@ -62,8 +69,53 @@ const requestOtp = async (req, res, next) => {
 
 const verifyOtp = async (req, res, next) => {
   try {
-    const { phone, code, purpose } = req.body;
-    const result = await authService.verifyOtp(phone, code, purpose);
+    const { phone, email, identifier, code, purpose } = req.body;
+    const target = identifier || phone || email;
+    const result = await authService.verifyOtp(target, code, purpose);
+    return sendSuccess(res, result);
+  } catch (err) {
+    next(err);
+  }
+};
+
+const googleLogin = async (req, res, next) => {
+  try {
+    const { idToken, role } = req.body;
+    const result = await authService.googleLogin(idToken, role, {
+      userAgent: req.headers['user-agent'],
+      ipAddress: req.ip,
+    });
+    return sendSuccess(res, result);
+  } catch (err) {
+    next(err);
+  }
+};
+
+const requestEmailOtp = async (req, res, next) => {
+  try {
+    const result = await authService.requestEmailOtp(req.body.email);
+    return sendSuccess(res, result);
+  } catch (err) {
+    next(err);
+  }
+};
+
+const verifyEmailOtp = async (req, res, next) => {
+  try {
+    const result = await authService.verifyEmailOtp(req.body.email, req.body.code);
+    return sendSuccess(res, result);
+  } catch (err) {
+    next(err);
+  }
+};
+
+const loginWithOtp = async (req, res, next) => {
+  try {
+    const { identifier, email, phone, code } = req.body;
+    const result = await authService.loginWithOtp(identifier || email || phone, code, {
+      userAgent: req.headers['user-agent'],
+      ipAddress: req.ip,
+    });
     return sendSuccess(res, result);
   } catch (err) {
     next(err);
@@ -79,4 +131,16 @@ const me = async (req, res, next) => {
   }
 };
 
-module.exports = { register, login, refresh, logout, requestOtp, verifyOtp, me };
+module.exports = {
+  register,
+  login,
+  refresh,
+  logout,
+  requestOtp,
+  verifyOtp,
+  requestEmailOtp,
+  verifyEmailOtp,
+  googleLogin,
+  loginWithOtp,
+  me,
+};

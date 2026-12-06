@@ -336,8 +336,46 @@ class SourcingService {
       buyerLng,
     );
 
-    // 4. Transport Cost
-    const transportCost = vehicleType.baseFare + optimizedKm * vehicleType.perKmRate;
+    // 4. Transport Cost (Incorporating Step 1 shared rates, Step 3 Hub Consolidation, Step 4 Dynamic Discounting)
+    const perKgDistanceRate = (vehicleType.perKgPerKmRate || 0) * coveredQty * optimizedKm;
+    let transportCost = vehicleType.baseFare + optimizedKm * vehicleType.perKmRate + perKgDistanceRate;
+
+    const hubThresholdKm = config.twoTier?.hubConsolidationDistanceKm || 60;
+    const isSharedLoad = coveredQty < (config.sharedLoadThresholdKg || 100);
+
+    if (optimizedKm > hubThresholdKm && config.transferPoints?.length > 0 && plan.farmers.length > 0) {
+      const refFarmer = plan.farmers[0];
+      const rankedHubs = config.transferPoints
+        .map((tp) => {
+          const feederKm = estimatedRoadKm(refFarmer.lat, refFarmer.lng, tp.lat, tp.lng);
+          const linehaulKm = estimatedRoadKm(tp.lat, tp.lng, buyerLat, buyerLng);
+          return { tp, feederKm, linehaulKm, totalKm: feederKm + linehaulKm };
+        })
+        .sort((a, b) => a.totalKm - b.totalKm);
+
+      const bestHub = rankedHubs[0];
+      if (bestHub && bestHub.feederKm < optimizedKm) {
+        const { tp, feederKm, linehaulKm } = bestHub;
+        const pShared = config.vehicleTypes.PARCEL_SHARED;
+        let feederCost = isSharedLoad && pShared
+          ? (pShared.baseFare + feederKm * pShared.perKmRate + coveredQty * feederKm * (pShared.perKgPerKmRate || 0.05))
+          : (500 + feederKm * 18);
+        const hubHandling = coveredQty * (tp.feePerKg || 0.25);
+        let linehaulCost = isSharedLoad && pShared
+          ? ((pShared.baseFare * (coveredQty / 100)) + linehaulKm * pShared.perKmRate + coveredQty * linehaulKm * (pShared.perKgPerKmRate || 0.05))
+          : (1200 + linehaulKm * 32);
+        transportCost = Math.round((feederCost + hubHandling + linehaulCost) * 100) / 100;
+      }
+    }
+
+    // Step 4: Dynamic Capacity Utilization Discounting
+    const utilization = Math.min(1.0, coveredQty / (vehicleType.capacityKg || 100));
+    if (utilization >= config.searchConstraints.targetUtilizationMin) {
+      const utilRange = Math.max(0.01, config.searchConstraints.targetUtilizationMax - config.searchConstraints.targetUtilizationMin);
+      const utilProgress = Math.min(1.0, (utilization - config.searchConstraints.targetUtilizationMin) / utilRange);
+      const utilDiscountPct = utilProgress * 0.20; // Up to 20% discount for packed corridor utilization
+      transportCost = Math.round(transportCost * (1 - utilDiscountPct) * 100) / 100;
+    }
 
     // 5. Handling Cost
     const handlingCost = coveredQty * costing.handlingFeePerKg;
@@ -443,8 +481,13 @@ class SourcingService {
    * Select smallest vehicle capable of carrying total load
    */
   selectVehicleType(totalKg) {
-    const { vehicleTypes } = config;
-    const types = Object.values(vehicleTypes).sort((a, b) => a.capacityKg - b.capacityKg);
+    const { vehicleTypes, sharedLoadThresholdKg = 100 } = config;
+    if (totalKg < sharedLoadThresholdKg && vehicleTypes.PARCEL_SHARED) {
+      return vehicleTypes.PARCEL_SHARED;
+    }
+    const types = Object.values(vehicleTypes)
+      .filter((t) => t.type !== 'Shared Ag-Logistics')
+      .sort((a, b) => a.capacityKg - b.capacityKg);
     const match = types.find((t) => t.capacityKg >= totalKg);
     return match || types[types.length - 1]; // largest if exceeds all
   }

@@ -7,6 +7,8 @@
 const app = require('./app');
 const logger = require('./utils/logger');
 const prisma = require('./lib/prisma');
+const proposalExpiryService = require('./services/proposalExpiry.service');
+const { sweepExpiredDirectOrders } = require('./services/directOrder.service');
 
 const PORT = parseInt(process.env.PORT || '5000', 10);
 
@@ -19,12 +21,30 @@ const server = app.listen(PORT, () => {
   });
 });
 
+// ─── Background Proposal & Direct-Order 15-min Expiry Sweeper ──────────────────
+const sweeperInterval = setInterval(() => {
+  proposalExpiryService.sweepExpiredProposals().catch((err) => {
+    logger.warn('Background proposal sweep error:', err.message);
+  });
+  sweepExpiredDirectOrders().catch((err) => {
+    logger.warn('Background direct-order 15-min sweep error:', err.message);
+  });
+}, 60000);
+
 // ─── Graceful shutdown ────────────────────────────────────────────────────────
 const shutdown = async (signal) => {
   logger.info(`${signal} received — shutting down gracefully`);
+  clearInterval(sweeperInterval);
+  if (server && typeof server.closeIdleConnections === 'function') {
+    server.closeIdleConnections();
+  }
   server.close(async () => {
-    await prisma.$disconnect();
-    logger.info('Database connection closed. Process exiting.');
+    try {
+      await prisma.$disconnect();
+      logger.info('Database connection closed cleanly. Process exiting.');
+    } catch (err) {
+      logger.warn('Error closing database connection', { error: err.message });
+    }
     process.exit(0);
   });
 

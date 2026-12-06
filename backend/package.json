@@ -11,10 +11,9 @@
     "db:migrate": "prisma migrate dev",
     "db:migrate:deploy": "prisma migrate deploy",
     "db:seed": "node prisma/seed.js",
-    "db:seed:demo-logistics": "node prisma/seed.demo-logistics.js",
     "db:reset": "prisma migrate reset --force",
     "db:studio": "prisma studio",
-    "test": "jest --forceExit",
+    "test": "jest --runInBand --forceExit",
     "test:watch": "jest --watch",
     "lint": "eslint src --ext .js"
   },
@@ -25,9 +24,11 @@
     "dotenv": "^16.4.5",
     "express": "^4.19.2",
     "express-rate-limit": "^7.2.0",
+    "google-auth-library": "^11.3.4",
     "helmet": "^7.1.0",
     "jsonwebtoken": "^9.0.2",
     "morgan": "^1.10.0",
+    "nodemailer": "^10.6.1",
     "uuid": "^9.0.1",
     "winston": "^3.13.0",
     "zod": "^3.23.6"
